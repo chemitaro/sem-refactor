@@ -71,16 +71,18 @@ class LoadedPlan:
 def resolve_state_dir(env: Mapping[str, str] | None = None) -> Path:
     variables = os.environ if env is None else env
     override = variables.get("SEM_REFACTOR_STATE_DIR")
-    if override:
-        return Path(override).absolute()
     xdg = Path(variables.get("XDG_STATE_HOME", ""))
-    if xdg.is_absolute():
-        return xdg / "sem-refactor"
-    home = variables.get("HOME")
-    return (Path(home) if home else Path.home()) / ".local/state/sem-refactor"
+    if override:
+        selected = Path(override)
+    elif xdg.is_absolute():
+        selected = xdg / "sem-refactor"
+    else:
+        home = variables.get("HOME")
+        selected = (Path(home) if home else Path.home()) / ".local/state/sem-refactor"
+    return Path(os.path.realpath(selected))
 
 
-def check_state_dir(state_dir: Path, root_real: Path, git_tops: tuple[Path, ...]) -> None:
+def check_state_dir(state_dir: Path, root_real: Path, git_tops: tuple[Path, ...]) -> Path:
     real = Path(os.path.realpath(state_dir))
     for target in (root_real, *git_tops):
         if relative_within(real, target) is not None:
@@ -90,6 +92,7 @@ def check_state_dir(state_dir: Path, root_real: Path, git_tops: tuple[Path, ...]
                 hint="Set SEM_REFACTOR_STATE_DIR to a path outside the target.",
                 details={"state_dir": str(real), "root": str(root_real), "target": str(target)},
             )
+    return real
 
 
 def state_unwritable(path: Path, exc: OSError) -> SemRefactorError:
@@ -103,9 +106,9 @@ def state_unwritable(path: Path, exc: OSError) -> SemRefactorError:
 def make_state_directory(
     path: Path, root: Path, git_tops: tuple[Path, ...], *, exist_ok: bool = True
 ) -> None:
-    check_state_dir(path, root, git_tops)
+    checked_path = check_state_dir(path, root, git_tops)
     try:
-        path.mkdir(parents=True, mode=0o700, exist_ok=exist_ok)
+        checked_path.mkdir(parents=True, mode=0o700, exist_ok=exist_ok)
     except FileExistsError as exc:
         if not exist_ok:
             raise

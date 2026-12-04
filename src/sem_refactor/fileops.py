@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .boundary import checked_parent, outside, symlink_source
+from .errors import SemRefactorError
 
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
@@ -48,6 +49,7 @@ class FileOps:
                     if on_create is None:
                         raise
                     with defer_interrupt():
+                        self.recheck_parent(directory_fd, prefix.as_posix())
                         try:
                             self.mkdir(directory_fd, name, 0o777)
                         except FileExistsError:
@@ -69,6 +71,28 @@ class FileOps:
             yield directory_fd, Path(rel).name
         finally:
             os.close(directory_fd)
+
+    def recheck_parent(self, parent_fd: int, rel: str) -> None:
+        try:
+            current_root = self.root.stat(follow_symlinks=False)
+            if os.path.samestat(current_root, os.fstat(self.root_fd)):
+                with self.open_parent(rel) as (current_parent_fd, _):
+                    if os.path.samestat(os.fstat(parent_fd), os.fstat(current_parent_fd)):
+                        return
+        except (OSError, SemRefactorError) as exc:
+            raise outside(rel, "changed_during_apply") from exc
+        raise outside(rel, "changed_during_apply")
+
+    def discard_owned_file(self, parent_fd: int, leaf: str, fd: int) -> None:
+        # A previously opened directory may have moved. Clean only our own scratch inode.
+        try:
+            current = self.lstat(parent_fd, leaf)
+        except FileNotFoundError:
+            return
+        if os.path.samestat(current, os.fstat(fd)):
+            self.unlink(parent_fd, leaf)
+        else:
+            raise FileExistsError(errno.EEXIST, "Scratch file was replaced", leaf)
 
     def open_exclusive(self, parent_fd: int, leaf: str, mode: int) -> int:
         flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW

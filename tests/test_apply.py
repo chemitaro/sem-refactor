@@ -809,3 +809,193 @@ def test_apply_refuses_unusable_backup_without_writing_target(
     assert error_code(envelope) == code
     assert tree(root) == {"edit.py": b"original"}
     assert json.loads(saved.path.read_text(encoding="utf-8"))["status"] == "ready"
+
+
+def test_state_override_is_resolved_before_saving_and_applying(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    write(root, "source.py", b"original")
+    monkeypatch.setenv("SEM_REFACTOR_STATE_DIR", str(root / "missing/../../store"))
+    saved = save(root)
+    assert tree(root) == {"source.py": b"original"}
+    assert saved.path == tmp_path / "store" / "plans" / saved.plan_id / "plan.json"
+    assert invoke(root, saved.plan_id)[0] == 0
+    assert tree(root) == {"source.py": b"original"}
+
+
+@pytest.mark.parametrize("phase", ["apply", "rollback"])
+def test_edit_rechecks_held_parent_after_temporary_file_is_written(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    phase: str,
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    write(root, "nested/edit.py", b"original")
+    saved = save(
+        root,
+        edits=[{"path": "nested/edit.py", "new_content": "updated"}],
+        base_hashes=base_hashes(root, "nested/edit.py"),
+    )
+    write_all = FileOps.write_all
+    calls = 0
+
+    def move_parent_after_write(self: FileOps, fd: int, content: bytes) -> None:
+        nonlocal calls
+        write_all(self, fd, content)
+        calls += 1
+        if calls == (1 if phase == "apply" else 2):
+            (root / "nested").rename(outside / "relocated")
+
+    def fail_mark(*_args: object, **_kwargs: object) -> None:
+        raise OSError("failed to record status")
+
+    monkeypatch.setattr(FileOps, "write_all", move_parent_after_write)
+    if phase == "rollback":
+        monkeypatch.setattr(state, "mark_applied", fail_mark)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+    if phase == "apply":
+        assert status == 3
+        assert error_code(envelope) == "PATH_OUTSIDE_ROOT"
+        assert details(envelope) == {"path": "nested/edit.py", "reason": "changed_during_apply"}
+        expected = b"original"
+    else:
+        assert status == 6
+        assert error_code(envelope) == "APPLY_FAILED_PARTIAL"
+        assert details(envelope)["unrestored"] == [
+            {"path": "nested/edit.py", "reason": "changed_during_apply"}
+        ]
+        expected = b"updated"
+    assert tree(root) == {}
+    assert tree(outside) == {"relocated": None, "relocated/edit.py": expected}
+    assert json.loads(saved.path.read_text(encoding="utf-8"))["status"] == "ready"
+
+
+@pytest.mark.parametrize("operation", ["edit", "create"])
+def test_rollback_will_not_touch_identical_bytes_at_a_retargeted_alias(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    operation: str,
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "actual").mkdir()
+    write(root, "alternate/file.py", b"updated")
+    alias = root / "alias"
+    alias.symlink_to("actual", target_is_directory=True)
+    if operation == "edit":
+        write(root, "actual/file.py", b"original")
+        saved = save(
+            root,
+            edits=[{"path": "alias/file.py", "new_content": "updated"}],
+            base_hashes=base_hashes(root, "alias/file.py"),
+        )
+    else:
+        saved = save(root, creates=[{"path": "alias/file.py", "content": "updated"}])
+
+    def retarget_and_fail(*_args: object, **_kwargs: object) -> None:
+        alias.unlink()
+        alias.symlink_to("alternate", target_is_directory=True)
+        raise OSError("failed to record status")
+
+    monkeypatch.setattr(state, "mark_applied", retarget_and_fail)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+    assert status == 6
+    assert error_code(envelope) == "APPLY_FAILED_PARTIAL"
+    assert details(envelope)["unrestored"] == [
+        {"path": "alias/file.py", "reason": "modified_after_write"}
+    ]
+    assert (root / "alternate/file.py").read_bytes() == b"updated"
+    assert (root / "actual/file.py").read_bytes() == b"updated"
+    assert json.loads(saved.path.read_text(encoding="utf-8"))["status"] == "ready"
+
+
+def test_move_file_does_not_merge_into_request_directory_created_during_apply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    write(root, "edit.py", b"original")
+    write(root, "old/file.py", b"source")
+    saved = save_plan(
+        root=root,
+        language="python",
+        operation="move-file",
+        request={"operation": "move-file", "args": {"from": "old", "to": "destination"}},
+        plan={
+            "edits": [{"path": "edit.py", "new_content": "updated"}],
+            "moves": [{"from": "old/file.py", "to": "destination/file.py"}],
+            "creates": [],
+            "deletes": [],
+            "base_hashes": base_hashes(root, "edit.py", "old/file.py"),
+            "warnings": [],
+            "conflicts": [],
+        },
+    )
+    replace = FileOps.replace
+    triggered = False
+
+    def create_request_destination(self: FileOps, fd: int, source: str, target: str) -> None:
+        nonlocal triggered
+        replace(self, fd, source, target)
+        if not triggered:
+            triggered = True
+            write(root, "destination/guard", b"external")
+
+    monkeypatch.setattr(FileOps, "replace", create_request_destination)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+    assert status == 3
+    assert error_code(envelope) == "PLAN_CONFLICT"
+    assert details(envelope) == {
+        "conflicts": [{"path": "destination", "reason": "request_destination_exists"}]
+    }
+    assert tree(root) == {
+        "edit.py": b"original",
+        "old": None,
+        "old/file.py": b"source",
+        "destination": None,
+        "destination/guard": b"external",
+    }
+    assert json.loads(saved.path.read_text(encoding="utf-8"))["status"] == "ready"
+
+
+def test_move_file_reserves_one_request_directory_for_multiple_files(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    write(root, "old/a.py", b"first")
+    write(root, "old/sub/b.py", b"second")
+    saved = save_plan(
+        root=root,
+        language="python",
+        operation="move-file",
+        request={"operation": "move-file", "args": {"from": "old", "to": "new/destination"}},
+        plan={
+            "edits": [],
+            "moves": [
+                {"from": "old/a.py", "to": "new/destination/a.py"},
+                {"from": "old/sub/b.py", "to": "new/destination/sub/b.py"},
+            ],
+            "creates": [],
+            "deletes": [],
+            "base_hashes": base_hashes(root, "old/a.py", "old/sub/b.py"),
+            "warnings": [],
+            "conflicts": [],
+        },
+    )
+    status, envelope = invoke(root, saved.plan_id)
+    assert status == 0
+    result = cast(dict[str, object], envelope["result"])
+    assert result["directories_created"] == ["new", "new/destination", "new/destination/sub"]
+    assert tree(root) == {
+        "new": None,
+        "new/destination": None,
+        "new/destination/a.py": b"first",
+        "new/destination/sub": None,
+        "new/destination/sub/b.py": b"second",
+    }

@@ -8,7 +8,7 @@ from collections.abc import Generator
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal, TypedDict
 
 from . import state
@@ -16,7 +16,7 @@ from .boundary import git_worktree_tops, resolve_root
 from .changeplan import ChangePlan, Move, path_conflict
 from .errors import SemRefactorError
 from .fileops import DIRECTORY_FLAGS, FileOps, defer_interrupt, hash_bytes
-from .fsrules import fold_name, is_case_insensitive
+from .fsrules import canonical_key, fold_name, is_case_insensitive
 
 
 class ApplyResult(TypedDict):
@@ -56,6 +56,7 @@ class JournalEntry:
     ]
     path: str
     written_hash: str | None = None
+    identity: os.stat_result | None = None
     related: str | None = None
     mode: int | None = None
 
@@ -113,11 +114,38 @@ def _write_backup(ops: FileOps, path: Path, content: bytes) -> None:
         raise state.state_unwritable(path, exc) from exc
 
 
+def _request_directory(
+    root: Path, plan: ChangePlan, request_paths: tuple[str, str] | None
+) -> str | None:
+    if request_paths is None:
+        return None
+    _, destination = request_paths
+    insensitive = is_case_insensitive(root)
+    directory_key = PurePosixPath(canonical_key(root, destination, case_insensitive=insensitive))
+    destinations = [move.destination for move in plan.moves] + [
+        create.path for create in plan.creates
+    ]
+    for path in destinations:
+        key = PurePosixPath(canonical_key(root, path, case_insensitive=insensitive))
+        if directory_key in key.parents:
+            return destination
+    return None
+
+
 class Transaction:
-    def __init__(self, ops: FileOps, plan: ChangePlan, backup: Backup, plan_id: str) -> None:
+    def __init__(
+        self,
+        ops: FileOps,
+        plan: ChangePlan,
+        backup: Backup,
+        plan_id: str,
+        request_directory: str | None,
+    ) -> None:
         self.ops = ops
         self.plan = plan
         self.backup = backup
+        self.request_directory = request_directory
+        self.request_directory_identity: os.stat_result | None = None
         self.journal: list[JournalEntry] = []
         self.result: ApplyResult = {
             "plan_id": plan_id,
@@ -136,10 +164,12 @@ class Transaction:
         for path in sorted(edits.keys() - moved):
             self.edit(path, edits[path])
             self.result["edited"].append(path)
+        self.reserve_request_directory()
         for move in sorted(self.plan.moves, key=lambda item: item.source):
             self.move(move, edits.get(move.source))
             self.result["moved"].append({"from": move.source, "to": move.destination})
         for create in sorted(self.plan.creates, key=lambda item: item.path):
+            self.verify_request_directory()
             with self.ops.open_parent(create.path, on_create=self.record_directory) as (fd, leaf):
                 self.create_file(fd, leaf, create.path, create.content.encode("utf-8"), None)
             self.result["created"].append(create.path)
@@ -147,7 +177,43 @@ class Transaction:
             self.delete(path)
             self.result["deleted"].append(path)
         self.remove_empty_directories(moved | set(self.plan.deletes))
+        self.verify_request_directory()
         return self.result
+
+    def reserve_request_directory(self) -> None:
+        path = self.request_directory
+        if path is None:
+            return
+        with (
+            self.ops.open_parent(path, on_create=self.record_directory) as (parent_fd, leaf),
+            defer_interrupt(),
+        ):
+            self.ops.recheck_parent(parent_fd, path)
+            try:
+                self.ops.mkdir(parent_fd, leaf, 0o777)
+            except FileExistsError as exc:
+                raise path_conflict(path, "request_destination_exists") from exc
+            self.record_directory(path)
+            identity = self.ops.lstat(parent_fd, leaf)
+            self.journal[-1].identity = identity
+            self.request_directory_identity = identity
+
+    def verify_request_directory(self) -> None:
+        path = self.request_directory
+        if path is None:
+            return
+        try:
+            with self.ops.open_parent(path) as (parent_fd, leaf):
+                current = self.ops.lstat(parent_fd, leaf)
+        except FileNotFoundError as exc:
+            raise path_conflict(path, "request_destination_exists") from exc
+        expected = self.request_directory_identity
+        if (
+            expected is None
+            or not stat.S_ISDIR(current.st_mode)
+            or not os.path.samestat(current, expected)
+        ):
+            raise path_conflict(path, "request_destination_exists")
 
     def record_directory(self, path: str) -> None:
         self.journal.append(JournalEntry("created_dir", path))
@@ -168,11 +234,13 @@ class Transaction:
         fd: int | None = None
         try:
             with defer_interrupt():
+                self.verify_request_directory()
+                self.ops.recheck_parent(parent_fd, path)
                 try:
                     fd = self.ops.open_exclusive(parent_fd, leaf, 0o666 if mode is None else 0o600)
                 except FileExistsError as exc:
                     raise path_conflict(path, "destination_exists") from exc
-                entry = JournalEntry("created_file", path)
+                entry = JournalEntry("created_file", path, identity=os.fstat(fd))
                 self.journal.append(entry)
             self.finish_file(fd, content, mode)
             entry.written_hash = hash_bytes(content)
@@ -186,9 +254,10 @@ class Transaction:
         if mode is not None:
             self.ops.fchmod(fd, mode)
 
-    def reserve_temporary(self, parent_fd: int, leaf: str) -> tuple[int, str]:
+    def reserve_temporary(self, parent_fd: int, leaf: str, path: str) -> tuple[int, str]:
         while True:
             temporary = f".{leaf}.sem-refactor-{secrets.token_hex(8)}.tmp"
+            self.ops.recheck_parent(parent_fd, path)
             try:
                 return self.ops.open_exclusive(parent_fd, temporary, 0o600), temporary
             except FileExistsError:
@@ -201,10 +270,20 @@ class Transaction:
         fd: int | None = None
         try:
             with defer_interrupt():
-                fd, temporary = self.reserve_temporary(parent_fd, leaf)
+                fd, temporary = self.reserve_temporary(parent_fd, leaf, path)
                 relative = Path(path).with_name(temporary).as_posix()
-                self.journal.append(JournalEntry("temp_file", relative))
-            yield fd, temporary
+                entry = JournalEntry("temp_file", relative, identity=os.fstat(fd))
+                self.journal.append(entry)
+            try:
+                yield fd, temporary
+            except (Exception, KeyboardInterrupt):
+                if entry in self.journal:
+                    try:
+                        self.ops.recheck_parent(parent_fd, path)
+                    except SemRefactorError:
+                        self.ops.discard_owned_file(parent_fd, temporary, fd)
+                        self.journal.remove(entry)
+                raise
         finally:
             if fd is not None:
                 os.close(fd)
@@ -219,15 +298,21 @@ class Transaction:
             yield opened
 
     def edit(self, path: str, content: bytes) -> None:
-        with self.source_parent(path) as (parent_fd, leaf):
-            with self.temporary_file(parent_fd, leaf, path) as (fd, temporary):
-                self.finish_file(fd, content, self.backup.files[path].mode)
+        with (
+            self.source_parent(path) as (parent_fd, leaf),
+            self.temporary_file(parent_fd, leaf, path) as (fd, temporary),
+        ):
+            self.finish_file(fd, content, self.backup.files[path].mode)
             written_hash = hash_bytes(content)
+            identity = os.fstat(fd)
             self.verify(parent_fd, leaf, path)
             with defer_interrupt():
+                self.ops.recheck_parent(parent_fd, path)
                 self.ops.replace(parent_fd, temporary, leaf)
                 self.journal.pop()
-                self.journal.append(JournalEntry("replaced", path, written_hash=written_hash))
+                self.journal.append(
+                    JournalEntry("replaced", path, written_hash=written_hash, identity=identity)
+                )
 
     def move(self, move: Move, content: bytes | None) -> None:
         if content is None:
@@ -238,6 +323,7 @@ class Transaction:
         ) == fold_name(move.destination, case_insensitive=True):
             self.move_case_only(move, content, mode)
             return
+        self.verify_request_directory()
         with (
             self.ops.open_parent(move.destination, on_create=self.record_directory) as (
                 target,
@@ -253,11 +339,14 @@ class Transaction:
         with self.source_parent(move.source) as (parent_fd, source):
             with self.temporary_file(parent_fd, source, move.source) as (_, temporary):
                 temporary_path = Path(move.source).with_name(temporary).as_posix()
-            self.verify(parent_fd, source, move.source)
-            with defer_interrupt():
-                self.ops.rename(parent_fd, source, temporary)
-                self.journal.pop()
-                self.journal.append(JournalEntry("renamed", move.source, related=temporary_path))
+                self.verify(parent_fd, source, move.source)
+                with defer_interrupt():
+                    self.ops.recheck_parent(parent_fd, move.source)
+                    self.ops.rename(parent_fd, source, temporary)
+                    self.journal.pop()
+                    self.journal.append(
+                        JournalEntry("renamed", move.source, related=temporary_path)
+                    )
             self.create_file(
                 parent_fd, Path(move.destination).name, move.destination, content, mode
             )
@@ -267,6 +356,7 @@ class Transaction:
             ):
                 raise _stale(move.source)
             with defer_interrupt():
+                self.ops.recheck_parent(parent_fd, temporary_path)
                 self.ops.unlink(parent_fd, temporary)
                 self.journal.append(
                     JournalEntry("removed_tmp", temporary_path, related=move.source)
@@ -276,6 +366,7 @@ class Transaction:
         with self.source_parent(path) as (parent_fd, leaf):
             self.verify(parent_fd, leaf, path)
             with defer_interrupt():
+                self.ops.recheck_parent(parent_fd, path)
                 self.ops.unlink(parent_fd, leaf)
                 self.journal.append(JournalEntry("unlinked", path))
 
@@ -289,6 +380,7 @@ class Transaction:
                     if not stat.S_ISDIR(mode):
                         continue
                     with defer_interrupt():
+                        self.ops.recheck_parent(parent_fd, path)
                         self.ops.rmdir(parent_fd, leaf)
                         self.journal.append(
                             JournalEntry("removed_dir", path, mode=stat.S_IMODE(mode))
@@ -299,14 +391,14 @@ class Transaction:
                 raise
             self.result["directories_removed"].append(path)
 
-    def restore_exclusive(self, parent_fd: int, leaf: str, source: str) -> None:
+    def restore_exclusive(self, parent_fd: int, leaf: str, path: str, source: str) -> None:
         content = self.read_backup(source)
+        self.ops.recheck_parent(parent_fd, path)
         fd = self.ops.open_exclusive(parent_fd, leaf, 0o600)
         try:
             self.finish_file(fd, content, self.backup.files[source].mode)
         except (Exception, KeyboardInterrupt):
-            with suppress(FileNotFoundError):
-                self.ops.unlink(parent_fd, leaf)
+            self.ops.discard_owned_file(parent_fd, leaf, fd)
             raise
         finally:
             os.close(fd)
@@ -321,17 +413,32 @@ class Transaction:
         if current != expected:
             raise RollbackRefused("modified_after_write")
 
-    def restore_replaced(self, parent_fd: int, leaf: str, path: str, written_hash: str) -> None:
-        self.require_written_hash(parent_fd, leaf, path, written_hash)
-        content = self.read_backup(path)
-        fd, temporary = self.reserve_temporary(parent_fd, leaf)
+    def require_identity(self, parent_fd: int, leaf: str, original: os.stat_result) -> None:
         try:
-            self.finish_file(fd, content, self.backup.files[path].mode)
-            self.require_written_hash(parent_fd, leaf, path, written_hash)
+            current = self.ops.lstat(parent_fd, leaf)
+        except FileNotFoundError as exc:
+            raise RollbackRefused("modified_after_write") from exc
+        if not os.path.samestat(current, original):
+            raise RollbackRefused("modified_after_write")
+
+    def require_written_file(self, parent_fd: int, leaf: str, entry: JournalEntry) -> None:
+        assert entry.identity is not None
+        self.require_identity(parent_fd, leaf, entry.identity)
+        if entry.written_hash is not None:
+            self.require_written_hash(parent_fd, leaf, entry.path, entry.written_hash)
+            self.require_identity(parent_fd, leaf, entry.identity)
+
+    def restore_replaced(self, parent_fd: int, leaf: str, entry: JournalEntry) -> None:
+        self.require_written_file(parent_fd, leaf, entry)
+        content = self.read_backup(entry.path)
+        fd, temporary = self.reserve_temporary(parent_fd, leaf, entry.path)
+        try:
+            self.finish_file(fd, content, self.backup.files[entry.path].mode)
+            self.require_written_file(parent_fd, leaf, entry)
+            self.ops.recheck_parent(parent_fd, entry.path)
             self.ops.replace(parent_fd, temporary, leaf)
         except (Exception, KeyboardInterrupt):
-            with suppress(FileNotFoundError):
-                self.ops.unlink(parent_fd, temporary)
+            self.ops.discard_owned_file(parent_fd, temporary, fd)
             raise
         finally:
             os.close(fd)
@@ -340,17 +447,21 @@ class Transaction:
         with self.ops.open_parent(entry.path) as (parent_fd, leaf):
             match entry.kind:
                 case "temp_file":
+                    assert entry.identity is not None
+                    self.ops.recheck_parent(parent_fd, entry.path)
                     with suppress(FileNotFoundError):
+                        current = self.ops.lstat(parent_fd, leaf)
+                        if not os.path.samestat(current, entry.identity):
+                            raise RollbackRefused("modified_after_write")
                         self.ops.unlink(parent_fd, leaf)
                 case "created_file":
-                    if entry.written_hash is not None:
-                        self.require_written_hash(parent_fd, leaf, entry.path, entry.written_hash)
+                    self.require_written_file(parent_fd, leaf, entry)
+                    self.ops.recheck_parent(parent_fd, entry.path)
                     self.ops.unlink(parent_fd, leaf)
                 case "replaced":
-                    assert entry.written_hash is not None
-                    self.restore_replaced(parent_fd, leaf, entry.path, entry.written_hash)
+                    self.restore_replaced(parent_fd, leaf, entry)
                 case "unlinked":
-                    self.restore_exclusive(parent_fd, leaf, entry.path)
+                    self.restore_exclusive(parent_fd, leaf, entry.path, entry.path)
                 case "renamed":
                     assert entry.related is not None
                     try:
@@ -363,14 +474,19 @@ class Transaction:
                     self.require_written_hash(
                         parent_fd, temporary, entry.related, self.plan.base_hashes[entry.path]
                     )
+                    self.ops.recheck_parent(parent_fd, entry.path)
                     self.ops.rename(parent_fd, temporary, leaf)
                 case "removed_tmp":
                     assert entry.related is not None
-                    self.restore_exclusive(parent_fd, leaf, entry.related)
+                    self.restore_exclusive(parent_fd, leaf, entry.path, entry.related)
                 case "created_dir":
+                    if entry.identity is not None:
+                        self.require_identity(parent_fd, leaf, entry.identity)
+                    self.ops.recheck_parent(parent_fd, entry.path)
                     self.ops.rmdir(parent_fd, leaf)
                 case "removed_dir":
                     assert entry.mode is not None
+                    self.ops.recheck_parent(parent_fd, entry.path)
                     self.ops.mkdir(parent_fd, leaf, entry.mode)
                     fd = os.open(leaf, DIRECTORY_FLAGS, dir_fd=parent_fd)
                     try:
@@ -450,7 +566,8 @@ def apply_plan(
         )
         ops = file_ops(root_real, git_tops, root_fd)
         backup = _backup(ops, loaded)
-        transaction = Transaction(ops, loaded.plan, backup, plan_id)
+        request_directory = _request_directory(root_real, loaded.plan, loaded.request_paths)
+        transaction = Transaction(ops, loaded.plan, backup, plan_id, request_directory)
         applied = False
         try:
             result = transaction.run()

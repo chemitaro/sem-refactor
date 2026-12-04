@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from test_preview import invoke
 from test_typescript_backend import FIXTURES, backend_request, wrap_tsserver
-from test_typescript_move import install_context_engine
+from test_typescript_move import install_context_engine, saved_plan
 from typescript_support import install_typescript, tree_snapshot, typescript_packages
 from typescript_support import node as node_fixture
 
@@ -31,6 +31,25 @@ def symbol_root(
     root = shutil.copytree(FIXTURES / "symbol", tmp_path / "project")
     install_typescript(root, typescript_packages[release])
     return root
+
+
+def assert_tsservers_stopped(marker: Path) -> None:
+    processes = [json.loads(line) for line in marker.read_text(encoding="utf-8").splitlines()]
+    assert len(processes) == 2
+    for process in processes:
+        with pytest.raises(ProcessLookupError):
+            os.kill(process["pid"], 0)
+
+
+def typecheck_symbol_fixture(node: str, root: Path) -> None:
+    tsc = subprocess.run(
+        [node, "node_modules/typescript/lib/tsc.js", "--noEmit", "-p", "tsconfig.test.json"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert tsc.returncode == 0, (tsc.stdout, tsc.stderr)
 
 
 def rename_preview(
@@ -330,14 +349,10 @@ def test_rename_across_contexts(
     preview = reply["result"]
     assert tree_snapshot(symbol_root) == before
     assert not list((tmp_path / "temp").glob("sem-refactor-ts-*"))
-    processes = [json.loads(line) for line in marker.read_text(encoding="utf-8").splitlines()]
-    assert len(processes) == 2
-    for process in processes:
-        with pytest.raises(ProcessLookupError):
-            os.kill(process["pid"], 0)
+    assert_tsservers_stopped(marker)
 
     plan_id = preview["plan_id"]
-    plan = json.loads((tmp_path / "state/plans" / plan_id / "plan.json").read_bytes())
+    plan = saved_plan(tmp_path, plan_id)
     golden = FIXTURES / "expected/rename-contexts"
     expected = {
         file.relative_to(golden).as_posix(): file.read_bytes() for file in golden.rglob("*.ts")
@@ -360,20 +375,7 @@ def test_rename_across_contexts(
             for path, contents in expected.items()
         },
     }
-    tsc = subprocess.run(
-        [
-            node_fixture,
-            "node_modules/typescript/lib/tsc.js",
-            "--noEmit",
-            "-p",
-            "tsconfig.test.json",
-        ],
-        cwd=symbol_root,
-        capture_output=True,
-        text=True,
-        timeout=20,
-    )
-    assert tsc.returncode == 0, (tsc.stdout, tsc.stderr)
+    typecheck_symbol_fixture(node_fixture, symbol_root)
 
 
 @pytest.mark.parametrize("release", ["6.0"])
@@ -390,7 +392,7 @@ def test_rename_can_select_only_the_standard_config(
         for warning in preview["warnings"]
         if warning["code"] == "TSCONFIG_NOT_SEARCHED"
     ] == ["tsconfig.test.json"]
-    plan = json.loads((tmp_path / "state/plans" / preview["plan_id"] / "plan.json").read_bytes())
+    plan = saved_plan(tmp_path, preview["plan_id"])
     assert [edit["path"] for edit in plan["edits"]] == [
         "src/app.ts",
         "src/index.ts",
@@ -416,4 +418,144 @@ def test_rename_conflicting_contexts_do_not_save_a_plan(
     contexts = conflict["backend"]["contexts"]
     assert [group["tsconfigs"] for group in contexts] == [["tsconfig.json"], ["tsconfig.test.json"]]
     assert contexts[0]["sha256"] != contexts[1]["sha256"]
+    assert not list((tmp_path / "state/plans").glob("*"))
+
+
+def move_symbol_preview(
+    capsys: pytest.CaptureFixture[str], root: Path, symbol: str, destination: str
+) -> tuple[int, dict[str, Any]]:
+    return invoke(
+        capsys,
+        "move-symbol",
+        "--root",
+        str(root),
+        "--language",
+        "typescript",
+        "--from",
+        "src/shapes.ts",
+        "--symbol",
+        symbol,
+        "--to",
+        destination,
+    )
+
+
+@pytest.mark.parametrize(
+    ("release", "version"), [("5.5", "5.5.4"), ("5.9", "5.9.3"), ("6.0", "6.0.3")]
+)
+@pytest.mark.parametrize(
+    ("case", "symbol", "destination", "creates_file"),
+    [
+        ("existing", "area", "src/geometry.ts", False),
+        ("new", "Circle", "src/circle.ts", True),
+        ("new-dir", "Circle", "src/models/circle.ts", True),
+    ],
+)
+def test_move_symbol_preview_apply_and_typecheck(
+    capsys: pytest.CaptureFixture[str],
+    node_fixture: str,
+    symbol_root: Path,
+    tmp_path: Path,
+    version: str,
+    case: str,
+    symbol: str,
+    destination: str,
+    creates_file: bool,
+) -> None:
+    marker = tmp_path / "tsserver.jsonl"
+    wrap_tsserver(symbol_root, marker, append=True)
+    before = tree_snapshot(symbol_root)
+    golden = FIXTURES / "expected" / f"move-symbol-{case}"
+    expected = {
+        file.relative_to(golden).as_posix(): file.read_bytes() for file in golden.rglob("*.ts")
+    }
+    assert set(expected) == {
+        "src/app.ts",
+        "src/index.ts",
+        "src/shapes.ts",
+        "test/shapes.test.ts",
+        destination,
+    }
+    status, reply = move_symbol_preview(capsys, symbol_root, symbol, destination)
+    assert status == 0 and reply["ok"], reply.get("error")
+    preview = reply["result"]
+    assert tree_snapshot(symbol_root) == before
+    assert not list((tmp_path / "temp").glob("sem-refactor-ts-*"))
+    assert_tsservers_stopped(marker)
+
+    plan_id = preview["plan_id"]
+    plan = saved_plan(tmp_path, plan_id)
+    assert plan["engine"] == {"name": "tsserver", "version": version}
+    assert plan["leftover_patterns"] == []
+    assert not any(warning["code"] == "LEFTOVER_REFERENCE" for warning in preview["warnings"])
+    assert plan["moves"] == plan["deletes"] == []
+    assert plan["conflicts"] == []
+    assert plan["creates"] == (
+        [{"path": destination, "content": expected[destination].decode()}] if creates_file else []
+    )
+    edits = {
+        path: contents
+        for path, contents in expected.items()
+        if not creates_file or path != destination
+    }
+    assert {edit["path"]: edit["new_content"].encode() for edit in plan["edits"]} == edits
+    assert plan["base_hashes"] == {path: f"sha256:{before[path][1]}" for path in edits}
+
+    status, reply = invoke(capsys, "apply", "--root", str(symbol_root), "--plan", plan_id)
+    assert status == 0 and reply["ok"], reply
+    for path, contents in expected.items():
+        assert (symbol_root / path).read_bytes() == contents
+    expected_digests = {path: digest for path, (_, digest) in before.items() if digest is not None}
+    expected_digests.update(
+        {path: hashlib.sha256(contents).hexdigest() for path, contents in expected.items()}
+    )
+    assert {
+        path: digest
+        for path, (_, digest) in tree_snapshot(symbol_root).items()
+        if digest is not None
+    } == expected_digests
+    typecheck_symbol_fixture(node_fixture, symbol_root)
+
+
+@pytest.mark.parametrize("release", ["5.1"])
+def test_move_symbol_rejects_older_typescript_in_cli(
+    capsys: pytest.CaptureFixture[str], symbol_root: Path, tmp_path: Path
+) -> None:
+    marker = tmp_path / "tsserver.jsonl"
+    wrap_tsserver(symbol_root, marker, append=True)
+    status, reply = move_symbol_preview(capsys, symbol_root, "area", "src/geometry.ts")
+    assert status == 4 and reply["error"]["code"] == "UNSUPPORTED_ENGINE", reply
+    details = reply["error"]["details"]
+    assert (details["reason"], details["minimum"], details["version"]) == (
+        "move_symbol_version",
+        "5.5.0",
+        "5.1.6",
+    )
+    assert not marker.exists()
+    assert not list((tmp_path / "state/plans").glob("*"))
+
+    status, reply = rename_preview(capsys, symbol_root)
+    assert status == 0 and reply["ok"], reply
+    assert_tsservers_stopped(marker)
+
+
+@pytest.mark.parametrize("release", ["6.0"])
+def test_move_symbol_conflicting_creates_do_not_save_a_plan(
+    capsys: pytest.CaptureFixture[str],
+    symbol_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install_context_engine(symbol_root)
+    monkeypatch.setenv("SEM_REFACTOR_TEST_CONTEXTS_MODE", "move-conflict")
+    destination = "src/area.ts"
+    status, reply = move_symbol_preview(capsys, symbol_root, "area", destination)
+    assert status == 3 and reply["error"]["code"] == "PLAN_CONFLICT", reply.get("error")
+    (conflict,) = reply["error"]["details"]["conflicts"]
+    assert conflict["path"] == destination
+    assert conflict["backend"]["reason"] == "context_mismatch"
+    contexts = conflict["backend"]["contexts"]
+    assert [group["tsconfigs"] for group in contexts] == [["tsconfig.json"], ["tsconfig.test.json"]]
+    assert contexts[0]["sha256"] != contexts[1]["sha256"]
+    assert not (symbol_root / destination).exists()
     assert not list((tmp_path / "state/plans").glob("*"))

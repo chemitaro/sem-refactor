@@ -12,9 +12,17 @@ ID: "iss-00009"
 
 ## Outcome
 
+- Python バックエンドの move-file：モジュールとパッケージの移動・改名、import の書き換え、移動先の存在（DESTINATION_EXISTS）、新しいディレクトリへの `__init__.py`、パッケージの中のほかのファイルの移動と IGNORED_FILES_NOT_MOVED、leftover_patterns、Rope が書き換えない import の事後の検査（F-04）。実装は Codex gpt-6.2-sol / medium（7a9d9dc、3679f74、21388cb、9cb0c57）、main のマージ 82219e1。
+
 ## Verification
 
+- 最終品質ゲート iss-00009-fqg1 は 82219e1 で合格（詳細は `## レビュー記録`）。PR #21（https://github.com/chemitaro/sem-refactor/pull/21）の CI：run 47303250304（head 82219e1）の全ジョブが success。GitHub は MERGEABLE・CLEAN（2026-12-04T09:08Z 観測、watch-pr-checks exit 0、OBSERVED_CI_PASS）。
+
 ## Residual Risks / Follow-ups
+
+- source folder の直下への移動と名前空間パッケージをまたぐ移動は UNSUPPORTED_TARGET（Rope 1.16 の modname の制約。Phase 2）。関数の中の import など Rope が書き換えない位置は F-04 で止まる（変換は Phase 2）。
+- 統合核の残りの検出は部分文字列で照合するので、新しい名前が旧名で始まると誤った LEFTOVER_REFERENCE が出る（統合核の改善の提案）。
+- `a.py` の移動で同名の `a.pyi` は動かない。
 
 ## レビュー記録
 

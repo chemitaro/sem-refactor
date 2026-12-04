@@ -1,0 +1,39 @@
+{
+  "schema": "specdock.todo/v1",
+  "id": "t-hmn8",
+  "title": "APIFY_API_TOKEN と BING_SUBSCRIPTION_KEY の失効と再発行",
+  "kind": "operate",
+  "status": "open",
+  "created_at": "2026-12-04T12:56:52Z",
+  "updated_at": "2026-12-04T12:56:52Z",
+  "origin": {
+    "by": "human",
+    "role": null
+  },
+  "body": "iss-00015 の e2e テストの初回の失敗表示で、2つの値が Codex の会話に入った（2026-12-04）。Git・作業ツリー・SpecDock・GitHub には値なしを統括が確認済み。本人が後で差し替えると回答済み。",
+  "options": [],
+  "recommendation": null,
+  "reply_to": null,
+  "effort": null,
+  "due": "2026-12-04T16:56:52Z",
+  "snooze_until": null,
+  "scopes": {
+    "related": [],
+    "blocks": []
+  },
+  "links": [],
+  "tags": [],
+  "subtasks": [],
+  "resolution": null,
+  "history": [
+    {
+      "at": "2026-12-04T12:56:52Z",
+      "by": "human",
+      "role": null,
+      "action": "added",
+      "target": null,
+      "note": null,
+      "fields": []
+    }
+  ]
+}

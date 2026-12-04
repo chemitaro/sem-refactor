@@ -123,6 +123,27 @@ test.each([
 });
 
 test.each([
+  {},
+  [{}],
+  [{ info: { projectName: 12, isInferred: false } }],
+  [{ info: { projectName: "tsconfig.json", isInferred: "false" } }],
+])("fails closed on an invalid project list %j", async (body) => {
+  const child = await fakeServer(
+    `respond(req, { body: ${JSON.stringify(body)} });`,
+  );
+  try {
+    await expect(
+      child.request("synchronizeProjectList", { knownProjects: [] }),
+    ).rejects.toMatchObject({
+      code: "ENGINE_ERROR",
+      details: { reason: "protocol" },
+    });
+  } finally {
+    await child.stop();
+  }
+});
+
+test.each([
   [
     "Unrecognized JSON command: navtree",
     "UNSUPPORTED_ENGINE",

@@ -82,6 +82,14 @@ Rope が書き換えられず旧名が残る import や、移動で参照先が�
 
 計算後に旧位置の import や属性参照が残る場合、移動が不完全な場合、新たに循環 import や移動先の名前の衝突が発生した場合、他ファイルが使う import が消えた場合は `UNSUPPORTED_TARGET` を返します。Rope がほかの未使用 import を消した場合は `IMPORT_REMOVED` をプレビューに表示します。
 
+TypeScript の `rename-symbol`、`move-file`、`move-symbol` は、探索したすべての tsconfig の文脈で計算します。`--tsconfig` で計算する設定を選べます。文脈間で編集結果が食い違うと `PLAN_CONFLICT` で止まります。
+
+`move-symbol --language typescript` は、トップレベルの宣言1つを既存または新規のファイルへ移します。`export default` と、1つの文で複数の名前を宣言する場合は対象外です。対象の TypeScript は 5.5 以上が必要です。5.1〜5.4 では `UNSUPPORTED_ENGINE` を返します。
+
+移動先に同じ名前の宣言や import があると `DESTINATION_EXISTS` で止まります。該当する import は削除してから移してください。移す名前の直接の再エクスポート（`export { x } from "..."`）が書き換わらないときは、移動元以外の barrel からの再エクスポートも含めて `UNSUPPORTED_TARGET`（`reference_not_updated`）で止まります。import と `from` のない export の2文に書き換えてから移してください。
+
+TypeScript の `move-symbol` の `leftover_patterns` は空です。移動元に残る宣言への `export` の追加や、移動先から移動元への循環 import は tsserver の結果をそのまま使います。`export *` の barrel を通した import が移動で壊れても、プレビューは成功する場合があります。適用後に型検査とテストで確かめてください。
+
 手元の対象を診断するときは `uv run sem-refactor doctor --root <dir>` を実行します。
 共通の診断に続いて言語ごとの結果が返り、未インストールのバックエンドは `BACKEND_START_FAILED` と表示されます。診断結果は出力の `result.checks` の各項目で確認できます。
 

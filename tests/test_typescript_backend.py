@@ -160,9 +160,8 @@ def test_typescript_preview_apply_and_typecheck(
             and warning["text"] == 'export const explanation = "calculate and Counter";'
             for warning in preview["warnings"]
         )
-        assert any(
-            warning["code"] == "TSCONFIG_NOT_SEARCHED" and warning["path"] == "tsconfig.test.json"
-            for warning in preview["warnings"]
+        assert not any(
+            warning["code"] == "TSCONFIG_NOT_SEARCHED" for warning in preview["warnings"]
         )
 
     status, reply = invoke(capsys, "apply", "--root", str(root), "--plan", plan_id)
@@ -360,13 +359,14 @@ def test_rename_rejects_non_utf8_references(node_fixture: str, rename_root: Path
     assert details["path"] == "src/consumer.ts"
 
 
-def wrap_tsserver(root: Path, marker: Path) -> None:
+def wrap_tsserver(root: Path, marker: Path, *, append: bool = False) -> None:
     server = root / "node_modules/typescript/lib/tsserver.js"
     original = server.with_name("original-tsserver.js")
     server.rename(original)
+    write = "appendFileSync" if append else "writeFileSync"
     server.write_text(
-        f"require('node:fs').writeFileSync({json.dumps(str(marker))}, "
-        "JSON.stringify({pid: process.pid, log: Object.hasOwn(process.env, 'TSS_LOG')}));\n"
+        f"require('node:fs').{write}({json.dumps(str(marker))}, "
+        "JSON.stringify({pid: process.pid, log: Object.hasOwn(process.env, 'TSS_LOG')}) + '\\n');\n"
         "require('./original-tsserver.js');\n",
         encoding="utf-8",
     )
@@ -419,9 +419,8 @@ def test_rename_translates_tsserver_failures(
         ("references", "language_service_plugins"),
         ("single_quotes", "tsconfig_unverifiable"),
         ("no_inputs", "tsconfig_unverifiable"),
-        ("missing", "no_tsconfig"),
         ("mixed", "language_service_plugins"),
-        ("linked_standard", "language_service_plugins"),
+        ("no_config", "no_tsconfig"),
     ],
 )
 def test_rename_preflight_does_not_launch_tsserver(
@@ -430,18 +429,9 @@ def test_rename_preflight_does_not_launch_tsserver(
     marker = tmp_path / "tsserver.json"
     wrap_tsserver(rename_root, marker)
     plugin_marker = rename_root / "marker"
-    if mode == "missing":
+    if mode == "no_config":
         (rename_root / "tsconfig.json").unlink()
-    elif mode == "linked_standard":
-        plugin_marker = configure_plugin_fixture(rename_root, "direct")
-        standard = rename_root / "src/tsconfig.json"
-        base = standard.with_name("base.json")
-        base.write_text(
-            '{"compilerOptions":{"plugins":[{"name":"probe-plugin"}]},"files":["api.ts"]}',
-            encoding="utf-8",
-        )
-        standard.symlink_to(base.name)
-        (rename_root / "tsconfig.json").write_text('{"include":["src"]}', encoding="utf-8")
+        (rename_root / "tsconfig.test.json").unlink()
     else:
         plugin_marker = configure_plugin_fixture(rename_root, "direct" if mode == "mixed" else mode)
         if mode == "mixed":
@@ -449,11 +439,52 @@ def test_rename_preflight_does_not_launch_tsserver(
                 '{"include":["missing"]}', encoding="utf-8"
             )
     details = assert_rename_error(node_fixture, rename_root, "UNSUPPORTED_TARGET", reason)
-    if mode != "missing":
+    if mode != "no_config":
         assert details["configs"]
         if mode == "mixed":
             assert sorted(config["verified"] for config in details["configs"]) == [False, True]
     assert not marker.exists()
+    assert not plugin_marker.exists()
+
+
+@pytest.mark.parametrize("missing_standard", [True, False], ids=["missing", "outside_include"])
+def test_rename_rejects_files_absent_from_every_context(
+    node_fixture: str,
+    rename_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    missing_standard: bool,
+) -> None:
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    if missing_standard:
+        (rename_root / "tsconfig.json").unlink()
+        file = "src/api.ts"
+        configs = ["tsconfig.test.json"]
+    else:
+        file = "ignored.ts"
+        (rename_root / file).write_text("export const measure = 1;\n", encoding="utf-8")
+        configs = ["tsconfig.json", "tsconfig.test.json"]
+    details = assert_rename_error(
+        node_fixture, rename_root, "UNSUPPORTED_TARGET", "file_not_in_context", file=file
+    )
+    assert details == {"reason": "file_not_in_context", "file": file, "tsconfigs": configs}
+
+
+def test_rename_does_not_load_the_plugin_in_a_linked_standard_config(
+    node_fixture: str, rename_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    plugin_marker = configure_plugin_fixture(rename_root, "direct")
+    standard = rename_root / "src/tsconfig.json"
+    base = standard.with_name("base.json")
+    base.write_text(
+        '{"compilerOptions":{"plugins":[{"name":"probe-plugin"}]},"files":["api.ts"]}',
+        encoding="utf-8",
+    )
+    standard.symlink_to(base.name)
+    (rename_root / "tsconfig.json").write_text('{"include":["src"]}', encoding="utf-8")
+    status, reply = rename_request(node_fixture, rename_root)
+    assert status == 0 and reply["ok"], reply
     assert not plugin_marker.exists()
 
 
@@ -696,7 +727,7 @@ def test_backend_bundle_only_imports_node_builtins() -> None:
     assert all(specifier.startswith("node:") for specifier in imports)
 
 
-def test_move_symbol_is_not_implemented(tmp_path: Path, node_fixture: str) -> None:
+def test_move_symbol_rejects_a_missing_source(tmp_path: Path, node_fixture: str) -> None:
     request = {
         "protocol": PROTOCOL,
         "operation": "move-symbol",
@@ -717,5 +748,5 @@ def test_move_symbol_is_not_implemented(tmp_path: Path, node_fixture: str) -> No
     assert set(response) == {"protocol", "ok", "error"}
     assert response["protocol"] == PROTOCOL
     assert response["ok"] is False
-    assert response["error"]["code"] == "UNSUPPORTED_TARGET"
-    assert response["error"]["details"] == {"reason": "not_implemented"}
+    assert response["error"]["code"] == "INVALID_REQUEST"
+    assert response["error"]["details"] == {"field": "from"}

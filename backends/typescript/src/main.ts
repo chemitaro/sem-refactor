@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { doctor } from "./doctor.js";
 import { BackendError, invalid } from "./errors.js";
 import { moveFile } from "./movefile.js";
+import { moveSymbol } from "./movesymbol.js";
 import { rename } from "./rename.js";
 import { parseRequest, protocol } from "./request.js";
 
@@ -23,13 +24,7 @@ async function main(): Promise<void> {
     } else if (request.operation === "move-file") {
       response = { protocol, ok: true, plan: await moveFile(request) };
     } else {
-      throw new BackendError(
-        "UNSUPPORTED_TARGET",
-        "Operation is not implemented",
-        {
-          reason: "not_implemented",
-        },
-      );
+      response = { protocol, ok: true, plan: await moveSymbol(request) };
     }
   } catch (error) {
     exitCode = 1;

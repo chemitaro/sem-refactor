@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { defaultConfigFor, discoverConfigs } from "../src/tsconfig.js";
+import { discoverConfigs } from "../src/tsconfig.js";
 
 let parent: string;
 let root: string;
@@ -55,31 +55,4 @@ test("discovers standard and named configurations without traversing skipped dir
       }),
     );
   }
-});
-
-test("selects the nearest standard configuration and prefers tsconfig within a directory", () => {
-  expect(() => defaultConfigFor(root, "src/index.ts")).toThrow(
-    expect.objectContaining({
-      code: "UNSUPPORTED_TARGET",
-      details: { reason: "no_tsconfig" },
-    }),
-  );
-  file("", "tsconfig.json");
-  file("src", "jsconfig.json");
-  expect(defaultConfigFor(root, "src/index.ts")).toBe("src/jsconfig.json");
-  const selected = file("src", "tsconfig.json");
-  expect(defaultConfigFor(root, "src/index.ts", [selected])).toBe(
-    "src/tsconfig.json",
-  );
-  expect(() =>
-    defaultConfigFor(root, "src/index.ts", ["tsconfig.json"]),
-  ).toThrow(
-    expect.objectContaining({
-      code: "UNSUPPORTED_TARGET",
-      details: {
-        reason: "tsconfig_context_not_supported",
-        tsconfigs: ["tsconfig.json"],
-      },
-    }),
-  );
 });

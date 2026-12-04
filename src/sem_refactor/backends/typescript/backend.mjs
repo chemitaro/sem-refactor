@@ -167,36 +167,6 @@ function discoverConfigs(root, explicit = []) {
   }
   return [.../* @__PURE__ */ new Set([...checked, ...configs.sort()])];
 }
-function defaultConfigFor(root, file, explicit) {
-  let directory = dirname(resolve2(root, file));
-  while (isWithin(root, directory)) {
-    for (const name of ["tsconfig.json", "jsconfig.json"]) {
-      const path = join2(directory, name);
-      if (!statSync2(path, { throwIfNoEntry: false })?.isFile()) continue;
-      const tsconfig = relative2(root, path);
-      if (explicit && !explicit.some((value) => resolve2(root, value) === path)) {
-        throw new BackendError(
-          "UNSUPPORTED_TARGET",
-          "The standard configuration must be selected",
-          {
-            reason: "tsconfig_context_not_supported",
-            tsconfigs: explicit
-          }
-        );
-      }
-      return tsconfig;
-    }
-    if (directory === root) break;
-    directory = dirname(directory);
-  }
-  throw new BackendError(
-    "UNSUPPORTED_TARGET",
-    "No standard TypeScript configuration",
-    {
-      reason: "no_tsconfig"
-    }
-  );
-}
 async function showConfig(engine, root, path) {
   const child = spawn(
     process.execPath,
@@ -572,6 +542,7 @@ import {
   readFileSync as readFileSync3,
   realpathSync as realpathSync4,
   rmSync,
+  statSync as statSync3,
   writeFileSync
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -634,6 +605,14 @@ var FrameReader = class {
     return frames;
   }
 };
+function isProjectList(body) {
+  return Array.isArray(body) && body.every((entry) => {
+    if (typeof entry !== "object" || entry === null || !("info" in entry))
+      return false;
+    const { info } = entry;
+    return typeof info === "object" && info !== null && "projectName" in info && typeof info.projectName === "string" && "isInferred" in info && typeof info.isInferred === "boolean";
+  });
+}
 var TsServer = class _TsServer {
   constructor(engine, root, requestTimeoutMs) {
     this.requestTimeoutMs = requestTimeoutMs;
@@ -736,7 +715,9 @@ var TsServer = class _TsServer {
       const body = "body" in frame ? frame.body : void 0;
       if (command === "configure" || command === "openExternalProject") {
         entry.resolve(void 0);
-      } else if (typeof body !== "object" || body === null || command === "getEditsForFileRename" && !Array.isArray(body)) {
+      } else if (command === "synchronizeProjectList" && !isProjectList(body)) {
+        entry.reject(protocolError("Invalid tsserver project list"));
+      } else if (typeof body !== "object" || body === null || (command === "getEditsForFileRename" || command === "selectionRange" || command === "getApplicableRefactors") && !Array.isArray(body)) {
         entry.reject(
           protocolError(`Missing tsserver response body for ${command}`)
         );
@@ -896,7 +877,8 @@ function fallbackWrapperConfig(configPath, config) {
     files: files.map((file) => absolutePath(dirname2(configPath), file))
   };
 }
-function mergeContextEdits(root, sources, results) {
+function mergeContextEdits(root, sources, results, newFiles = []) {
+  const newPaths = new Set(newFiles);
   const alternatives = /* @__PURE__ */ new Map();
   for (const { tsconfig, files, wrapperPath } of results) {
     const contextEdits = /* @__PURE__ */ new Map();
@@ -909,10 +891,19 @@ function mergeContextEdits(root, sources, results) {
       contextEdits.set(path, edits2);
     }
     for (const [path, changes] of contextEdits) {
-      const source = sources.read(path);
-      const contents = applyEdits(source.text, changes);
-      if (contents === source.text) continue;
-      const fullContents = source.bom + contents;
+      const source = newPaths.has(path) ? void 0 : sources.read(path);
+      const previous = source?.text ?? "";
+      const normalized = source ? changes : changes.map((change) => {
+        const { start, end } = change;
+        if (start.line === 0 && start.offset === 0 && end.line === 0 && end.offset === 0) {
+          const position = { line: 1, offset: 1 };
+          return { ...change, start: position, end: position };
+        }
+        return change;
+      });
+      const contents = applyEdits(previous, normalized);
+      if (contents === previous) continue;
+      const fullContents = (source?.bom ?? "") + contents;
       const groups = alternatives.get(path) ?? /* @__PURE__ */ new Map();
       const tsconfigs = groups.get(fullContents) ?? [];
       tsconfigs.push(tsconfig);
@@ -921,15 +912,21 @@ function mergeContextEdits(root, sources, results) {
     }
   }
   const edits = [];
+  const creates = [];
   const hashes = [];
   const conflicts = [];
   for (const [path, groups] of [...alternatives].sort(
     ([a], [b]) => a < b ? -1 : 1
   )) {
     if (groups.size === 1) {
-      for (const new_content of groups.keys())
-        edits.push({ path, new_content });
-      hashes.push([path, baseHash(sources.read(path).bytes)]);
+      for (const content of groups.keys()) {
+        if (newPaths.has(path)) {
+          creates.push({ path, content });
+        } else {
+          edits.push({ path, new_content: content });
+          hashes.push([path, baseHash(sources.read(path).bytes)]);
+        }
+      }
     } else {
       conflicts.push({
         path,
@@ -941,7 +938,7 @@ function mergeContextEdits(root, sources, results) {
       });
     }
   }
-  return { edits, base_hashes: Object.fromEntries(hashes), conflicts };
+  return { edits, creates, base_hashes: Object.fromEntries(hashes), conflicts };
 }
 function selectContexts(root, explicit) {
   const configs = discoverConfigs(root, explicit);
@@ -1080,6 +1077,89 @@ async function verifyContext(session, context) {
     );
   }
 }
+async function contextContains(session, { projectConfig }, absolutePath2) {
+  const { fileNames } = await session.request("projectInfo", {
+    file: projectConfig,
+    projectFileName: projectConfig,
+    needFileNameList: true
+  });
+  if (!Array.isArray(fileNames) || fileNames.some((file) => typeof file !== "string")) {
+    throw new BackendError(
+      "ENGINE_ERROR",
+      "Invalid tsserver project file list",
+      {
+        reason: "protocol"
+      }
+    );
+  }
+  return fileNames.some((file) => equivalentConfig(absolutePath2, file));
+}
+function unexpectedContextProjects(projects, allowed) {
+  return projects.filter(
+    ({ info }) => info.isInferred || !allowed.some((config) => equivalentConfig(config, info.projectName))
+  );
+}
+async function referencedConfigs(engine, root, original) {
+  const pending = [original];
+  const visited = /* @__PURE__ */ new Set();
+  const references = [];
+  for (const config of pending) {
+    let actual;
+    try {
+      actual = realpathSync4.native(config);
+    } catch {
+      return [];
+    }
+    if (visited.has(actual)) continue;
+    visited.add(actual);
+    const result = await showConfig(engine, root, config);
+    if ("error" in result) return [];
+    if (!Array.isArray(result.config.references)) continue;
+    for (const ref of normalizedReferences(
+      dirname2(config),
+      result.config.references
+    )) {
+      if (!isRecord(ref) || typeof ref.path !== "string") return [];
+      let path = ref.path;
+      try {
+        if (statSync3(path).isDirectory()) path = join4(path, "tsconfig.json");
+      } catch {
+        return [];
+      }
+      pending.push(path);
+      references.push(path);
+    }
+  }
+  return references;
+}
+async function verifyIsolation(session, engine, root, context) {
+  const projects = await session.request("synchronizeProjectList", {
+    knownProjects: []
+  });
+  let unexpected = unexpectedContextProjects(projects, [
+    context.projectConfig,
+    context.externalProject
+  ]);
+  if (unexpected.some(({ info }) => !info.isInferred)) {
+    const references = await referencedConfigs(
+      engine,
+      root,
+      join4(root, context.tsconfig)
+    );
+    unexpected = unexpectedContextProjects(unexpected, references);
+  }
+  if (unexpected.length) {
+    throw new BackendError(
+      "ENGINE_ERROR",
+      "tsserver loaded projects outside the selected context",
+      {
+        reason: "context_mixed",
+        tsconfig: context.tsconfig,
+        projects: unexpected.map(({ info }) => info.projectName)
+      }
+    );
+  }
+}
 async function runInContexts(engine, root, contexts, compute) {
   const results = [];
   for (const context of contexts) {
@@ -1091,9 +1171,11 @@ async function runInContexts(engine, root, contexts, compute) {
         options: {}
       });
       await verifyContext(session, context);
+      const files = await compute(session, context);
+      await verifyIsolation(session, engine, root, context);
       results.push({
         tsconfig: context.tsconfig,
-        files: await compute(session, context),
+        files,
         wrapperPath: context.projectConfig === join4(root, context.tsconfig) ? void 0 : context.projectConfig
       });
     } finally {
@@ -1108,7 +1190,7 @@ import {
   lstatSync as lstatSync3,
   readdirSync as readdirSync2,
   realpathSync as realpathSync5,
-  statSync as statSync3
+  statSync as statSync4
 } from "node:fs";
 import { isAbsolute as isAbsolute4, join as join5 } from "node:path";
 function planMovePaths(root, from, to) {
@@ -1197,7 +1279,7 @@ function collectMoves(root, from, to, moves, warnings) {
     }
   }
 }
-function assertMissingDestination(root, to, from, source) {
+function assertDestinationParents(root, to) {
   const parts = to.split("/");
   let parent = root;
   for (const part of parts.slice(0, -1)) {
@@ -1207,12 +1289,15 @@ function assertMissingDestination(root, to, from, source) {
     if (entry.isDirectory()) continue;
     if (entry.isSymbolicLink()) {
       try {
-        if (statSync3(parent).isDirectory()) continue;
+        if (statSync4(parent).isDirectory()) continue;
       } catch {
       }
     }
     destinationExists(to);
   }
+}
+function assertMissingDestination(root, to, from, source) {
+  assertDestinationParents(root, to);
   const target = lstatSync3(join5(root, to), {
     bigint: true,
     throwIfNoEntry: false
@@ -1346,6 +1431,10 @@ async function moveFile({
   return plan;
 }
 
+// src/movesymbol.ts
+import { lstatSync as lstatSync5, realpathSync as realpathSync7 } from "node:fs";
+import { basename as basename2, isAbsolute as isAbsolute6, join as join8, relative as relative7 } from "node:path";
+
 // src/rename.ts
 import { lstatSync as lstatSync4, realpathSync as realpathSync6 } from "node:fs";
 import { isAbsolute as isAbsolute5, join as join7, relative as relative6, sep as sep4 } from "node:path";
@@ -1382,7 +1471,7 @@ function isIdentifier(name) {
 function describe(node) {
   return { kind: node.kind, line: node.spans[0].start.line };
 }
-function select(items, name, scope) {
+function select(items, name, scope, operation = "rename") {
   const kinds = kindsByScope[scope];
   const matches = items.filter(
     (item) => item.text === name && kinds.has(item.kind)
@@ -1406,7 +1495,7 @@ function select(items, name, scope) {
   if (scope !== "owner" && items.some((item) => item.text === name && item.kind === "alias")) {
     throw new BackendError(
       "UNSUPPORTED_TARGET",
-      "TypeScript aliases are not rename targets",
+      `TypeScript aliases are not ${operation} targets`,
       {
         reason: "alias"
       }
@@ -1489,19 +1578,6 @@ function renameEdits(path, text, locations, { oldName, newName, scope }) {
     );
   });
 }
-function editsFromRename(root, sources, locations, names) {
-  const edits = /* @__PURE__ */ new Map();
-  for (const group of locations) {
-    const path = relativeEditPath(root, group.file);
-    const file = edits.get(path) ?? [];
-    const source = sources.read(path);
-    for (const edit of renameEdits(path, source.text, group.locs, names)) {
-      file.push(edit);
-    }
-    edits.set(path, file);
-  }
-  return edits;
-}
 async function rename({
   root,
   args,
@@ -1526,84 +1602,440 @@ async function rename({
     );
   }
   const engine = resolveEngine(root);
-  const configs = discoverConfigs(root, options.tsconfigs);
-  const selected = defaultConfigFor(root, rel, options.tsconfigs);
-  await assertConfigsWithoutPlugins(
-    engine,
+  const { configs, selected, warnings } = selectContexts(
     root,
-    configs.includes(selected) ? configs : [selected, ...configs]
+    options.tsconfigs
   );
-  const sources = new SourceFiles(root);
-  const source = sources.read(rel);
-  const session = await TsServer.start(engine, root);
-  let changes;
-  try {
-    session.open({ file, fileContent: source.text, projectRootPath: root });
-    const project = await session.request("projectInfo", {
-      file,
-      needFileNameList: false
-    });
-    const expected = join7(root, selected);
-    if (!equivalentConfig(expected, project.configFileName)) {
-      throw new BackendError(
-        "ENGINE_ERROR",
-        "tsserver selected an unexpected project",
-        {
-          reason: "unexpected_project",
-          expected,
-          actual: project.configFileName
-        }
+  await assertConfigsWithoutPlugins(engine, root, configs);
+  const plan = await withContextDirectory(root, async (tempDir) => {
+    const contexts = [];
+    for (const [index, tsconfig] of selected.entries()) {
+      contexts.push(
+        await prepareContext(engine, root, tsconfig, tempDir, index)
       );
     }
-    const tree = await session.request("navtree", { file });
-    const position = renameLocation(tree, names, args.new_name);
-    const result = await session.request("rename", {
-      file,
-      ...position,
-      findInStrings: false,
-      findInComments: false
-    });
-    if (!result.info.canRename) {
+    const sources = new SourceFiles(root);
+    let containsSource = false;
+    const results = await runInContexts(
+      engine,
+      root,
+      contexts,
+      async (session, context) => {
+        if (!await contextContains(session, context, file)) return [];
+        containsSource = true;
+        const projectFileName = context.projectConfig;
+        const tree = await session.request("navtree", {
+          file,
+          projectFileName
+        });
+        const position = renameLocation(tree, names, args.new_name);
+        const result = await session.request("rename", {
+          file,
+          projectFileName,
+          ...position,
+          findInStrings: false,
+          findInComments: false
+        });
+        if (!result.info.canRename) {
+          throw new BackendError(
+            "UNSUPPORTED_TARGET",
+            "TypeScript cannot rename the symbol",
+            {
+              reason: "cannot_rename",
+              message: result.info.localizedErrorMessage
+            }
+          );
+        }
+        return result.locs.map(({ file: fileName, locs }) => {
+          const path = relativeEditPath(root, fileName);
+          return {
+            fileName,
+            textChanges: renameEdits(path, sources.read(path).text, locs, {
+              oldName,
+              newName: args.new_name,
+              scope: names.length === 1 ? "top" : "member"
+            })
+          };
+        });
+      }
+    );
+    if (!containsSource) {
       throw new BackendError(
         "UNSUPPORTED_TARGET",
-        "TypeScript cannot rename the symbol",
+        "No selected TypeScript context contains the source file",
         {
-          reason: "cannot_rename",
-          message: result.info.localizedErrorMessage
+          reason: "file_not_in_context",
+          file: rel,
+          tsconfigs: selected
         }
       );
     }
-    changes = sources.buildEdits(
-      editsFromRename(root, sources, result.locs, {
-        oldName,
-        newName: args.new_name,
-        scope: names.length === 1 ? "top" : "member"
-      })
-    );
-  } finally {
-    await session.stop();
+    const changes = mergeContextEdits(root, sources, results);
+    return {
+      ...changes,
+      moves: [],
+      deletes: [],
+      warnings,
+      leftover_patterns: [oldName],
+      engine: { name: "tsserver", version: engine.version }
+    };
+  });
+  assertUnchanged(root, Object.keys(plan.base_hashes), startedAtNs);
+  return plan;
+}
+
+// src/movesymbol.ts
+function validateMoveSymbol(root, { from, to, symbol }) {
+  for (const [field, path] of Object.entries({ from, to })) {
+    const parts = path.split("/");
+    if (isAbsolute6(path) || parts.some((part) => ["", ".", ".."].includes(part))) {
+      invalid(field);
+    }
+    if (parts.includes("node_modules")) {
+      throw new BackendError(
+        "UNSUPPORTED_TARGET",
+        "Move is outside the project",
+        {
+          reason: "outside_project",
+          path
+        }
+      );
+    }
+    if (!/\.(?:ts|tsx|mts|cts|js|jsx)$/.test(path) || /\.d\.(?:ts|mts|cts)$/.test(path)) {
+      invalid(field);
+    }
   }
-  const plan = {
-    ...changes,
-    moves: [],
-    creates: [],
-    deletes: [],
-    conflicts: [],
-    warnings: configs.filter((path) => path !== selected).sort().map((path) => ({
-      code: "TSCONFIG_NOT_SEARCHED",
-      message: `References from ${path} were not searched`,
-      path
-    })),
-    leftover_patterns: [oldName],
-    engine: { name: "tsserver", version: engine.version }
-  };
+  if (!isIdentifier(symbol)) invalid("symbol");
+  const file = join8(root, from);
+  const target = join8(root, to);
+  let source;
+  try {
+    source = lstatSync5(file, { bigint: true });
+    if (!source.isFile() || !isWithin(root, realpathSync7.native(file)))
+      invalid("from");
+  } catch {
+    invalid("from");
+  }
+  if (from === to) invalid("to");
+  assertDestinationParents(root, to);
+  try {
+    const destination = lstatSync5(target, {
+      bigint: true,
+      throwIfNoEntry: false
+    });
+    if (destination) {
+      const actual = realpathSync7.native(target);
+      if (!destination.isFile() || !isWithin(root, actual) || basename2(actual) !== basename2(to) || source.dev === destination.dev && source.ino === destination.ino) {
+        invalid("to");
+      }
+    }
+    return { file, target, existing: destination !== void 0 };
+  } catch {
+    return invalid("to");
+  }
+}
+var minimumVersion = "5.5.0";
+function supportsMoveSymbol(version) {
+  const [major, minor] = version.split(".").map(Number);
+  return major > 5 || major === 5 && minor >= 5;
+}
+function compare(a, b) {
+  return a.line - b.line || a.offset - b.offset;
+}
+function unsupportedDeclaration() {
+  throw new BackendError(
+    "UNSUPPORTED_TARGET",
+    "TypeScript declaration cannot be moved",
+    {
+      reason: "unsupported_declaration"
+    }
+  );
+}
+function selectMoveRange(ranges, items, selected) {
+  let range = ranges[0];
+  if (!range?.parent) unsupportedDeclaration();
+  while (range.parent?.parent) range = range.parent;
+  const { start, end } = range.textSpan;
+  const names = items.filter((item) => {
+    const span = item.spans[0];
+    return item !== selected && item.kind !== "alias" && span !== void 0 && compare(start, span.start) <= 0 && compare(span.end, end) <= 0;
+  }).map((item) => item.text);
+  if (names.length) {
+    throw new BackendError(
+      "UNSUPPORTED_TARGET",
+      "The statement declares more than one symbol",
+      {
+        reason: "multiple_declarations",
+        names: [selected.text, ...names]
+      }
+    );
+  }
+  return range.textSpan;
+}
+function withoutComments(text) {
+  const tokens = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\\.|\/\*[\s\S]*?\*\/|\/\/[^\r\n\u2028\u2029]*/g;
+  return text.replace(tokens, (token) => token.startsWith("/") ? " " : token);
+}
+function rejectDefaultExport(head) {
+  if (/\bdefault\b/.test(withoutComments(head))) {
+    throw new BackendError(
+      "UNSUPPORTED_TARGET",
+      "A default export cannot be moved",
+      {
+        reason: "default_export"
+      }
+    );
+  }
+}
+function verifyUpdatedReferences(references, files) {
+  for (const ref of references) {
+    const updated = files.some(
+      ({ fileName, textChanges }) => equivalentConfig(ref.file, fileName) && textChanges.some(
+        (change) => compare(change.start, change.end) < 0 && compare(change.start, ref.end) < 0 && compare(ref.start, change.end) < 0
+      )
+    );
+    if (!updated) {
+      throw new BackendError(
+        "UNSUPPORTED_TARGET",
+        "TypeScript did not update a reference to the moved symbol",
+        {
+          reason: "reference_not_updated",
+          path: ref.path,
+          line: ref.start.line
+        }
+      );
+    }
+  }
+}
+function moveNotApplicable(message) {
+  throw new BackendError(
+    "UNSUPPORTED_TARGET",
+    "TypeScript cannot move the symbol",
+    {
+      reason: "move_not_applicable",
+      message
+    }
+  );
+}
+var refactor = "Move to file";
+async function moveSymbol({
+  root,
+  args,
+  options,
+  startedAtNs
+}) {
+  const { from, to, symbol } = args;
+  const { file, target, existing } = validateMoveSymbol(root, args);
+  const engine = resolveEngine(root);
+  if (!supportsMoveSymbol(engine.version)) {
+    throw new BackendError(
+      "UNSUPPORTED_ENGINE",
+      "Moving a symbol requires TypeScript 5.5 or newer",
+      {
+        reason: "move_symbol_version",
+        version: engine.version,
+        minimum: minimumVersion
+      }
+    );
+  }
+  const { configs, selected, warnings } = selectContexts(
+    root,
+    options.tsconfigs
+  );
+  await assertConfigsWithoutPlugins(engine, root, configs);
+  const plan = await withContextDirectory(root, async (tempDir) => {
+    const contexts = [];
+    for (const [index, tsconfig] of selected.entries()) {
+      contexts.push(
+        await prepareContext(engine, root, tsconfig, tempDir, index)
+      );
+    }
+    const sources = new SourceFiles(root);
+    const references = /* @__PURE__ */ new Map();
+    let containsSource = false;
+    const results = await runInContexts(
+      engine,
+      root,
+      contexts,
+      async (session, context) => {
+        if (!await contextContains(session, context, file)) return [];
+        containsSource = true;
+        if (existing && !await contextContains(session, context, target)) {
+          throw new BackendError(
+            "UNSUPPORTED_TARGET",
+            "The destination is outside the selected context",
+            {
+              reason: "target_not_in_context",
+              tsconfig: context.tsconfig,
+              path: to
+            }
+          );
+        }
+        const projectFileName = context.projectConfig;
+        const tree = await session.request("navtree", {
+          file,
+          projectFileName
+        });
+        const items = tree.childItems ?? [];
+        const declaration = select(items, symbol, "top", "move");
+        const { nameSpan, spans } = declaration;
+        if (!nameSpan || spans.length !== 1) unsupportedDeclaration();
+        const source = sources.read(from).text;
+        rejectDefaultExport(
+          source.slice(
+            toOffset(source, spans[0].start),
+            toOffset(source, nameSpan.start)
+          )
+        );
+        if (existing) {
+          const destination = await session.request("navtree", {
+            file: target,
+            projectFileName
+          });
+          const existingSymbol = destination.childItems?.find(
+            (item) => item.text === symbol
+          );
+          if (existingSymbol) {
+            throw new BackendError(
+              "DESTINATION_EXISTS",
+              "The destination already declares the name",
+              {
+                path: to,
+                existing: describe(existingSymbol)
+              }
+            );
+          }
+        }
+        const ranges = await session.request("selectionRange", {
+          file,
+          projectFileName,
+          locations: [nameSpan.start]
+        });
+        const { start, end } = selectMoveRange(ranges, items, declaration);
+        const range = {
+          file,
+          projectFileName,
+          startLine: start.line,
+          startOffset: start.offset,
+          endLine: end.line,
+          endOffset: end.offset
+        };
+        const refactors = await session.request("getApplicableRefactors", {
+          ...range,
+          triggerReason: "invoked",
+          includeInteractiveActions: true
+        });
+        if (!refactors.some(
+          (candidate) => candidate.name === refactor && candidate.actions.some(
+            (action) => action.name === refactor && action.notApplicableReason === void 0
+          )
+        )) {
+          moveNotApplicable();
+        }
+        const { refs } = await session.request("references", {
+          file,
+          projectFileName,
+          ...nameSpan.start
+        });
+        if (!Array.isArray(refs)) {
+          throw new BackendError(
+            "ENGINE_ERROR",
+            "Invalid tsserver references",
+            { reason: "protocol" }
+          );
+        }
+        const contextReferences = [];
+        for (const ref of refs) {
+          if (ref.isDefinition !== false || !ref.contextStart || !ref.contextEnd || equivalentConfig(file, ref.file) || equivalentConfig(target, ref.file))
+            continue;
+          const path = relativeEditPath(root, ref.file);
+          const { text } = sources.read(path);
+          const declaration2 = withoutComments(
+            text.slice(
+              toOffset(text, ref.contextStart),
+              toOffset(text, ref.contextEnd)
+            )
+          ).trimStart();
+          if (/^export\b/.test(declaration2) && /\bfrom\s*["']/.test(declaration2) && text.slice(toOffset(text, ref.start), toOffset(text, ref.end)) === symbol) {
+            contextReferences.push({
+              path,
+              file: ref.file,
+              start: ref.start,
+              end: ref.end
+            });
+          }
+        }
+        references.set(context.tsconfig, contextReferences);
+        const response = await session.request("getEditsForRefactor", {
+          ...range,
+          refactor,
+          action: refactor,
+          interactiveRefactorArguments: { targetFile: target }
+        });
+        if (response.notApplicableReason !== void 0)
+          moveNotApplicable(response.notApplicableReason);
+        for (const edit of response.edits) {
+          if ("isNewFile" in edit && edit.isNewFile === true && (existing || !equivalentConfig(target, edit.fileName))) {
+            throw new BackendError(
+              "ENGINE_ERROR",
+              "tsserver proposed an unexpected new file",
+              {
+                reason: "unexpected_new_file",
+                path: relative7(root, edit.fileName)
+              }
+            );
+          }
+        }
+        return response.edits;
+      }
+    );
+    if (!containsSource) {
+      throw new BackendError(
+        "UNSUPPORTED_TARGET",
+        "No selected TypeScript context contains the source file",
+        {
+          reason: "file_not_in_context",
+          file: from,
+          tsconfigs: selected
+        }
+      );
+    }
+    const changes = mergeContextEdits(
+      root,
+      sources,
+      results,
+      existing ? [] : [to]
+    );
+    for (const { tsconfig, files } of results) {
+      verifyUpdatedReferences(references.get(tsconfig) ?? [], files);
+    }
+    if (changes.conflicts.length === 0 && (!changes.edits.some(({ path }) => path === from) || !(existing ? changes.edits : changes.creates).some(
+      ({ path }) => path === to
+    ))) {
+      throw new BackendError(
+        "ENGINE_ERROR",
+        "tsserver did not edit both sides of the move",
+        {
+          reason: "incomplete_move"
+        }
+      );
+    }
+    return {
+      ...changes,
+      moves: [],
+      deletes: [],
+      warnings: existing ? warnings : [...warnings, ...contexts.flatMap((context) => context.warnings)],
+      leftover_patterns: [],
+      engine: { name: "tsserver", version: engine.version }
+    };
+  });
   assertUnchanged(root, Object.keys(plan.base_hashes), startedAtNs);
   return plan;
 }
 
 // src/request.ts
-import { realpathSync as realpathSync7, statSync as statSync4 } from "node:fs";
-import { isAbsolute as isAbsolute6 } from "node:path";
+import { realpathSync as realpathSync8, statSync as statSync5 } from "node:fs";
+import { isAbsolute as isAbsolute7 } from "node:path";
 var protocol = "sem-refactor.backend/v1";
 var argumentKeys = {
   "move-file": ["from", "to"],
@@ -1621,9 +2053,9 @@ function isNonemptyString(value) {
   return typeof value === "string" && value.length > 0;
 }
 function validateRoot(root) {
-  if (typeof root !== "string" || !isAbsolute6(root)) invalid("root");
+  if (typeof root !== "string" || !isAbsolute7(root)) invalid("root");
   try {
-    if (realpathSync7(root) === root && statSync4(root).isDirectory())
+    if (realpathSync8(root) === root && statSync5(root).isDirectory())
       return root;
   } catch {
     invalid("root");
@@ -1724,13 +2156,7 @@ async function main() {
     } else if (request.operation === "move-file") {
       response = { protocol, ok: true, plan: await moveFile(request) };
     } else {
-      throw new BackendError(
-        "UNSUPPORTED_TARGET",
-        "Operation is not implemented",
-        {
-          reason: "not_implemented"
-        }
-      );
+      response = { protocol, ok: true, plan: await moveSymbol(request) };
     }
   } catch (error) {
     exitCode = 1;

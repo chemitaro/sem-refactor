@@ -525,3 +525,25 @@ def test_context_conflict_is_returned_without_saving_a_plan(
     for pid in pids:
         with pytest.raises(ProcessLookupError):
             os.kill(int(pid), 0)
+
+
+@pytest.mark.parametrize("release", ["6.0"])
+def test_mixed_context_is_rejected_without_saving_a_plan(
+    capsys: pytest.CaptureFixture[str],
+    full_move_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    temporary = tmp_path / "temp"
+    temporary.mkdir()
+    monkeypatch.setenv("TMPDIR", str(temporary))
+    install_context_engine(full_move_root)
+    monkeypatch.setenv("SEM_REFACTOR_TEST_CONTEXTS_MODE", "mixed")
+    status, reply = move_preview(capsys, full_move_root, *MOVE_PATHS["file"])
+    assert status != 0 and reply["error"]["code"] == "ENGINE_ERROR", reply
+    details = reply["error"]["details"]
+    assert details["reason"] == "context_mixed"
+    assert details["tsconfig"] == "tsconfig.json"
+    assert details["projects"] == [str(full_move_root / "extra/tsconfig.json")]
+    assert not list((tmp_path / "state/plans").glob("*"))
+    assert not list(temporary.glob("sem-refactor-ts-*"))

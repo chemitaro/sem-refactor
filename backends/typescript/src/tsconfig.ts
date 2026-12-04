@@ -78,46 +78,6 @@ export function discoverConfigs(
   return [...new Set([...checked, ...configs.sort()])];
 }
 
-export function defaultConfigFor(
-  root: string,
-  file: string,
-  explicit?: readonly string[],
-): string {
-  let directory = dirname(resolve(root, file));
-  while (isWithin(root, directory)) {
-    for (const name of ["tsconfig.json", "jsconfig.json"]) {
-      const path = join(directory, name);
-      // tsserver follows a standard config's file symlink. Include that
-      // config in preflight even when the directory walk excludes the link.
-      if (!statSync(path, { throwIfNoEntry: false })?.isFile()) continue;
-      const tsconfig = relative(root, path);
-      if (
-        explicit &&
-        !explicit.some((value) => resolve(root, value) === path)
-      ) {
-        throw new BackendError(
-          "UNSUPPORTED_TARGET",
-          "The standard configuration must be selected",
-          {
-            reason: "tsconfig_context_not_supported",
-            tsconfigs: explicit,
-          },
-        );
-      }
-      return tsconfig;
-    }
-    if (directory === root) break;
-    directory = dirname(directory);
-  }
-  throw new BackendError(
-    "UNSUPPORTED_TARGET",
-    "No standard TypeScript configuration",
-    {
-      reason: "no_tsconfig",
-    },
-  );
-}
-
 export type PluginDeclaration =
   | { tsconfig: string; plugins: string[]; verified: true }
   | { tsconfig: string; plugins: []; verified: false; error: string };

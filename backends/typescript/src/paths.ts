@@ -113,12 +113,7 @@ function collectMoves(
   }
 }
 
-function assertMissingDestination(
-  root: string,
-  to: string,
-  from?: string,
-  source?: BigIntStats,
-): void {
+export function assertDestinationParents(root: string, to: string): void {
   const parts = to.split("/");
   let parent = root;
   for (const part of parts.slice(0, -1)) {
@@ -135,7 +130,15 @@ function assertMissingDestination(
     }
     destinationExists(to);
   }
+}
 
+function assertMissingDestination(
+  root: string,
+  to: string,
+  from?: string,
+  source?: BigIntStats,
+): void {
+  assertDestinationParents(root, to);
   const target = lstatSync(join(root, to), {
     bigint: true,
     throwIfNoEntry: false,

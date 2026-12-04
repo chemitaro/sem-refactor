@@ -8,16 +8,18 @@ import {
   type TextEdit,
   toOffset,
 } from "./changes.js";
+import {
+  contextContains,
+  mergeContextEdits,
+  prepareContext,
+  runInContexts,
+  selectContexts,
+  withContextDirectory,
+} from "./contexts.js";
 import { isWithin, resolveEngine } from "./engine.js";
 import { BackendError, invalid } from "./errors.js";
 import type { RequestFor } from "./request.js";
-import {
-  assertConfigsWithoutPlugins,
-  defaultConfigFor,
-  discoverConfigs,
-  equivalentConfig,
-} from "./tsconfig.js";
-import { TsServer } from "./tsserver.js";
+import { assertConfigsWithoutPlugins } from "./tsconfig.js";
 
 const topLevelKinds = new Set([
   "class",
@@ -60,14 +62,15 @@ export function isIdentifier(name: string): boolean {
 
 type Tree = server.protocol.NavigationTree;
 
-function describe(node: Tree) {
+export function describe(node: Tree) {
   return { kind: node.kind, line: node.spans[0].start.line };
 }
 
-function select(
+export function select(
   items: Tree[],
   name: string,
   scope: keyof typeof kindsByScope,
+  operation: "rename" | "move" = "rename",
 ): Tree {
   const kinds = kindsByScope[scope];
   const matches = items.filter(
@@ -100,7 +103,7 @@ function select(
   ) {
     throw new BackendError(
       "UNSUPPORTED_TARGET",
-      "TypeScript aliases are not rename targets",
+      `TypeScript aliases are not ${operation} targets`,
       {
         reason: "alias",
       },
@@ -207,25 +210,6 @@ export function renameEdits(
   });
 }
 
-function editsFromRename(
-  root: string,
-  sources: SourceFiles,
-  locations: readonly server.protocol.SpanGroup[],
-  names: RenameNames,
-) {
-  const edits = new Map<string, TextEdit[]>();
-  for (const group of locations) {
-    const path = relativeEditPath(root, group.file);
-    const file = edits.get(path) ?? [];
-    const source = sources.read(path);
-    for (const edit of renameEdits(path, source.text, group.locs, names)) {
-      file.push(edit);
-    }
-    edits.set(path, file);
-  }
-  return edits;
-}
-
 export async function rename({
   root,
   args,
@@ -251,82 +235,85 @@ export async function rename({
   }
 
   const engine = resolveEngine(root);
-  const configs = discoverConfigs(root, options.tsconfigs);
-  const selected = defaultConfigFor(root, rel, options.tsconfigs);
-  await assertConfigsWithoutPlugins(
-    engine,
+  const { configs, selected, warnings } = selectContexts(
     root,
-    configs.includes(selected) ? configs : [selected, ...configs],
+    options.tsconfigs,
   );
+  await assertConfigsWithoutPlugins(engine, root, configs);
 
-  const sources = new SourceFiles(root);
-  const source = sources.read(rel);
-  const session = await TsServer.start(engine, root);
-  let changes: ReturnType<SourceFiles["buildEdits"]>;
-  try {
-    session.open({ file, fileContent: source.text, projectRootPath: root });
-    const project = await session.request("projectInfo", {
-      file,
-      needFileNameList: false,
-    });
-    const expected = join(root, selected);
-    if (!equivalentConfig(expected, project.configFileName)) {
-      throw new BackendError(
-        "ENGINE_ERROR",
-        "tsserver selected an unexpected project",
-        {
-          reason: "unexpected_project",
-          expected,
-          actual: project.configFileName,
-        },
+  const plan = await withContextDirectory(root, async (tempDir) => {
+    const contexts = [];
+    for (const [index, tsconfig] of selected.entries()) {
+      contexts.push(
+        await prepareContext(engine, root, tsconfig, tempDir, index),
       );
     }
-    const tree = await session.request("navtree", { file });
-    const position = renameLocation(tree, names, args.new_name);
-    const result = await session.request("rename", {
-      file,
-      ...position,
-      findInStrings: false,
-      findInComments: false,
-    });
-    if (!result.info.canRename) {
+    const sources = new SourceFiles(root);
+    let containsSource = false;
+    const results = await runInContexts(
+      engine,
+      root,
+      contexts,
+      async (session, context) => {
+        if (!(await contextContains(session, context, file))) return [];
+        containsSource = true;
+        const projectFileName = context.projectConfig;
+        const tree = await session.request("navtree", {
+          file,
+          projectFileName,
+        });
+        const position = renameLocation(tree, names, args.new_name);
+        const result = await session.request("rename", {
+          file,
+          projectFileName,
+          ...position,
+          findInStrings: false,
+          findInComments: false,
+        });
+        if (!result.info.canRename) {
+          throw new BackendError(
+            "UNSUPPORTED_TARGET",
+            "TypeScript cannot rename the symbol",
+            {
+              reason: "cannot_rename",
+              message: result.info.localizedErrorMessage,
+            },
+          );
+        }
+        return result.locs.map(({ file: fileName, locs }) => {
+          const path = relativeEditPath(root, fileName);
+          return {
+            fileName,
+            textChanges: renameEdits(path, sources.read(path).text, locs, {
+              oldName,
+              newName: args.new_name,
+              scope: names.length === 1 ? "top" : "member",
+            }),
+          };
+        });
+      },
+    );
+    if (!containsSource) {
       throw new BackendError(
         "UNSUPPORTED_TARGET",
-        "TypeScript cannot rename the symbol",
+        "No selected TypeScript context contains the source file",
         {
-          reason: "cannot_rename",
-          message: result.info.localizedErrorMessage,
+          reason: "file_not_in_context",
+          file: rel,
+          tsconfigs: selected,
         },
       );
     }
-    changes = sources.buildEdits(
-      editsFromRename(root, sources, result.locs, {
-        oldName,
-        newName: args.new_name,
-        scope: names.length === 1 ? "top" : "member",
-      }),
-    );
-  } finally {
-    await session.stop();
-  }
-
-  const plan = {
-    ...changes,
-    moves: [],
-    creates: [],
-    deletes: [],
-    conflicts: [],
-    warnings: configs
-      .filter((path) => path !== selected)
-      .sort()
-      .map((path) => ({
-        code: "TSCONFIG_NOT_SEARCHED",
-        message: `References from ${path} were not searched`,
-        path,
-      })),
-    leftover_patterns: [oldName],
-    engine: { name: "tsserver", version: engine.version },
-  };
+    const changes = mergeContextEdits(root, sources, results);
+    return {
+      ...changes,
+      moves: [],
+      deletes: [],
+      warnings,
+      leftover_patterns: [oldName],
+      engine: { name: "tsserver", version: engine.version },
+    };
+  });
   assertUnchanged(root, Object.keys(plan.base_hashes), startedAtNs);
   return plan;
 }

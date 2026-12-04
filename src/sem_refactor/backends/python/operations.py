@@ -139,6 +139,14 @@ def move_file(request: Request, cwd: Path) -> dict[str, object]:
     }
 
 
+def _python_sources(shadow: Path) -> dict[str, bytes]:
+    return {
+        file.relative_to(shadow).as_posix(): file.read_bytes()
+        for file in sorted(shadow.rglob("*"))
+        if file.is_file() and file.suffix in {".py", ".pyi"}
+    }
+
+
 def move_symbol(request: Request, cwd: Path) -> dict[str, object]:
     from .movesymbol import validate_move_symbol
 
@@ -154,11 +162,7 @@ def move_symbol(request: Request, cwd: Path) -> dict[str, object]:
     def operate(shadow: Path, env: Environment) -> OperationResult:
         from .engine import open_project
 
-        originals = {
-            file.relative_to(shadow).as_posix(): file.read_bytes()
-            for file in sorted(shadow.rglob("*"))
-            if file.is_file() and file.suffix in {".py", ".pyi"}
-        }
+        originals = _python_sources(shadow)
         move.check_listing(shadow, originals)
         move.check_star_imports(originals)
         events: list[ResourceEvent] = []
@@ -168,9 +172,17 @@ def move_symbol(request: Request, cwd: Path) -> dict[str, object]:
                 if not (shadow / parent).is_dir():
                     project.create_folder(parent.as_posix())
                 events.extend(project.create_file(move.destination))
+            rewritten = move.rewrite_imports(originals)
+            if rewritten:
+                changes = project.changes()
+                for path, content in rewritten.items():
+                    changes.edit(path, content)
+                events.extend(project.apply_changes(changes))
+            before_rope = originals | {path: (shadow / path).read_bytes() for path in rewritten}
             offset = move.location.offset(project.read_source(move.source))
             events.extend(project.move_global(move.source, offset, move.destination))
-        return OperationResult(tuple(events), ())
+        warnings = move.check_result(originals, before_rope, _python_sources(shadow))
+        return OperationResult(tuple(events), warnings)
 
     result = build_plan(request.root, cwd, request.started_at_ns, environment, operate)
     return {

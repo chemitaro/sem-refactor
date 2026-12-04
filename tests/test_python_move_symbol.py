@@ -490,3 +490,122 @@ def test_move_symbol_reports_rope_failure_on_non_nfkc_spelling(
     assert error.details["exception"] == exception
     assert (target / "a.py").read_bytes() == source.encode("utf-8")
     assert (target / "b.py").read_bytes() == b"keep = 2\n"
+
+
+def test_move_symbol_stops_new_cycle(target: Path) -> None:
+    put(target, "src/pkg/__init__.py")
+    put(
+        target,
+        "src/pkg/a.py",
+        "dependency = 5\ndef value():\n    return dependency\n\nprint(value())\n",
+    )
+    error = move_error(target, move_request(target, "src/pkg/a.py", "value", "src/pkg/b.py"))
+    assert error.code == "UNSUPPORTED_TARGET"
+    assert error.details == {
+        "reason": "circular_import",
+        "path": "src/pkg/b.py",
+        "line": 1,
+        "count": 0,
+    }
+
+
+def test_move_symbol_rewrites_nested_imports_and_reexports(target: Path) -> None:
+    put(target, "src/pkg/__init__.py", "from .a import value\n")
+    put(target, "src/pkg/a.py", "value = 1\n")
+    put(target, "src/pkg/api.py", "from pkg.a import value\n__all__ = ['value']\n")
+    put(
+        target,
+        "src/pkg/client.py",
+        "def load():\n    from .a import value as result\n    return result\n",
+    )
+
+    reply = run_python_backend(
+        target.parent, move_request(target, "src/pkg/a.py", "value", "src/pkg/b.py")
+    )
+    assert reply.returncode == 0, (reply.stdout, reply.stderr)
+    decoded = backend._decode_response(reply.stdout, "move-symbol", reply.returncode)  # pyright: ignore[reportPrivateUsage]
+    plan = parse_change_plan(decoded["plan"])
+    assert {edit.path: edit.new_content for edit in plan.edits} == {
+        "src/pkg/__init__.py": "from .b import value\n",
+        "src/pkg/a.py": "",
+        "src/pkg/api.py": "from pkg.b import value\n__all__ = ['value']\n",
+        "src/pkg/client.py": "def load():\n    from .b import value as result\n    return result\n",
+    }
+    assert [(create.path, create.content) for create in plan.creates] == [
+        ("src/pkg/b.py", "value = 1\n")
+    ]
+    assert not list(target.parent.glob("shadow-*"))
+
+
+@pytest.mark.parametrize("definition", ["value = 1\n", "class value: pass\n"])
+@pytest.mark.parametrize(
+    "statement",
+    ["from pkg.a import value", "from .a import value", "from pkg.a import value as value"],
+)
+def test_move_symbol_destination_with_old_name_import_runs(
+    target: Path, definition: str, statement: str
+) -> None:
+    import subprocess
+    import sys
+
+    put(target, "src/pkg/__init__.py")
+    put(target, "src/pkg/a.py", definition)
+    put(target, "src/pkg/b.py", statement + "\n\nobserved = value\n")
+
+    reply = run_python_backend(
+        target.parent, move_request(target, "src/pkg/a.py", "value", "src/pkg/b.py")
+    )
+    assert reply.returncode == 0, (reply.stdout, reply.stderr)
+    decoded = backend._decode_response(reply.stdout, "move-symbol", reply.returncode)  # pyright: ignore[reportPrivateUsage]
+    plan = parse_change_plan(decoded["plan"])
+    edits = {edit.path: edit.new_content for edit in plan.edits}
+    assert statement not in edits["src/pkg/b.py"]
+    for path, text in edits.items():
+        put(target, path, text)
+    runtime = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            "import sys\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "from pkg.b import value, observed\n"
+            "assert value is observed\n",
+            str(target / "src"),
+        ],
+        cwd=target.parent,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert runtime.returncode == 0, runtime.stderr
+
+
+def test_move_symbol_reports_removal_of_unused_source_and_client_imports(target: Path) -> None:
+    put(target, "src/pkg/__init__.py")
+    put(target, "src/pkg/a.py", "import math\n\nside_effect = 1\n\ndef value():\n    return 2\n")
+    put(
+        target,
+        "src/pkg/client.py",
+        "from pkg.a import side_effect\nimport pkg.a\nprint(pkg.a.value())\n",
+    )
+
+    reply = run_python_backend(
+        target.parent, move_request(target, "src/pkg/a.py", "value", "src/pkg/b.py")
+    )
+    assert reply.returncode == 0, (reply.stdout, reply.stderr)
+    decoded = backend._decode_response(reply.stdout, "move-symbol", reply.returncode)  # pyright: ignore[reportPrivateUsage]
+    plan = parse_change_plan(decoded["plan"])
+    assert plan.warnings == (
+        {
+            "code": "IMPORT_REMOVED",
+            "message": "Rope removed the unused import of math from src/pkg/a.py",
+            "path": "src/pkg/a.py",
+        },
+        {
+            "code": "IMPORT_REMOVED",
+            "message": "Rope removed the unused import of side_effect from src/pkg/client.py",
+            "path": "src/pkg/client.py",
+        },
+    )

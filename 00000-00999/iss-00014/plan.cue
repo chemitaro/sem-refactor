@@ -9,8 +9,8 @@ goal: "同梱の Skill（SKILL.md とラッパー）と `install-skill` を、�
 steps: {
 	"S-01": {title: "SKILL.md の本文を D-01 のとおりに書く（指示の文書なので、方針 §2 によりタスク担当が書く）。確かめ: 書いた後、S-02 の T-01 が通ること。完了: skills/semantic-refactoring/SKILL.md がコミットされ、test_commands が通る。区切りのレビューなし", realizes: ["R-01"], status: "done", session: "owner"}
 	"S-02": {title: "ラッパー scripts/sem-refactor（D-01、Git のモード 100755）と、SKILL.md とラッパーのテスト（T-01、T-02）。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "R-02"], status: "done", after: ["S-01"], session: "impl"}
-	"S-03": {title: "pyproject.toml の force-include と bundled_skill（D-02）、plan_install と install_skill（D-03、D-04）。確かめ: T-03〜T-07。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-03", "F-01", "F-02", "F-03"], status: "doing", after: ["S-02"], session: "impl"}
-	"S-04": {title: "CLI の install-skill（D-05）と README の開発の節（D-06）。確かめ: T-08。完了: test_commands が通り、全受け入れの条件にテストがある", realizes: ["R-03", "R-04"], status: "todo", after: ["S-03"], session: "impl"}
+	"S-03": {title: "pyproject.toml の force-include と bundled_skill（D-02）、plan_install と install_skill（D-03、D-04）。確かめ: T-03〜T-07。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-03", "F-01", "F-02", "F-03"], status: "done", after: ["S-02"], session: "impl"}
+	"S-04": {title: "CLI の install-skill（D-05）と README の開発の節（D-06）。確かめ: T-08。完了: test_commands が通り、全受け入れの条件にテストがある", realizes: ["R-03", "R-04"], status: "done", after: ["S-03"], session: "impl"}
 }
 
 tests: {

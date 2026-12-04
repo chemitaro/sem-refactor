@@ -110,8 +110,7 @@ design: {
 			- プラグイン `findPluginDeclarations(engine, root, configs) -> [{tsconfig, plugins: [name], verified: bool}]`: バックエンドのプロセスには typescript を読み込まない。各設定（探索の全部）について、
 			  `spawn(process.execPath, [packageDir/lib/tsc.js, "--showConfig", "-p", <設定の絶対パス>], {cwd: root, env: D-03 と同じ})` を動かし（標準出力をためる。1つあたり 60 秒で止め、止めたら失敗とみなす）、
 			  終了の状態0で標準出力が JSON なら、`compilerOptions.plugins` が空でないとき `{verified: true}` で集め、`references` の各 `path`（設定のディレクトリからの相対。ディレクトリなら `tsconfig.json` を足す）も、まだ見ていなければ同じく調べる（`root` の外を指す参照も読むだけで調べる）。
-			  失敗（0でない終了、JSON でない、60 秒の時間切れ。入力のない設定の TS18003、未知の compiler option の TS5023 など）したときは、その設定の本文（UTF-8 で読む）に `"extends"`、`"plugins"`、`"references"`、`\\u` のどれもなければ宣言なしとみなす（たどる先がない）。
-			  どれかがある、または本文を UTF-8 で読めないときは、判定できない設定として `{tsconfig, plugins: [], verified: false, error: <tsc の出力の最初の行>}` で集める。存在しない設定は飛ばす（tsserver も読めない）。
+			  失敗（0でない終了、JSON でない、60 秒の時間切れ。入力のない設定の TS18003、未知の compiler option の TS5023 など）したときは、理由を問わず（本文の字句では判定しない）、判定できない設定として `{tsconfig, plugins: [], verified: false, error: <tsc の出力の最初の行>}` で集める。存在しない設定は飛ばす（tsserver も読めない）。
 			  `tsc.js --showConfig` はプラグインを読み込まず、何も書かない（typescript 6.0.3 で確かめた。テスト T-05 で印のファイルがないことを確かめる）。
 			  `verified: true` の宣言が1件でもあれば、rename-symbol は tsserver を起動せずに `UNSUPPORTED_TARGET`（`reason: "language_service_plugins"`、`details.configs`）。なく、判定できない設定があれば `UNSUPPORTED_TARGET`（`reason: "tsconfig_unverifiable"`、`details.configs`、`hint` は統合核のもの）。doctor はどちらも warning にする（D-07）。
 			- tsserver の `projectInfo` の `configFileName` は、`root` を足した標準の設定の絶対パスと比べ（大文字・小文字を区別しないファイルシステムでは畳んで比べる）、違えば `ENGINE_ERROR`（`reason: "unexpected_project"`、`details.expected`、`details.actual`。epic D-04 の fail-closed）。

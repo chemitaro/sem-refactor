@@ -37,6 +37,14 @@ ID: "iss-00027"
 - `uv run pytest tests/test_apply.py tests/test_docs.py tests/test_errors.py` は102件通過、T-06 1件スキップ。`uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 20faa5c` はすべて終了コード0。全体は907件通過、T-06 と e2e の2件スキップ、既存の Rope 警告2件。
 - 判断。退避の境界検査で読み込みを拒んだ場合も、戻しの必要な退避を利用できないため F-01 に従って停止する。既存の検査は使い続け、既存テストの変更は退避パスの3か所と誤りの表への追加に限った。
 
+### S-04 一時ファイルの検証とリンク拒否
+
+- コミット `01fdd85fa49658a8b150274114365e917bb24481`。
+- T-09 は一時ファイルの inode を維持した書き換えで、修正前は適用・戻しの両方が期待との差で失敗した。修正後は適用を境界エラーで止め、戻し側は対象に書き換え後の内容を残して失敗の理由を報告し、いずれも一時ファイルを片付けた。
+- T-10 は対象の葉、保存した計画、途中のディレクトリで `O_NOFOLLOW` を一つずつ外し、それぞれ対応するテストが失敗することを確認した。退避の葉は S-03 で確認済み。フラグを戻した後、`uv run pytest tests/test_apply.py` は92件通過、T-06 1件スキップ。
+- `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 20faa5c` はすべて終了コード0。全体は912件通過、T-06 と e2e の2件スキップ、既存の Rope 警告2件。
+- 判断。適用と戻しは同じ内容検証を使い、名前を失ったときの日誌の除外は日誌に登録した一時ファイルに限った。
+
 ## Residual Risks / Follow-ups
 
 ## レビュー記録

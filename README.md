@@ -58,8 +58,15 @@ CI=1 uv run pytest
 バックエンドのソースを変えた場合は、再ビルドして生成された `backend.mjs` もコミットします。
 `CI=1` を指定すると Node.js やテスト用の TypeScript が不足している場合にテストが失敗します。
 
-テストは `SEM_REFACTOR_STATE_DIR` をテストごとの一時ディレクトリに向けます。
-バックエンド連携のテストでは、偽の Python・TypeScript バックエンドを子プロセスとして起動し、JSON の要求と応答、プレビューの保存、`doctor` の診断を確認します。
+Skill の正本は `skills/semantic-refactoring/` にあります。
+`uv run sem-refactor install-skill --target <一時ディレクトリ> --dry-run` で、導入時の変更予定を確認できます。
+テストは `HOME` と `SEM_REFACTOR_STATE_DIR` をテストごとの一時ディレクトリに向けます。
+バックエンドのプロトコルテストでは、テスト用の子プロセスで JSON の要求と応答、プレビューの保存、`doctor` の診断を確認します。
+Python の結合テストは `tests/fixtures/python/` の対象コードを一時 Git リポジトリに複製します。本物の Python バックエンドでプレビューから `apply` まで実行し、期待するバイト列と Git の状態を検証します。`uv run pytest tests/test_python_integration.py` で実行できます。
+
+Python バックエンドは CLI の環境に入る `rope>=1.15,<2` を使います。`--source-root` は対象ルート内のソースディレクトリを指定するオプションで、複数回指定できます。省略時は対象ルートと、存在する場合は `src/` を使います。
+`--python-venv` は依存の参照に使う仮想環境を指定するオプションです。省略時は対象ルート内の `.venv` を探します。Rope はその環境の `site-packages` を読み取ります。
+
 手元の対象を診断するときは `uv run sem-refactor doctor --root <dir>` を実行します。
 共通の診断に続いて言語ごとの結果が返り、未インストールのバックエンドは `BACKEND_START_FAILED` と表示されます。診断結果は出力の `result.checks` の各項目で確認できます。
 

@@ -1,0 +1,95 @@
+---
+name: semantic-refactoring
+description: Move files, move symbols, or rename symbols in Python or TypeScript code with sem-refactor, which rewrites imports and references semantically through a previewed, hash-checked plan. Use it instead of hand edits or search-and-replace when a refactoring must update references across a repository.
+---
+
+# Semantic refactoring with sem-refactor
+
+`sem-refactor` computes a refactoring plan with a language engine (Rope for Python, tsserver for TypeScript), saves it outside the target repository, and writes files only when you run `apply`. Run every command through this skill's wrapper, `scripts/sem-refactor` (relative to this file), which calls `sem-refactor` on PATH. Every command prints one JSON envelope: `{"ok": true, "result": ...}` or `{"ok": false, "error": {"code", "message", "hint", "details"}}`.
+
+## When to use
+
+- Moving a module or file, moving a class or function to another file, or renaming a symbol, when imports and references elsewhere must follow.
+- Not for plain text replacement, generated code, languages other than Python and TypeScript, or changes the engine cannot see (see "Blind spots").
+
+## Setup (once per repository)
+
+```sh
+scripts/sem-refactor doctor --root <repo>
+```
+
+Every check should be `ok`. Fix each `error` with its `hint` before continuing. If the wrapper exits with 127, `sem-refactor` is not installed; tell the user to run the install command it prints.
+
+## Workflow
+
+1. **Preview.** Paths are relative to `--root`. Nothing in the target changes.
+
+   ```sh
+   scripts/sem-refactor move-file --root <repo> --from pkg/old.py --to pkg/new/old.py
+   scripts/sem-refactor move-symbol --root <repo> --from pkg/a.py --symbol Widget --to pkg/b.py
+   scripts/sem-refactor rename-symbol --root <repo> --file src/app.ts --symbol Widget --to Gadget
+   ```
+
+   Add `--language python|typescript` when the language cannot be inferred. Python accepts `--source-root <dir>` (repeatable) and `--python-venv <dir>`; TypeScript accepts `--tsconfig <file>` (repeatable).
+
+2. **Check the summary.** Read `result.plan_id`, the counts (`files_changed`, `files_moved`, `files_created`, `files_deleted`), and every entry in `warnings` (`warnings_truncated` counts the ones left out). Read the unified diff at `diff_path`. If the plan is not what you intended, do not apply it; adjust the command and preview again.
+
+3. **Apply.**
+
+   ```sh
+   scripts/sem-refactor apply --root <repo> --plan <plan_id>
+   ```
+
+   `apply` rechecks every file hash and path boundary and writes all files or none.
+
+4. **Verify with the target's own tools.** Run only the tools the target already uses:
+   - Python: `ruff check`, `pyright` (or its configured type checker), `pytest`.
+   - TypeScript: `tsc --noEmit` (for every tsconfig), `eslint`, `vitest` (or its configured test runner).
+
+5. **Search for leftovers.** Search for the old module path, file path, and symbol name, and fix what remains:
+
+   ```sh
+   rg -n 'pkg\.old|pkg/old|OldName' <repo>
+   ```
+
+   Treat each `LEFTOVER_REFERENCE` warning from the preview as a place to check here.
+
+sem-refactor never stages or commits. Review `git status` and `git diff` yourself afterwards.
+
+## Reading errors
+
+Exit codes: `2` bad arguments, `3` refused safely (nothing written), `4` engine or backend problem, `5` apply failed and was rolled back, `6` apply failed and some files could not be restored.
+
+| Code | What to do |
+|---|---|
+| `INVALID_ARGUMENT`, `PLAN_NOT_FOUND` | Fix the command or the plan id. |
+| `LANGUAGE_AMBIGUOUS` | Pass `--language`. |
+| `SYMBOL_NOT_FOUND`, `SYMBOL_AMBIGUOUS` | Check the symbol name and file; use a more specific file or name. |
+| `DESTINATION_EXISTS`, `NAME_CONFLICT`, `PLAN_CONFLICT` | Choose another destination or name. |
+| `UNSUPPORTED_SYNTAX`, `UNSUPPORTED_TARGET` | The engine cannot do this; refactor by hand and verify. |
+| `PLAN_STALE` | Files changed after the preview. Preview again; never edit the plan. |
+| `PLAN_ALREADY_APPLIED` | The plan was already applied; check `git diff`. |
+| `PATH_OUTSIDE_ROOT`, `PATH_IS_SYMLINK` | Use paths inside `--root` that are not symbolic links. |
+| `STATE_DIR_INSIDE_TARGET` | Set the SEM_REFACTOR_STATE_DIR environment variable to a directory outside the target. |
+| `APPLY_LOCKED` | Another apply is running on this root; wait and retry. |
+| `BACKEND_START_FAILED`, `UNSUPPORTED_ENGINE` | Run `doctor` and follow its hints. |
+| `BACKEND_TIMEOUT` | Retry with a larger `--timeout`. |
+| `BACKEND_RACE` | Files changed during the preview; preview again. |
+| `APPLY_FAILED_ROLLED_BACK` | Nothing was changed; read `details`, fix the cause, and preview again. |
+| `APPLY_FAILED_PARTIAL` | Stop. Show `details` to the user and inspect `git status` before anything else. |
+
+Warnings do not block a plan. `LEFTOVER_REFERENCE` marks text that still mentions the old path or name; `LEFTOVER_SCAN_UNAVAILABLE` means the leftover search could not run, so rely on step 5.
+
+## Blind spots
+
+Static analysis cannot rewrite references held in strings or resolved at runtime. After every refactoring, check these by hand:
+
+- Python: `importlib.import_module(...)`, `unittest.mock.patch("pkg.mod.Name")` strings, Celery task names, SQLAlchemy string references, and entry points in `pyproject.toml` or `setup.cfg`.
+- TypeScript: dynamic `import(...)`, `vi.mock(...)` and `jest.mock(...)` paths, Vite `import.meta.glob(...)`, `package.json` `exports`, and file-based routing (for example Next.js).
+- Both: re-exports in `__init__.py` and barrel `index.ts` files, and projects with several `tsconfig` files (tests, Playwright, Storybook); verify each configuration.
+
+## Rules
+
+- Always preview before `apply`, and apply only plans you have read.
+- Never edit a saved plan or its diff by hand.
+- Never add sem-refactor or its engines to the target's dependencies; it runs from its own installation.

@@ -1,0 +1,27 @@
+#!/bin/sh
+
+physical_path() (
+    case $1 in
+        /*) path=$1 ;;
+        *) path=./$1 ;;
+    esac
+    cd -P "${path%/*}/" && printf '%s/%s\n' "$(pwd -P)" "${path##*/}"
+)
+
+self=$(physical_path "$0") || exit 127
+remaining=${PATH-}:
+while [ -n "$remaining" ]; do
+    dir=${remaining%%:*}
+    remaining=${remaining#*:}
+    [ -n "$dir" ] || continue
+    cand=$dir/sem-refactor
+    [ -f "$cand" ] && [ -x "$cand" ] || continue
+    resolved=$(physical_path "$cand" 2>/dev/null) || continue
+    if [ "$resolved" != "$self" ] && ! [ "$cand" -ef "$self" ]; then
+        exec "$cand" "$@"
+    fi
+done
+
+printf '%s\n' 'sem-refactor: command not found on PATH.' \
+    'Install with: uv tool install git+https://github.com/chemitaro/sem-refactor' >&2
+exit 127

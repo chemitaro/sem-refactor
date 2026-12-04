@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import subprocess
 from pathlib import Path
@@ -195,6 +196,11 @@ def test_doctor_default_backends_report_uninstalled(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setattr(backend, "TYPESCRIPT_BACKEND", tmp_path / "missing.mjs")
+
+    def missing_backend(_name: str) -> None:
+        return None
+
+    monkeypatch.setattr(importlib.util, "find_spec", missing_backend)
     root = tmp_path / "target"
     root.mkdir()
     status, envelope = invoke(capsys, "doctor", "--root", str(root))

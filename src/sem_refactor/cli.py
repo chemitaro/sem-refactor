@@ -10,6 +10,7 @@ from .apply import apply_plan
 from .doctor import doctor
 from .errors import SemRefactorError
 from .preview import preview
+from .skill_installer import install_skill
 
 _PREVIEW_ARGUMENTS = {
     "move-file": {"--from": "from", "--to": "to"},
@@ -45,7 +46,11 @@ def _add_backend_arguments(parser: argparse.ArgumentParser) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    command = args[0] if args and args[0] in ("apply", "doctor", *_PREVIEW_ARGUMENTS) else None
+    command = (
+        args[0]
+        if args and args[0] in ("apply", "doctor", "install-skill", *_PREVIEW_ARGUMENTS)
+        else None
+    )
     result: object = None
     error: SemRefactorError | None = None
     try:
@@ -58,17 +63,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         _add_backend_arguments(
             commands.add_parser("doctor", help="Check the target and backends", allow_abbrev=False)
         )
+        install = commands.add_parser(
+            "install-skill", help="Install the bundled agent skill", allow_abbrev=False
+        )
+        install.add_argument("--target")
+        install.add_argument("--dry-run", action="store_true")
+        install.add_argument("--force", action="store_true")
+        install.add_argument("--json", action="store_true")
         for operation, arguments in _PREVIEW_ARGUMENTS.items():
             subparser = commands.add_parser(operation, allow_abbrev=False)
             _add_backend_arguments(subparser)
             for flag, name in arguments.items():
                 subparser.add_argument(flag, dest=name, required=True)
         namespace = parser.parse_args(args)
-        root = cast(str, namespace.root)
         operation = cast(str, namespace.command)
-        if operation == "apply":
-            result = apply_plan(root, cast(str, namespace.plan))
+        if operation == "install-skill":
+            result = install_skill(
+                cast(str | None, namespace.target),
+                dry_run=cast(bool, namespace.dry_run),
+                force=cast(bool, namespace.force),
+            )
+        elif operation == "apply":
+            result = apply_plan(cast(str, namespace.root), cast(str, namespace.plan))
         else:
+            root = cast(str, namespace.root)
             language = cast(str | None, namespace.language)
             options = {
                 "source_roots": namespace.source_roots,

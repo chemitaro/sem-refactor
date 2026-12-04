@@ -36,7 +36,7 @@ requirements: {
 	"R-01": {
 		title: "move-symbol が、移した名前への参照を壊す計画を、プレビューで拒む"
 		text: """
-			move-symbol の計画で、移した名前への参照のうち、移動元と移動先の外にあり tsserver の編集が及ばないもの（以下、残る参照）を持つファイルについて、移動の後の内容で新しい型の誤りが出るなら、計画を出さずに `MOVE_BREAKS_BARREL`（終了コード3）で止まる。
+			move-symbol の計画で、移した名前への参照のうち、移動元と移動先の外にあり tsserver の編集が及ばないもの（以下、残る参照。tsserver が一切編集しないファイルの参照と、編集の及ばない import・export の宣言の中の参照。厳密な定義は design D-01）を持つファイルについて、移動の後の内容で新しい型の誤りが出るなら、計画を出さずに `MOVE_BREAKS_BARREL`（終了コード3）で止まる。
 			典型は `export * from "./<移動元>"` の barrel から名前を import しているファイルと、その barrel を名前空間で import して名前を使うファイル。barrel が移動先も `export *` しているなど、移動の後も解決できるときは止まらない。
 			誤りの `details` は、壊れるファイルのパス（root からの相対、`/` 区切り）、行、TypeScript の診断の番号を含む。
 			"""
@@ -44,7 +44,8 @@ requirements: {
 			"`export * from` の barrel を通して移す名前を import しているファイルがある fixture で、TypeScript 5.5.4・5.9.3・6.0.3 のそれぞれで、統合核からのプレビューが `MOVE_BREAKS_BARREL`（終了コード3）になり、`details` に壊れるファイルのパスと行があり、状態ディレクトリの `plans/` に計画が増えない",
 			"同じ barrel を名前空間の import（`import * as all from`）で使い、移す名前を参照するファイルでも同じく止まる",
 			"barrel が移動先も `export *` していて、残る参照が移動の後も解決できる fixture では、プレビューが成功し、`MOVE_BREAKS_BARREL` も `BARREL_NOT_VERIFIED` も出ない",
-			"残る参照のない既存の move-symbol の fixture の結果（編集、creates、警告）は変わらない",
+			"既存の move-symbol の fixture（iss-00013 の symbol の fixture）の結果（編集、creates、警告）は変わらず、`MOVE_BREAKS_BARREL` も `BARREL_NOT_VERIFIED` も出ない",
+			"利用側が移動元を直接 import するだけ（barrel を通る参照がない）の移動では、検証の tsserver を起動しない",
 		]
 	}
 	"R-02": {

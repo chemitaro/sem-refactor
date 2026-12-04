@@ -25,7 +25,11 @@ design: {
 		title: "残る参照の検出（`movesymbol.ts`）"
 		text: """
 			- 集め方: 各文脈の `compute` の中で、今の `references` の結果から、ファイルが移動元とも移動先とも `equivalentConfig` で等しくない参照を、すべて「候補」として文脈ごとに覚える（`isDefinition` は問わない。今の `contextReferences`（再エクスポート）の扱いと `verifyUpdatedReferences` は変えない）。
-			- 絞り込み: `runInContexts` の後、その文脈の `getEditsForRefactor` の編集のうち、候補の範囲と重なる編集（今の `verifyUpdatedReferences` と同じ重なりの判定）がある候補を外す。残ったものが「残る参照」。どの文脈にも残る参照がなければ、検証をしない（今の計画のまま、tsserver を余分に起動しない）。
+			- 絞り込み: `runInContexts` の後、その文脈の `getEditsForRefactor` の編集（`files`）で、次のどちらかに当たる候補だけを「残る参照」とする。
+			  (a) そのファイルに、その文脈の編集が1つもない（barrel だけを通して名前を使うファイル。名前空間の import の利用 `all.area` もここに入る）。
+			  (b) 参照が import・export の宣言の中にあり（`contextStart`〜`contextEnd` の本文からコメントを除いて先頭が `import` か `export`）、その範囲と重なる編集（今の `verifyUpdatedReferences` と同じ重なりの判定）がない。
+			  tsserver は、移動元を直接 import するファイルでは import 文を書き換え、本文の使用箇所は書き換えない。そうしたファイルは (a) にも (b) にも当たらないので、利用側が移動元を直接 import するだけの移動では検証をしない。名前付きの再エクスポートの barrel（symbol の fixture の `src/index.ts` の `export { barrelArea }`）から別名を import する宣言は、編集が及ばなければ (b) に当たり検証する（壊れなければ結果は変わらない）。どの文脈にも残る参照がなければ、検証をしない（今の計画のまま、tsserver を余分に起動しない）。
+			  既知の限界: 同じファイルに、書き換わる直接の import と、barrel を通る名前空間の import の利用（`all.area`）の両方があると、(a) にも (b) にも当たらず検出しない（apply の後の `tsc --noEmit` で見つける）。
 			- `mergeContextEdits` の結果に `conflicts` があるときは検証をしない（計画は統合核で `PLAN_CONFLICT` になる）。
 			- 検証は D-02 の部品で、残る参照のある文脈ごとに行う。結果が「壊れる」なら `BackendError("MOVE_BREAKS_BARREL", …, {path, line, code, message, tsconfig})`（`path` は root からの相対で `/` 区切り、`line` は移動の後の内容の1始まりの行、`code` は TypeScript の診断の番号、`message` は診断の文）を投げる。最初に見つけた1件を返す（文脈の順、ファイルのパスの順、診断の位置の順）。
 			- 「確かめられない」なら、そのファイルごとに警告 `{code: "BARREL_NOT_VERIFIED", message, path}` を計画の `warnings` に足す（同じパスは1つにまとめる）。
@@ -91,7 +95,7 @@ design: {
 compatibility: "CLI・ChangePlan・バックエンドの JSON の形と版、argv は変えない。`SEM_REFACTOR_BACKEND_TIMEOUT_MS` は追加の入力で、ない場合は今の動き（100 秒）。新しいコード `MOVE_BREAKS_BARREL`（誤り、3）と `BARREL_NOT_VERIFIED`（警告）を足す。残る参照のない move-symbol と、rename-symbol・move-file の結果は変わらない。"
 
 risks: [
-	"検証の tsserver を1つ余分に起動するので、残る参照のある move-symbol は遅くなる: 残る参照がないときは起動しない。時間は `--timeout` に従う",
+	"検証の tsserver を1つ余分に起動するので、残る参照のある move-symbol は遅くなる: 残る参照は (a)・(b) に絞り、利用側が移動元を直接 import するだけの移動では起動しない。時間は `--timeout` に従う",
 	"`updateOpen` で開いたファイルが別のプロジェクトを読み込み、診断が文脈の外の設定に左右される: 診断は `projectFileName` で文脈のプロジェクトに固定し、比較は前後の差だけを見る",
 	"移動の前から型の誤りがあるファイル: 差だけを見るので、前からある誤りでは止まらない",
 	"`semanticDiagnosticsSync` を知らない古い版: move-symbol は 5.5 以上なので知っている。知らなければ `BARREL_NOT_VERIFIED`",

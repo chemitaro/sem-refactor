@@ -43,6 +43,8 @@ def main() -> None:
     script = json.loads(Path(sys.argv[1]).read_bytes())
     request = json.load(sys.stdin)
     observation = {"cwd": os.getcwd(), "pid": os.getpid(), "request": request}
+    if script.get("check_tmpdir"):
+        observation = {"tmpdir_matches_cwd": os.environ.get("TMPDIR") == os.getcwd()}
     if "timeout_limit_ms" in script:
         timeout = os.environ.get("SEM_REFACTOR_BACKEND_TIMEOUT_MS", "")
         observation["timeout_in_range"] = (

@@ -230,5 +230,10 @@ apply. Apply backups live under `plans/<plan_id>/backup/<timestamp>-<suffix>/`.
 Each backup's `manifest.json` lists the original `path`, permissions in `mode`,
 the expected `sha256`, the `size` in bytes, and the relative backup `file`
 (for example, `files/0`).
+
+Each backend invocation uses `tmp/<timestamp>-<suffix>/` as its working
+directory and temporary directory (`TMPDIR`). The CLI removes it when the
+invocation ends.
+
 The Skill installer also uses external state for conflict backups and
 rejects state that overlaps the Skill destination when using `--force`.

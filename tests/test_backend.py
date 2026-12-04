@@ -92,6 +92,41 @@ def test_backend_passes_remaining_timeout(
     assert seen["timeout_in_range"] is True
 
 
+def test_backend_uses_its_work_directory_as_tmpdir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = (tmp_path / "target").resolve()
+    root.mkdir()
+    external_tmp = tmp_path / "external-tmp"
+    external_tmp.mkdir()
+    monkeypatch.setenv("TMPDIR", str(external_tmp))
+    state_dir = tmp_path / "state"
+    other_work = state_dir / "tmp" / "other-run"
+    other_work.mkdir(parents=True)
+    marker = other_work / "keep"
+    marker.write_bytes(b"other invocation")
+    fake_dir = tmp_path / "fake"
+    command = command_for(
+        fake_dir, check_tmpdir=True, response={"protocol": PROTOCOL, "ok": True, "checks": []}
+    )
+    monkeypatch.setitem(backend.LAUNCHERS, "python", lambda: command)
+
+    backend.run_backend(
+        language="python",
+        operation="doctor",
+        root_real=root,
+        git_tops=(),
+        args={},
+        options={},
+        state_dir=state_dir,
+        timeout=10,
+    )
+
+    assert json.loads((fake_dir / "observation.json").read_bytes()) == {"tmpdir_matches_cwd": True}
+    assert list(other_work.parent.iterdir()) == [other_work]
+    assert marker.read_bytes() == b"other invocation"
+
+
 @pytest.mark.parametrize(
     ("language", "operation", "args", "options"),
     [

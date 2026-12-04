@@ -348,7 +348,11 @@ def run_backend(
                         stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE,
                         cwd=work_dir,
-                        env={**os.environ, "SEM_REFACTOR_BACKEND_TIMEOUT_MS": str(max(1, rounded))},
+                        env={
+                            **os.environ,
+                            "TMPDIR": str(work_dir),
+                            "SEM_REFACTOR_BACKEND_TIMEOUT_MS": str(max(1, rounded)),
+                        },
                         start_new_session=True,
                     )
                 except OSError as exc:

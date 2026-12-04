@@ -60,7 +60,7 @@ requirements: {
 		title: "開発者が、uv で入れたパッケージに対して、品質ゲートを手元と CI（macOS と Linux）で同じコマンドで回せる"
 		acceptance: [
 			"`uv sync --locked` の後、`uv run sem-refactor --help` が終了コード0で、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest` がすべて通る",
-			"GitHub Actions のワークフローが、pull request と main への push で、`ubuntu-latest` と `macos-latest` の両方で、Python 3.11 と 3.14 について上の4つのコマンドと `git diff --check` を走らせる",
+			"GitHub Actions のワークフローが、pull request と main への push で、`ubuntu-latest` と `macos-latest` の両方で、Python 3.11 と 3.14 について上の4つのコマンドと、変更の範囲の `git diff --check`（design D-02）を走らせる",
 			"実行時の依存が空（`[project] dependencies` が空のリスト）で、開発の依存（ruff、pyright、pytest）は `[dependency-groups]` の `dev` にだけある",
 			"README に「開発」の節があり、上のコマンドと、テストが状態ディレクトリを一時ディレクトリに向けることと、置き換え直前の照合の後の競合が保証の対象外であることが書かれている",
 		]

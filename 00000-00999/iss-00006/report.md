@@ -15,3 +15,5 @@ ID: "iss-00006"
 ## Verification
 
 ## Residual Risks / Follow-ups
+
+## レビュー記録

@@ -30,12 +30,12 @@ design: {
 	"D-03": {
 		title: "操作（`operations.py`）"
 		text: """
-			- rename-symbol: `rope.refactor.rename.Rename(project, resource, offset).get_changes(new_name)`。
+			- rename-symbol: `rope.refactor.rename.Rename(project, resource, offset).get_changes(new_name)`。計算の前に、`ast` で宣言の場所（モジュールのトップレベル、またはクラスの本体）に新しい名前の定義・代入・import がないことを確かめる（あれば F-05 の `NAME_CONFLICT`）。
 			- move-file: 改名だけなら `Rename`（モジュールのリソースに対して）、移動なら `MoveModule`、移動と改名の組み合わせは「移動してから改名」を影の上で順に行う。
 			  移動先の親のパッケージに `__init__.py` がなければ、影の上で作ってから計算する（結果は `creates`）。移動先が存在すれば F-02（epic-00002 D-02 の規則）。パッケージの移動では、影に写していない Python 以外のファイル（元の対象の、D-01 の手順1と同じ集合のうち、そのディレクトリの下のもの）を、同じ移動の `moves` に足し、そのハッシュを `base_hashes` に入れる。
 			- move-symbol: `rope.refactor.move.create_move`（`MoveGlobal`）。移動先のファイルがなければ、影の上で空のモジュールを作ってから計算する（結果は `creates` と `edits` の組み合わせ。新しいファイルは `creates` の `content` に最終の内容を入れる）。移動先に同名のトップレベルの定義があれば F-02。
 			"""
-		satisfies: ["R-02", "R-03", "R-04", "F-02"]
+		satisfies: ["R-02", "R-03", "R-04", "F-02", "F-05"]
 	}
 	"D-04": {
 		title: "doctor と残りの検出"

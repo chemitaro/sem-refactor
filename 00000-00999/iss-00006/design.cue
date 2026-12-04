@@ -53,7 +53,9 @@ design: {
 			- `[dependency-groups] dev = ["ruff", "pyright", "pytest"]`（下限の版を付ける）。`uv.lock` をコミットする。
 			- ruff: `target-version = "py311"`、`line-length = 100`、`select` に少なくとも `E`、`F`、`W`、`I`、`B`、`UP`、`SIM`。pyright: `typeCheckingMode = "strict"`、`pythonVersion = "3.11"`、`include = ["src", "tests"]`。pytest: `testpaths = ["tests"]`、`-ra`、`--strict-markers`。
 			- `.github/workflows/ci.yml`: `pull_request` と `main` への `push`。`strategy.matrix`: `os: [ubuntu-latest, macos-latest]`、`python: ["3.11", "3.14"]`、`fail-fast: false`。
-			  手順: checkout、`astral-sh/setup-uv`（Python の版を渡す）、`uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check`。
+			  手順: checkout（`fetch-depth: 0`）、`astral-sh/setup-uv`（Python の版を渡す）、`uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、空白の検査。
+			  空白の検査は変更の範囲だけを見る: pull request では `git diff --check origin/<base_ref>...HEAD`、main への push では `git diff --check <before> <after>`（`before` が全0のときは飛ばす）。
+			  リポジトリ全体は見ない（SpecDock の配布物 `spec-dock/design-system/ds.js` に行末の空白があり、このリポジトリでは変えないため）。
 			  アクションは、実際に存在するメジャーの版のタグで固定する（実装の時点で `gh api` などで確かめる）。`permissions: contents: read`。
 			- README の「開発」の節: `uv sync`、上の5つのコマンド、テストは `SEM_REFACTOR_STATE_DIR` を一時ディレクトリに向けること、置き換え直前の照合の後の競合は保証の対象外であること。
 			"""

@@ -36,7 +36,7 @@ requirements: {
 		text:  "既定の置き場は `~/.agents/skills/`、`--target <dir>` で `<dir>/semantic-refactoring/` に置く（例: ワークスペースの `.agents/skills`）。"
 		acceptance: [
 			"初めての導入でファイルが置かれ、置いたファイルのハッシュの記録（`.sem-refactor-skill.json`）が残る",
-			"同じ版の再導入は何も変えない。新しい版への更新は、導入先のすべてのファイルが記録と一致するときだけ、まとめて行う（一部だけの更新はしない）",
+			"同じ版の再導入は何も変えない。新しい版への更新は、導入先のすべてのファイルが記録と一致するときだけ、まとめて行う（一部だけの更新はしない）。更新の途中で失敗したら、導入先は更新の前の状態のまま残り、誤りを返す（F-03）",
 			"`--force` は、記録と違うファイルと記録のないファイルを、状態ディレクトリの `skill-backups/<時刻>/` に退避してから上書きし、退避先を結果に示す。F-02 の安全でない導入先は `--force` でも止まる",
 			"`--dry-run` は何も書かずに、作る・更新する・そのまま・衝突（`--force` なら退避して上書き）のファイルの一覧を返す",
 		]
@@ -52,7 +52,8 @@ requirements: {
 		title: "外部インストールした CLI で、両言語の操作を端から端まで確かめる"
 		acceptance: [
 			"CI で、README の印の付いた囲みのコマンドを、インストールの URL だけを検証するコミットの `git+file://` に置き換えて、一時の `HOME`、`UV_TOOL_DIR`、`UV_TOOL_BIN_DIR` の上で順に実行する: `uv tool install`、`install-skill`（一時の `HOME` の `.agents/skills` に置かれる）、`doctor`、Python と TypeScript の fixture を写した Git リポジトリでのプレビューと `apply`",
-			"その後、fixture の対象の検証（Python は `python -m compileall` と import の確認、TypeScript は `tsc --noEmit`）と、`git status --porcelain --ignored` に意図したソースの変更以外が出ないことの確認が通る",
+			"`apply` の直後（対象の検証を走らせる前）に、fixture の全ファイル（Git が無視するもの、`.git` を除く）の一覧とハッシュを、プレビューの前に取った一覧と比べ、意図したソースの変更以外の追加・変更・削除がないことを確かめる。`git status --porcelain --ignored` の確認も合わせて行う",
+			"その後、fixture の対象の検証（Python は `python -m compileall` と import の確認、TypeScript は `tsc --noEmit`）が通る（検証が作るファイルは非汚染の比較に含めない）",
 		]
 	}
 }
@@ -63,5 +64,8 @@ failures: {
 	}
 	"F-02": {
 		title: "導入先がシンボリックリンクで外を指すなど、書けない・安全でないときは止まる"
+	}
+	"F-03": {
+		title: "導入・更新の途中で書き込みに失敗したときは、導入先を前の状態（前の版のファイルと記録、または導入の前の不在）に戻し、新旧のファイルが混ざった状態を残さない"
 	}
 }

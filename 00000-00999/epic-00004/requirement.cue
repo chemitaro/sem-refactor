@@ -96,6 +96,12 @@ failures: {
 	"F-06": {
 		title: "計算の途中で、前パスのファイルが変わったときは止まる（`BACKEND_RACE`、epic-00002 D-03）"
 	}
+	"F-08": {
+		title: "複数の tsconfig の文脈で、同じファイルへの結果（最終の内容、移動、作成）が食い違うときは、どちらかを選ばずに止まる（`conflicts` を返し、統合核が `PLAN_CONFLICT`。プランを保存しない）"
+	}
+	"F-09": {
+		title: "rename-symbol の新しい名前が、宣言の場所（モジュールのトップレベル、またはクラスのメンバー）ですでに使われているときは止まる（`NAME_CONFLICT`）"
+	}
 	"F-07": {
 		title: "tsconfig が言語サービスのプラグイン（`compilerOptions.plugins`）を宣言し、読み込ませない方法が確かめられていないときは、計算せずに止まる（`UNSUPPORTED_TARGET`）"
 	}

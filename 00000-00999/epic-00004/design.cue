@@ -22,7 +22,7 @@ design: {
 			- 応答を返さない要求（`open`、`configure` の扱いを含め、型の定義で応答の有無を確かめる）は応答を待たない。応答のある要求は `request_seq` で対応させ、時間切れと終了を扱う。
 			- 内容の一致（epic-00002 D-03）: バックエンドは、計算に関わるファイル（操作の対象のファイルと、tsconfig が含むソースのファイル）を読む前に要求の `started_at_ns` を基準にし、
 			  `open` には読んだバイト列を `fileContent` で渡す。結果の編集が触るファイルは、そのとき `open` した内容か、読んだ時点の内容に当てて `new_content` を作り、同じバイト列から `base_hashes` を作る。
-			  結果を返す前に、前パスの mtime が `started_at_ns` 以後になっていれば `BACKEND_RACE` を返す。
+			  結果を返す前に、前パスの `st_mtime_ns` または `st_ctime_ns` が `started_at_ns` 以後になっていれば `BACKEND_RACE` を返す（ctime により、mtime を保った置き換えも検出する）。
 			- 対象への書き込みを行う要求（`saveto` など）を送らない。
 			"""
 		satisfies: ["R-01", "F-01", "F-04", "F-06", "F-07"]
@@ -38,12 +38,15 @@ design: {
 			- プロジェクトの文脈: `--tsconfig`（複数可）が指定されればそれを、なければ `--root` の下の `tsconfig*.json` と `jsconfig*.json`（`node_modules` を除く）を探し、
 			  見つかった各設定の文脈で、操作に関わるファイルの参照を集める。`projectInfo` の `configFileName` が期待の設定と違えば、続けずに止まる（`ENGINE_ERROR`、fail-closed）。標準の名前でない設定を tsserver に読ませる方法（外部プロジェクトとして開く、など）は iss-00012 で確かめ、結果を Epic に返す。
 			  見つかった設定の一覧は doctor と要約の警告に出す。
+			  複数の文脈の結果は、同じファイルへの編集が同じ最終の内容になるときだけ1つにまとめる（同じ編集は重ねない）。最終の内容が文脈によって違う、または移動・作成が食い違うときは、
+			  正常なプランにせず、`conflicts` にファイルと文脈（tsconfig）を入れて返す（統合核は `PLAN_CONFLICT` で止め、プランを保存しない。F-08）。
 			- rename-symbol: `navtree` で定義の位置を探し（F-02）、`rename`（`findInStrings: false`、`findInComments: false`）で位置を得る。要求は新しい名前を持たないので、各位置を `prefixText + 新しい名前 + suffixText` に置き換える編集を自分で作る。
+			  計算の前に、同じ `navtree` で、宣言の場所（モジュールのトップレベル、またはクラスのメンバー）にすでに新しい名前の宣言があれば止まる（`NAME_CONFLICT`、F-09）。新しい名前が識別子として正しくなければ `INVALID_REQUEST`。
 			- move-file: `getEditsForFileRename`（ディレクトリも可）。移動はファイルに展開する。移動先があれば F-03。
 			- move-symbol: `getApplicableRefactors`（`triggerReason: "invoked"`、`includeInteractiveActions: true`、宣言の全体の範囲）で `Move to file` の action があることを、名前で確かめる（`isInteractive` の値では判定しない）。
 			  `getEditsForRefactor` に `refactor: "Move to file"`、`action: "Move to file"`、`interactiveRefactorArguments: {targetFile}` を渡す。`isNewFile` が真なのに存在するファイルは `ENGINE_ERROR`。移動先に同名のトップレベルの宣言があれば F-05。
 			"""
-		satisfies: ["R-02", "R-03", "R-04", "F-02", "F-03", "F-05"]
+		satisfies: ["R-02", "R-03", "R-04", "F-02", "F-03", "F-05", "F-08", "F-09"]
 	}
 	"D-05": {
 		title: "doctor と残りの検出"
@@ -52,7 +55,7 @@ design: {
 	}
 	"D-06": {
 		title: "テストの対象の typescript"
-		text:  "fixture は一時ディレクトリに写し、境界の検証（R-01）を満たすため、typescript のパッケージをシンボリックリンクではなく写して `node_modules/typescript` に置く。対応範囲の両端として TS 5 の最新と TS 6 の最新で回帰テストを回す（写す版の用意の方法は iss-00011 で決める）。"
+		text:  "fixture は一時ディレクトリに写し、境界の検証（R-01）を満たすため、typescript のパッケージをシンボリックリンクではなく写して `node_modules/typescript` に置く。対応範囲の両端として TS 5.1 の最新の修正版（5.1.x）と TS 6 の最新で回帰テストを回し、TS 5 の最新でも回す（写す版の用意の方法は iss-00011 で決める）。"
 		satisfies: ["R-01"]
 	}
 }

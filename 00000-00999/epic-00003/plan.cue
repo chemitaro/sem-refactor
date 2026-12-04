@@ -6,7 +6,7 @@ goal: "Rope による Python の3操作を、fixture で固定して揃える。
 
 slices: {
 	"iss-00008": {
-		covers: ["R-01", "R-02", "R-05", "R-06", "F-01", "F-03", "F-04"]
+		covers: ["R-01", "R-02", "R-05", "R-06", "F-01", "F-03", "F-04", "F-05"]
 		text:   "バックエンドの入口と契約の処理、影の作業コピーと ChangePlan への変換（D-01。iss-00009 と iss-00010 が使う土台）、シンボルの解決（D-02）、rename-symbol、Python の doctor、残りの検出。fixture の土台（`src/` レイアウトと外部 `.venv`）もここで作る。"
 	}
 	"iss-00009": {

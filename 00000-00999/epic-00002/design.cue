@@ -54,8 +54,9 @@ design: {
 			4. `conflicts` が空。空でなければ `PLAN_CONFLICT`。
 
 			「移動先・作成先が存在する」の共通の規則（バックエンドも同じ規則で `DESTINATION_EXISTS` を返す）:
-			先のパスか、その途中のディレクトリに、ファイルシステム上で同じ名前（大文字・小文字を区別しないファイルシステムでは畳んだ名前）のものがあれば存在する。
-			ただし、それが移動元と同じファイル（`os.path.samefile`）なら、大文字・小文字だけの改名として存在しないとみなす。
+			先のパスそのものに、ファイルシステム上で同じ名前（大文字・小文字を区別しないファイルシステムでは畳んだ名前）のもの（種類を問わない）があれば存在する。
+			先の途中の各階層は、ディレクトリ（またはまだないこと）なら問題なく、ディレクトリでないもの（ファイルなど）があれば存在する（その下に作れないため）。既存の親ディレクトリへの移動は妨げない。
+			ただし、先のパスそのものが移動元と同じファイル（`os.path.samefile`）なら、大文字・小文字だけの改名として存在しないとみなす。
 			"""
 		satisfies: ["R-02", "R-03", "F-03"]
 	}
@@ -68,7 +69,8 @@ design: {
 			  `args` は操作ごと: move-file `{from, to}`、move-symbol `{from, symbol, to}`、rename-symbol `{file, symbol, new_name}`、doctor `{}`。
 			- 応答（標準出力に JSON 1つ）: 成功 `{"protocol": ..., "ok": true, "plan": <D-02>}`（doctor は `"checks": [...]`）、失敗 `{"protocol": ..., "ok": false, "error": {"code", "message", "details"}}`。
 			  バックエンドが返してよい code は D-09 の「バックエンド」の行だけ。
-			- 内容の一致: バックエンドは、計算に使った内容と `base_hashes` が同じバイト列から出たことを保証する。保証できない変化（計算の途中で前パスのファイルの mtime が `started_at_ns` 以後になった）を見つけたら `BACKEND_RACE` を返す。統合核も、受け取った直後に前パスのハッシュを再計算し、違えば `BACKEND_RACE` で止まる。
+			- 内容の一致: バックエンドは、計算に使った内容と `base_hashes` が同じバイト列から出たことを保証する。保証できない変化（計算の途中で、前パスのファイルの `st_mtime_ns` または `st_ctime_ns` が `started_at_ns` 以後になった）を見つけたら `BACKEND_RACE` を返す。
+			  `st_ctime_ns` は内容の置き換えや改名で必ず更新され、利用者の操作（`touch` など）で戻せないので、mtime を保ったままの置き換えも検出できる。統合核も、受け取った直後に前パスのハッシュを再計算し、違えば `BACKEND_RACE` で止まる。
 			- バックエンドは対象のファイルに書かず、対象の中にファイルを作らず、対象のコードを import・実行しない。統合核の保存や適用の部品を import しない（契約の型と D-02 の「存在」の規則の小さな部品だけは共有してよい）。
 			- 統合核の検証: 応答の形と D-02 の条件、D-04 の境界、`base_hashes` の再計算。
 			"""
@@ -99,11 +101,11 @@ design: {
 	"D-06": {
 		title: "適用（apply）"
 		text: """
-			1. 状態ディレクトリの `locks/<root の実パスのハッシュ>.lock` を排他ロックする（取れなければ F-07）。
+			1. `--root` の実パスのディレクトリそのものを開いた記述子（`os.open(root, O_RDONLY | O_DIRECTORY)`）に `fcntl.flock(LOCK_EX | LOCK_NB)` を掛ける（取れなければ F-07）。状態ディレクトリの場所に依らず、同じ `--root` への sem-refactor の適用どうしが排他になり、対象の中にファイルを作らない。
 			2. `plan.json` を読み、`status` が `ready` で、`root` の実パスが `--root` と一致することを確かめる。
 			3. D-04 の境界、D-02 の条件、`base_hashes` と今のファイルの一致（F-01）、新しく生じる後パスと `request.to`（move-file）が存在しないこと（D-02 の規則、F-03）を確かめる。
 			4. すべての前パスの今の内容を `plans/<plan_id>/backup/` に退避する。
-			5. 書き込み: 各ファイルについて、置き換える直前にもう一度ハッシュを照合し（F-01）、
+			5. 書き込み: 各ファイルについて、置き換える直前に、もう一度ハッシュを照合し（F-01）、そのパスの D-04 の境界（親ディレクトリの実パスが `--root` の中にあり、先がシンボリックリンクでないこと）も確かめ直し（F-02）、
 			   - 編集だけ: 同じディレクトリの一時ファイルに書いて `os.replace`。
 			   - 移動（編集ありも含む）: 先の親ディレクトリを作り（作ったものを記録）、先を排他的に作って（`O_CREAT | O_EXCL`）内容とモードを書き、元を消す。大文字・小文字だけの改名は一時名を経る。
 			   - 作成: 親ディレクトリを作り、排他的に作る。先がすでにあれば `PLAN_CONFLICT` で戻す。
@@ -122,9 +124,9 @@ design: {
 	"D-08": {
 		title: "旧パス・旧名の残りの検出"
 		text: """
-			バックエンドの応答の `leftover_patterns`（探す文字列。例: Python の `pkg.old_mod`、`pkg/old_mod`、TypeScript の `./old/path`、旧シンボル名）を、
-			Git の worktree なら `git ls-files --cached --others --exclude-standard` の、そうでなければ既知の除外（`.git`、`.venv`、`node_modules` など）を除いた UTF-8 のテキストファイルについて、
-			適用後の内容（プランの編集を当てた内容）で探し、一致を `LEFTOVER_REFERENCE` の警告にする。
+			バックエンドの応答の `leftover_patterns`（探す文字列。例: Python の `pkg.old_mod`、`pkg/old_mod`、TypeScript の `./old/path`、旧シンボル名）を、適用後のファイルの集合の UTF-8 のテキストファイルについて、適用後の内容で探し、一致を `LEFTOVER_REFERENCE` の警告にする。
+			適用後のファイルの集合 = 今のファイル（Git の worktree なら `git ls-files --cached --others --exclude-standard`、そうでなければ既知の除外（`.git`、`.venv`、`node_modules` など）を除いたもの）から `moves[].from` と `deletes` を除き、`moves[].to` と `creates[].path` を足したもの。
+			内容は、編集のあるファイルは `new_content`、移動したファイルは移動元の（編集を当てた）内容、作成したファイルは `content`。警告の `path` は適用後のパス。
 			"""
 		satisfies: ["R-06"]
 	}
@@ -135,7 +137,7 @@ design: {
 			|---|---|---|
 			| 1 | 統合核 | `INTERNAL_ERROR`（予期しない例外。CLI が捕まえて封筒の JSON を出し、traceback は標準エラーへ） |
 			| 2 | 統合核 | `INVALID_ARGUMENT`、`LANGUAGE_AMBIGUOUS`、`PLAN_NOT_FOUND` |
-			| 3 | バックエンド | `SYMBOL_NOT_FOUND`、`SYMBOL_AMBIGUOUS`、`DESTINATION_EXISTS`、`UNSUPPORTED_SYNTAX`、`UNSUPPORTED_TARGET`（操作できない種類のシンボル・ファイル）、`INVALID_REQUEST` |
+			| 3 | バックエンド | `SYMBOL_NOT_FOUND`、`SYMBOL_AMBIGUOUS`、`DESTINATION_EXISTS`、`NAME_CONFLICT`（改名・移動の新しい名前が、宣言の場所ですでに使われている）、`UNSUPPORTED_SYNTAX`、`UNSUPPORTED_TARGET`（操作できない種類のシンボル・ファイル）、`INVALID_REQUEST` |
 			| 3 | 統合核 | `PLAN_STALE`、`PLAN_CONFLICT`、`PLAN_ALREADY_APPLIED`、`PATH_OUTSIDE_ROOT`、`PATH_IS_SYMLINK`、`STATE_DIR_INSIDE_TARGET`、`APPLY_LOCKED`、`SKILL_CONFLICT`、`SKILL_TARGET_UNSAFE`（epic-00005） |
 			| 4 | バックエンド | `UNSUPPORTED_ENGINE`（エンジンの版や実行環境が対応外）、`ENGINE_ERROR`（エンジンの例外）、`BACKEND_RACE` |
 			| 4 | 統合核 | `BACKEND_START_FAILED`、`BACKEND_TIMEOUT`、`BACKEND_PROTOCOL_ERROR`、`BACKEND_RACE`、`STATE_DIR_UNWRITABLE` |
@@ -152,5 +154,7 @@ compatibility: "`sem-refactor.cli/v1`、`sem-refactor.changeplan/v1`、`sem-refa
 
 risks: [
 	"全文の `new_content` は大きなファイルでプランが大きくなる（外部に保存するので出力の量には影響しない）",
-	"置き換え直前の照合と書き込みの間の極めて短い競合は防げない（constraints に明記し、README に書く）",
+	"置き換え直前の照合（内容と境界）と書き込みの間の極めて短い競合は防げない（constraints に明記し、README に書く）",
+	"`flock` は助言的なロックなので、sem-refactor 以外のプロセスの書き込みは止めない（その競合は F-01 の照合と constraints で扱う）",
+	"改名の新しい名前の衝突の検査（`NAME_CONFLICT`）は宣言の場所のスコープだけを見る。内側のスコープで新しい名前が外側の別の名前を隠す変化は、各言語の検証（型検査とテスト、Skill の手順）で見つける",
 ]

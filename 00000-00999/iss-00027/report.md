@@ -45,6 +45,15 @@ ID: "iss-00027"
 - `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 20faa5c` はすべて終了コード0。全体は912件通過、T-06 と e2e の2件スキップ、既存の Rope 警告2件。
 - 判断。適用と戻しは同じ内容検証を使い、名前を失ったときの日誌の除外は日誌に登録した一時ファイルに限った。
 
+### S-05 SIGINT と作りかけの片付け
+
+- コミット `872a072afb4acc3d495ba8d5914b848e38290e1f`。
+- T-11・T-12 は、門の実装前に編集・作成中の処理完了と、戻し中の SIGINT の3件が期待との差で失敗した。削除と既存の置き換え後のケースは修正前から通過した。実装後は5件すべて通過し、戻し後に元の SIGINT ハンドラーが復元されることを確認した。
+- T-13 は作成の直後に中断した計画・バックエンドのディレクトリが修正前に残ることを確認した。退避の片付けを一時的に外すと、作成直後・退避書き込み中・manifest 書き込み中の SIGINT および退避書き込み失敗の4件が失敗した。片付けを戻した後は、いずれも対象が元のままで作りかけが残らなかった。
+- 判断。manifest の書き込み後にも退避内で SIGINT を確認する。書き込み中に届いた SIGINT を適用開始時の中断に分類すると、終了コード5となり退避が残ることを追加テストで再現したため、退避の終了までに中断として処理するようにした。
+- `uv run pytest tests/test_apply.py tests/test_preview.py tests/test_backend.py` は194件通過、T-06 1件スキップ。`uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 20faa5c` はすべて終了コード0。全体は922件通過、T-06 と通常実行時の e2e の2件スキップ、既存の Rope 警告2件。
+- コミットを入力にする README e2e は、上記のコミットを作成してから `SEM_REFACTOR_E2E=1 uv run pytest tests/e2e -v` を実行した。1件通過、終了コード0。実行後も HEAD は一致し、作業ツリーはクリーンだった。
+
 ## Residual Risks / Follow-ups
 
 ## レビュー記録

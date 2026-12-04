@@ -32,3 +32,7 @@ ID: "iss-00011"
 - 4回目の仕様の変更（2026-12-04、S-04 の途中、HEAD 82e8db8）：実装担当が TS 5.1.6・5.9.3・6.0.3 で、import したクラスの値の短縮のプロパティに tsserver が `suffixText: ": Old"` を返し、そのままでは `{ New: Old }` になって `tsc` が失敗することを再現した。`Name` の改名で条件をすべて満たす位置だけを `Old: New` に補正し、ほかの `suffixText` では `unexpected_rename_text` で止まると決めた（requirement decisions、design D-05、plan T-10・T-12）。
   - 再レビュー（新しい系列の round 1、round-6.json）で合格（P0・P1 0、P2 1：100 秒の時間切れ（残るリスク）、P3 1：R-02 の本文と includes が補正の例外を書いていない）。`round-6.check.json` は exit 0、固定のコミット 82e8db8。
   - 固定（sha256、S-01〜S-03 が done の状態）：requirement.cue `49ba392b7951e774d14cb8fb3949c1bab4cfa8403e15f91af6570cc29c146a05`、design.cue `16da1364ecc4abbcd00c475e93e5c6acd8ec2f8d4f1ab381cee931289e424a9a`、plan.cue `3a0b33adf4bb331ae6592f0e7b3f08029cb09d26399c5d1b19a7b44b5e1319a9`。手順の割り当てとセッションの値は変えていない。
+- 最終品質ゲート（キャンペーン `iss-00011-fqg1`、standard、second_opinion none）：attempt 1 で合格（2026-12-04）。合格したコミット b5b2154be1c49a78fe15cf0ef40e0eac8a4fe5bd（S-04 の 4fa10ef の後に origin/main（ab48c55、iss-00008・iss-00014）をマージし、README と tests/test_doctor.py の競合を両方残して解いたもの）。
+  - 主レビュー（quality-gate-reviewer、Opus 5.5 / medium）：pass、P0〜P2 0、P3 1（FQG-001：backend.mjs の import 検査が複数行の import を照合しない）、7つの観点の coverage complete。
+  - テストの列：9つのコマンドがすべて終了コード0（pytest 608 件、Vitest 72 件、ビルドの差分なし、wheel に backend.mjs）。最初の実行の pyright の失敗は、壊れた Homebrew の node を拾った環境の問題で、Node.js 24.21.0 を PATH の先頭に置いてやり直した。
+  - closure はワークツリーの `.workbench/final-quality-gate/iss-00011-fqg1/closure.md`。

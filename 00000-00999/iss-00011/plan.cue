@@ -10,7 +10,7 @@ steps: {
 	"S-01": {title: "土台: backends/typescript（package.json・pnpm-lock・tsconfig・biome・vitest・esbuild のビルド）、main.ts・request.ts・errors.ts（D-02。move-file・move-symbol は not_implemented、rename-symbol と doctor は仮に not_implemented）、ビルドした backend.mjs、backend.py の TYPESCRIPT_BACKEND と既存のテストの直し（D-01）、CI と README の開発の節、tests/typescript_support.py の Node.js と版の用意（D-08 の前半）。確かめ: T-01、T-02、T-03。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-05", "F-07"], status: "done", session: "impl"}
 	"S-02": {title: "エンジンの解決・境界・版（engine.ts）、設定の探索・標準の設定・プラグイン（tsconfig.ts）、TypeScript の doctor（doctor.ts）（D-03 の解決、D-04、D-07）。rename-symbol はまだ not_implemented。確かめ: T-04、T-05、T-06（doctor の直接の起動・CLI と、engine.ts・tsconfig.ts の関数の vitest）。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "R-03", "F-01", "F-05"], status: "done", after: ["S-01"], session: "impl"}
 	"S-03": {title: "tsserver の起動・枠・対話・停止（tsserver.ts、D-03）、編集の変換・内容の一致（changes.ts、D-06）、rename-symbol（rename.ts、D-05）と、6.0.3 で動く最小の改名の fixture。確かめ: T-07、T-08、T-09、T-12、T-13、T-15。完了: test_commands が通る。区切りのレビュー CP-1（iss-00012・iss-00013 が使う部品と rename-symbol の契約の固定）", realizes: ["R-01", "R-02", "F-01", "F-02", "F-03", "F-04", "F-05", "F-06"], status: "done", after: ["S-02"], session: "impl"}
-	"S-04": {title: "fixture と期待のファイルの拡充（D-08 の後半）、統合核から通したプレビュー→apply→tsc --noEmit と木の不変を TS 5.1.6・5.9.3・6.0.3 で、残りと警告。確かめ: T-10、T-11、T-14。完了: test_commands が通り、全受け入れの条件にテストがある", realizes: ["R-01", "R-02", "R-04"], status: "todo", after: ["S-03"], session: "impl"}
+	"S-04": {title: "fixture と期待のファイルの拡充（D-08 の後半）、統合核から通したプレビュー→apply→tsc --noEmit と木の不変を TS 5.1.6・5.9.3・6.0.3 で、残りと警告。確かめ: T-10、T-11、T-14。完了: test_commands が通り、全受け入れの条件にテストがある", realizes: ["R-01", "R-02", "R-04"], status: "done", after: ["S-03"], session: "impl"}
 }
 
 tests: {

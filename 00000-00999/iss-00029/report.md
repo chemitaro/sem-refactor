@@ -12,9 +12,18 @@ ID: "iss-00029"
 
 ## Outcome
 
+- S-01（5cd6559）: `SEM_REFACTOR_BACKEND_TIMEOUT_MS` による要求ごとの時間（残り＋1秒、なし・不正なら 100 秒）。S-02（a0654aa）: バンドルの指定子を構文木で集める vitest。S-03（07f9372）: 残る参照の検証（`MOVE_BREAKS_BARREL`、`BARREL_NOT_VERIFIED`）、表と文書。実装担当は codex / gpt-6.2-sol / medium（dispatch ctx_822120dcc7b1）。
+- origin/main（iss-00028、9ae0eb3）を衝突なしで取り込み（c75b479）。合格のコミットは c75b479。PR #33（https://github.com/chemitaro/sem-refactor/pull/33）。
+
 ## Verification
 
+- 最終品質ゲート（quality-gate-reviewer、Opus 5.5 / medium、7観点）: attempt 1（07f9372）pass、main の取り込みの後 attempt 2（c75b479）pass。どちらも P0〜P3 0、coverage complete。test_commands 9つすべて終了コード0（pytest 933 passed・1 skipped（外部インストールの E2E）、Vitest 140 passed、ビルドの一致、wheel の同梱）。closure はワークツリーの `.workbench/final-quality-gate/iss-00029-fqg1/closure.md`。
+
 ## Residual Risks / Follow-ups
+
+- 既存の挙動（開始のコミット 20faa5c から）: CLI の締め切りでバックエンドが SIGKILL されると、TMPDIR に `sem-refactor-ts-*` の文脈のディレクトリが残ることがある（実装担当の実測、msg_3e930b998690）。統合核が片付けられる場所に TS の一時領域を置く案を、次の Issue の候補にする。
+- 既知の限界（design D-01）: 同じファイルに書き換わる直接の import と barrel の名前空間の利用があると検出しない。README に記載。
+- 新しいディレクトリの下への移動では TS2307・TS2792 を差から除く（design D-02）。
 
 ## モデルと推論
 
@@ -23,6 +32,7 @@ ID: "iss-00029"
 
 ## 逸脱と判断
 
+- 実装担当の判断: README の既知の制限に D-01 の既知の限界を足した（仕様レビュー round 2・3 の P2、意味を保つ解釈）。既存の move-symbol のテストの tsserver の件数の期待を 2 から 4 にした（plan T-06）。
 - 統括の回答（2026-12-04、msg_6f7890a86869）: `--timeout` は環境変数 `SEM_REFACTOR_BACKEND_TIMEOUT_MS` で渡す（案A）、`errors.py`・`backend.py` の HINTS・README の既知の制限の文の書き換えを iss-00029 の範囲に含める。
 - README の 100 秒の文と複数行の import の検査の文（285〜287 行付近）も、この Issue で古くなるので同じく書き換える（design D-05）。
 

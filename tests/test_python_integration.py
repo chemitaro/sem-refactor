@@ -17,7 +17,11 @@ def _fixture(tmp_path: Path, name: str) -> tuple[Path, Path]:
     shutil.copyfile(fixture / "pyproject.toml", target / "pyproject.toml")
     if (fixture / "venv_template").is_dir():
         shutil.copytree(fixture / "venv_template", target / ".venv")
-    (target / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+    ignore = fixture / ".gitignore"
+    if ignore.is_file():
+        shutil.copyfile(ignore, target / ".gitignore")
+    else:
+        (target / ".gitignore").write_text(".venv/\n", encoding="utf-8")
     subprocess.run(["git", "init", "-q", str(target)], check=True)
     subprocess.run(["git", "-C", str(target), "add", "--", "."], check=True)
     subprocess.run(
@@ -194,3 +198,134 @@ def test_target_pth_has_no_effect_on_the_plan(
     pth = target / ".venv/lib/python3.11/site-packages/editable.pth"
     pth.write_text(f"{target}\n{target / 'src'}\n", encoding="utf-8")
     assert preview() == before
+
+
+def _move_file_through_cli(
+    capsys: pytest.CaptureFixture[str],
+    target: Path,
+    expected: Path,
+    source: str,
+    destination: str,
+    expected_status: set[str],
+    *,
+    ignored: tuple[str, ...] = (),
+) -> list[dict[str, object]]:
+    before = _files(target)
+    status, envelope = invoke(
+        capsys,
+        "move-file",
+        "--root",
+        str(target),
+        "--language",
+        "python",
+        "--from",
+        source,
+        "--to",
+        destination,
+        "--source-root",
+        "src",
+        "--python-venv",
+        ".venv",
+        "--json",
+    )
+    assert status == 0, envelope
+    assert _files(target) == before
+    result = envelope["result"]
+
+    status, applied = invoke(
+        capsys, "apply", "--root", str(target), "--plan", result["plan_id"], "--json"
+    )
+    assert status == 0 and applied["ok"] is True, applied
+    after = _files(target)
+    assert {path: after[path] for path in ignored} == {path: before[path] for path in ignored}
+    assert {path: data for path, data in after.items() if path.startswith(".venv/")} == {
+        path: data for path, data in before.items() if path.startswith(".venv/")
+    }
+    assert {
+        path: data
+        for path, data in after.items()
+        if not path.startswith(".venv/") and path not in ignored
+    } == _files(expected)
+    git = subprocess.run(
+        ["git", "-C", str(target), "status", "--porcelain", "--ignored"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert set(git.stdout.splitlines()) == expected_status
+    assert not list(target.rglob(".ropeproject"))
+    assert not list(target.rglob("__pycache__"))
+    return result["warnings"]
+
+
+def test_module_move_through_cli_and_apply(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target, expected = _fixture(tmp_path, "move_module")
+    warnings = _move_file_through_cli(
+        capsys,
+        target,
+        expected,
+        "src/pkg/old.py",
+        "src/pkg/dest/new.py",
+        {
+            " M src/pkg/absolute.py",
+            " M src/pkg/alias.py",
+            " M src/pkg/from_module.py",
+            " M src/pkg/from_package.py",
+            " M src/pkg/relative.py",
+            " D src/pkg/old.py",
+            "?? src/pkg/dest/",
+            "!! .venv/",
+        },
+    )
+
+    assert [
+        (warning["path"], warning["line"], warning["pattern"], warning["text"])
+        for warning in warnings
+        if warning["code"] == "LEFTOVER_REFERENCE"
+    ] == [
+        (
+            "src/pkg/dynamic_refs.py",
+            6,
+            "pkg.old",
+            'return importlib.import_module("pkg.old")',
+        ),
+        ("src/pkg/dynamic_refs.py", 10, "pkg.old", 'return mock.patch("pkg.old.Widget")'),
+    ]
+
+
+def test_package_move_through_cli_and_apply(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target, expected = _fixture(tmp_path, "move_package")
+    ignored = "src/pkg/sub/cache.tmp"
+    (target / ignored).write_bytes(b"ignored and left in place\x00")
+
+    warnings = _move_file_through_cli(
+        capsys,
+        target,
+        expected,
+        "src/pkg/sub",
+        "src/destination/renamed",
+        {
+            " M src/caller.py",
+            " M src/pkg/relative.py",
+            " D src/pkg/sub/__init__.py",
+            " D src/pkg/sub/absolute.py",
+            " D src/pkg/sub/data.bin",
+            " D src/pkg/sub/py.typed",
+            " D src/pkg/sub/values.py",
+            " D src/pkg/sub/x.py",
+            "?? src/destination/",
+            "!! .venv/",
+            "!! src/pkg/sub/cache.tmp",
+        },
+        ignored=(ignored,),
+    )
+
+    assert [
+        (warning["path"], warning["message"])
+        for warning in warnings
+        if warning["code"] == "IGNORED_FILES_NOT_MOVED"
+    ] == [("src/pkg/sub", f"1 file(s) under src/pkg/sub are not moved (e.g. {ignored})")]

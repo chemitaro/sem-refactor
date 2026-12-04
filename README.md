@@ -67,6 +67,12 @@ Python の結合テストは `tests/fixtures/python/` の対象コードを一�
 Python バックエンドは CLI の環境に入る `rope>=1.15,<2` を使います。`--source-root` は対象ルート内のソースディレクトリを指定するオプションで、複数回指定できます。省略時は対象ルートと、存在する場合は `src/` を使います。
 `--python-venv` は依存の参照に使う仮想環境を指定するオプションです。省略時は対象ルート内の `.venv` を探します。Rope はその環境の `site-packages` を読み取ります。
 
+`move-file --language python` は、`.py` モジュールと `__init__.py` を持つパッケージを移動・改名します。`--to` には移動後のパスそのものを指定します。名前空間パッケージ、単独の `.pyi`、`__init__.py` 自体の移動・改名は対象外です。
+
+移動先の source folder より下に新しいディレクトリが必要な場合は、そこに空の `__init__.py` を作成します。source folder の直下への移動や、移動元・移動先の親までの途中に `__init__.py` がない既存のディレクトリがある移動は、`UNSUPPORTED_TARGET` で止まります。同じディレクトリ内での改名は対象です。
+
+Rope が書き換えられず旧名が残る import や、移動で参照先が変わる相対 import を検出すると、プランを生成せずに `UNSUPPORTED_TARGET` を返します。診断には最終パスと行番号が含まれます。
+
 手元の対象を診断するときは `uv run sem-refactor doctor --root <dir>` を実行します。
 共通の診断に続いて言語ごとの結果が返り、未インストールのバックエンドは `BACKEND_START_FAILED` と表示されます。診断結果は出力の `result.checks` の各項目で確認できます。
 

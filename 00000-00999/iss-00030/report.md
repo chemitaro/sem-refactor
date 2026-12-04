@@ -25,7 +25,13 @@ ID: "iss-00030"
 - 揺れの再現（直す前）: OrbStack の Linux aarch64 コンテナ（`--cpus 0.5`、CPU を使い続ける6プロセス）で、`test_backend_pipe_and_child_lifetime` の4ケースが3試行とも失敗（成功とプロトコル誤りのケースが `BACKEND_TIMEOUT`）。ctime はコンテナで再現せず（5回成功、OverlayFS・tmpfs で ctime が `time_ns()` より前になったのは 0/1000）。同じ Linux の `CLOCK_REALTIME_COARSE` は 1000/1000 回で後れ（中央値 約 −1.39 ms）、CI の run 47330140293（ubuntu × Python 3.14・3.11）で同じ型のテストが `BACKEND_RACE` を受けず失敗した記録と iss-00013 の報告を、R-03 の受け入れのとおり再現の証拠とした。修正後は同じ負荷の条件で3試行とも成功。
 - 30 回の繰り返し（直した後、対象の4つの node id = 8ケースを反復ごとに別の pytest プロセスで）: macOS 27.2.1 arm64（Python 3.15.2、Node 24.14.0）で 30/30 成功（240ケース）。OrbStack Linux aarch64（Python 3.11.18、Node 24.23.0、pnpm 10.34.5、作業ツリーは読み取りでマウント、HOME と状態はコンテナの一時領域）で 30/30 成功（240ケース）。台本とログは worktree の `.workbench/impl/iss-00030/`（`repeat-macos.log`、`repeat-linux.log`、`summary.md`）。CI は x86_64 の ubuntu なので、PR の CI の6つのジョブの合格も合わせて確かめる。
 
+- PR #32（https://github.com/chemitaro/sem-refactor/pull/32）の CI: run 47364781848（pull_request、head c9f6d30）で checks の4ジョブ（ubuntu・macOS × Python 3.11・3.14）と e2e の2ジョブ（ubuntu-latest・macos-latest）がすべて success。watch-pr-checks exit 0、OBSERVED_CI_PASS、MERGEABLE・CLEAN（2026-12-04T15:32Z 観測）。マージは統括が行う。
+
 ## Residual Risks / Follow-ups
+
+- R-14（この開発環境での導入と手の確認）は統括が全 Issue のマージの後に行う。
+- 30 回の繰り返しは macOS arm64 と Linux aarch64 で行った。x86_64 の ubuntu は PR の CI の1回の合格だけで、繰り返してはいない。
+- ctime の揺れは手元で再現せず、CI の失敗の記録と時計の測定を証拠とした。
 
 ## レビュー記録
 

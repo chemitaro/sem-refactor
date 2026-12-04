@@ -1,0 +1,96 @@
+import os
+import stat
+import subprocess
+from collections.abc import Iterable
+from pathlib import Path
+
+from .errors import SemRefactorError
+from .fsrules import fold_name, resolved_parent
+
+
+def resolve_root(root: str | os.PathLike[str]) -> Path:
+    if not os.fspath(root) or "\x00" in os.fspath(root):
+        raise SemRefactorError("INVALID_ARGUMENT", "Invalid root directory")
+    resolved = Path(os.path.realpath(root))
+    if not resolved.is_dir():
+        raise SemRefactorError("INVALID_ARGUMENT", "Root must be an existing directory")
+    return resolved
+
+
+def git_worktree_tops(root_real: Path) -> tuple[Path, ...]:
+    tops: list[Path] = []
+    for parent in (root_real, *root_real.parents):
+        marker = parent / ".git"
+        if marker.is_dir() or marker.is_file():
+            tops.append(parent)
+            break
+
+    env = {
+        key: value for key, value in os.environ.items() if key not in {"GIT_DIR", "GIT_WORK_TREE"}
+    }
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root_real), "rev-parse", "--show-toplevel"],
+            env=env,
+            check=True,
+            capture_output=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return tuple(tops)
+    top = Path(os.path.realpath(os.fsdecode(result.stdout.removesuffix(b"\n"))))
+    if top not in tops:
+        tops.append(top)
+    return tuple(tops)
+
+
+def outside(path: str, reason: str) -> SemRefactorError:
+    return SemRefactorError(
+        "PATH_OUTSIDE_ROOT",
+        "Path is outside the permitted boundary",
+        details={"path": path, "reason": reason},
+    )
+
+
+def _has_git(components: Iterable[str]) -> bool:
+    return any(fold_name(component, case_insensitive=True) == ".git" for component in components)
+
+
+def check_lexical_path(rel: str) -> None:
+    if rel.startswith("/"):
+        raise outside(rel, "absolute")
+    components = rel.split("/")
+    if ".." in components:
+        raise outside(rel, "parent_reference")
+    if "." in components or "" in components or "\\" in rel or "\x00" in rel:
+        raise outside(rel, "not_normalized")
+    if _has_git(components):
+        raise outside(rel, "git_directory")
+
+
+def check_paths(
+    root_real: Path,
+    git_tops: Iterable[Path],
+    paths: Iterable[str],
+    *,
+    pre_paths: Iterable[str],
+) -> None:
+    pre = set(pre_paths)
+    tops = tuple(git_tops)
+    for rel in paths:
+        check_lexical_path(rel)
+        parent = resolved_parent(root_real, rel)
+        if not parent.is_relative_to(root_real):
+            raise outside(rel, "outside_root")
+        if any(not parent.is_relative_to(top) for top in tops):
+            raise outside(rel, "outside_worktree")
+        if _has_git(parent.relative_to(root_real).parts):
+            raise outside(rel, "git_directory")
+        if rel in pre:
+            try:
+                mode = (root_real / rel).lstat().st_mode
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            if stat.S_ISLNK(mode):
+                raise SemRefactorError(
+                    "PATH_IS_SYMLINK", "Source path is a symbolic link", details={"path": rel}
+                )

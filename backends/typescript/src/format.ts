@@ -185,3 +185,49 @@ export function inferFormatOptions(
   }
   return Object.keys(options).length ? options : undefined;
 }
+
+export function normalizeCreatedFile(content: string): string {
+  const bom = content.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const text = content.slice(bom.length).replace(/^(?:[^\S\r\n]*\r?\n)+/, "");
+  const directives =
+    /^(?:[^\S\r\n]*(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|'(?:[^'\\\r\n]|\\[^\r\n])*')[^\S\r\n]*;?[^\S\r\n]*\r?\n)*/.exec(
+      text,
+    )?.[0] ?? "";
+  const rest = text.slice(directives.length);
+  if (!/^import\b/.test(rest)) return bom + text;
+  // The first blank line separates tsserver's generated imports from the body.
+  const normalized = rest.replace(
+    /(\r?\n[^\S\r\n]*\r?\n)(?:[^\S\r\n]*\r?\n)*/,
+    "$1",
+  );
+  return bom + directives + normalized;
+}
+
+export function normalizeSourceEnding(
+  original: string,
+  result: string,
+): string {
+  const contentEnd = result.trimEnd().length;
+  let newline = result.indexOf("\n", contentEnd);
+  if (!original.endsWith("\n")) {
+    if (contentEnd === 0) return "";
+    if (newline === -1) return result;
+    // Exclude the entire CRLF while keeping any spaces on the final content line.
+    return result.slice(
+      0,
+      result[newline - 1] === "\r" ? newline - 1 : newline,
+    );
+  }
+
+  const originalContentEnd = original.trimEnd().length;
+  const originalBreaks =
+    original.slice(originalContentEnd).match(/\n/g)?.length ?? 0;
+  // The break terminating the final content line is not an empty line.
+  const limit =
+    originalBreaks - Number(originalContentEnd > 0) + Number(contentEnd > 0);
+  if (limit === 0) return "";
+  for (let count = 1; count < limit && newline !== -1; count++) {
+    newline = result.indexOf("\n", newline + 1);
+  }
+  return newline === -1 ? result : result.slice(0, newline + 1);
+}

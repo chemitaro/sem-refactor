@@ -17,7 +17,11 @@ import {
 } from "./contexts.js";
 import { isWithin, resolveEngine } from "./engine.js";
 import { BackendError, invalid } from "./errors.js";
-import { inferFormatOptions } from "./format.js";
+import {
+  inferFormatOptions,
+  normalizeCreatedFile,
+  normalizeSourceEnding,
+} from "./format.js";
 import { assertDestinationParents } from "./paths.js";
 import { describe, isIdentifier, select } from "./rename.js";
 import type { RequestFor } from "./request.js";
@@ -468,6 +472,21 @@ export async function moveSymbol({
     );
     for (const { tsconfig, files } of results) {
       verifyUpdatedReferences(references.get(tsconfig) ?? [], files);
+    }
+    if (changes.conflicts.length === 0) {
+      const created = changes.creates.find(({ path }) => path === to);
+      if (created) created.content = normalizeCreatedFile(created.content);
+      const sourceIndex = changes.edits.findIndex(({ path }) => path === from);
+      if (sourceIndex !== -1) {
+        const sourceEdit = changes.edits[sourceIndex];
+        const { text, bom } = sources.read(from);
+        const normalized = normalizeSourceEnding(
+          text,
+          sourceEdit.new_content.slice(bom.length),
+        );
+        if (normalized === text) changes.edits.splice(sourceIndex, 1);
+        else sourceEdit.new_content = bom + normalized;
+      }
     }
     if (
       changes.conflicts.length === 0 &&

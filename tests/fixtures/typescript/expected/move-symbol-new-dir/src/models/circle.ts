@@ -1,6 +1,5 @@
 import { area } from "@/shapes";
 
-
 export class Circle {
   constructor(readonly radius: number) {}
 

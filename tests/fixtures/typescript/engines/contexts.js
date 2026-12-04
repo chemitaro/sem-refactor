@@ -164,9 +164,15 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         }],
       }];
       if (mode !== "incomplete-move") {
+        let sourceChanges = [{ ...areaStatement, newText: "" }];
+        if (mode === "blank-line-only-move") {
+          const line = fs.readFileSync(req.arguments.file, "utf8").split("\n").length;
+          const eof = { line, offset: 1 };
+          sourceChanges = [{ start: eof, end: eof, newText: "\n" }];
+        }
         body.push({
           fileName: req.arguments.file,
-          textChanges: [{ ...areaStatement, newText: "" }],
+          textChanges: sourceChanges,
         });
       }
       respond(req, { body: { edits: body } });

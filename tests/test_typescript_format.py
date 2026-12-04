@@ -40,9 +40,15 @@ def test_move_symbol_uses_source_indentation(
         node_fixture, format_root, source=source, symbol="mul", destination=destination
     )
     assert status == 0 and reply["ok"], reply.get("error")
+    (edited,) = reply["plan"]["edits"]
+    assert edited == {
+        "path": source,
+        "new_content": "export function add(a: number, b: number): number {\n"
+        f"{indent}return a + b;\n}}\n",
+    }
     (created,) = reply["plan"]["creates"]
     assert created["path"] == destination
-    assert created["content"].lstrip("\n") == (
+    assert created["content"] == (
         "export function mul(a: number, b: number): number {\n"
         f"{indent}if (a !== 0) {{\n"
         f"{indent * 2}if (b !== 0) {{\n"
@@ -68,10 +74,7 @@ def test_move_symbol_uses_editorconfig_indentation(node_fixture: str, format_roo
     assert status == 0 and reply["ok"], reply.get("error")
     (created,) = reply["plan"]["creates"]
     assert created["path"] == destination
-    assert (
-        created["content"].lstrip("\n")
-        == "export const cfg = {\n  x: 1,\n  y: [\n    2,\n  ],\n};\n"
-    )
+    assert created["content"] == "export const cfg = {\n  x: 1,\n  y: [\n    2,\n  ],\n};\n"
 
 
 @pytest.mark.parametrize("release", ["5.5", "5.9", "6.0"])
@@ -90,3 +93,47 @@ def test_move_symbol_preserves_default_format_without_indentation_hints(
         destination: "export const destination = 4;\n"
         "export const cfg = {\n    x: 1,\n    y: [\n        2,\n    ],\n};\n",
     }
+
+
+@pytest.mark.parametrize("release", ["5.5", "5.9", "6.0"])
+@pytest.mark.parametrize("directive", ["", '"use client";\n'], ids=["import", "directive"])
+def test_move_symbol_separates_imports_from_the_declaration(
+    node_fixture: str, format_root: Path, directive: str
+) -> None:
+    source, destination = "src/lib/directive.ts", "src/lib/double.ts"
+    if not directive:
+        path = format_root / source
+        path.write_text(path.read_text(encoding="utf-8").split("\n\n", 1)[1], encoding="utf-8")
+    status, reply = move_symbol_request(
+        node_fixture, format_root, source=source, symbol="double", destination=destination
+    )
+    assert status == 0 and reply["ok"], reply.get("error")
+    assert reply["plan"]["creates"] == [
+        {
+            "path": destination,
+            "content": directive + 'import { add } from "./math";\n\n'
+            "export function double(n: number): number {\n  return add(n, n);\n}\n",
+        }
+    ]
+
+
+@pytest.mark.parametrize("release", ["6.0"])
+@pytest.mark.parametrize("ending", ["\r\n", "\r\n\r\n", ""], ids=["crlf", "blank-line", "no-eol"])
+def test_move_symbol_preserves_source_bom_and_ending_limit(
+    node_fixture: str, format_root: Path, ending: str
+) -> None:
+    source = "src/lib/math.ts"
+    math = format_root / source
+    original = math.read_bytes().rstrip(b"\n").replace(b"\n", b"\r\n")
+    math.write_bytes(b"\xef\xbb\xbf" + original + ending.encode())
+    status, reply = move_symbol_request(
+        node_fixture, format_root, source=source, symbol="mul", destination="src/lib/ops.ts"
+    )
+    assert status == 0 and reply["ok"], reply.get("error")
+    assert reply["plan"]["edits"] == [
+        {
+            "path": source,
+            "new_content": "\ufeffexport function add(a: number, b: number): number {\r\n"
+            "  return a + b;\r\n}" + ending,
+        }
+    ]

@@ -9,7 +9,11 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { inferFormatOptions } from "../src/format.js";
+import {
+  inferFormatOptions,
+  normalizeCreatedFile,
+  normalizeSourceEnding,
+} from "../src/format.js";
 
 let temp: string;
 let root: string;
@@ -156,4 +160,49 @@ test("leaves the indent width unset for a space style without an indent size", (
   write(from, "x\n");
   write(".editorconfig", "[*.ts]\nindent_style=space\n");
   expect(options()).toEqual({ convertTabsToSpaces: true });
+});
+
+const imports = 'import { x } from "./x";\nimport type { Y } from "./y";\n';
+const declaration =
+  "export class Example {\n  first = 1;\n\n\n  last = 2;\n}\n";
+
+test.each([
+  "",
+  "\"use client\";\n'use strict'\n",
+])("keeps a single blank line after imports with directives %j", (directives) => {
+  expect(
+    normalizeCreatedFile(` \n\t\n${directives}${imports}\n\n${declaration}`),
+  ).toBe(`${directives}${imports}\n${declaration}`);
+});
+
+test("leaves later blank lines and unrecognized import prefixes alone", () => {
+  const separated = `${imports}\n${declaration}`;
+  const directiveGap = `"use client";\n\n${imports}\n\n${declaration}`;
+  expect(normalizeCreatedFile(separated)).toBe(separated);
+  expect(normalizeCreatedFile(`\n${directiveGap}`)).toBe(directiveGap);
+  expect(normalizeCreatedFile(`\n${declaration}`)).toBe(declaration);
+});
+
+test("preserves the BOM and CRLF when trimming a created file", () => {
+  const content = '\uFEFF\r\n"use client";\r\nimport "./side-effect";\r\n';
+  expect(
+    normalizeCreatedFile(`${content}\r\n\r\nexport const n = 1;\r\n`),
+  ).toBe(
+    '\uFEFF"use client";\r\nimport "./side-effect";\r\n\r\nexport const n = 1;\r\n',
+  );
+});
+
+test.each([
+  ["}\n", "}\n\n", "}\n"],
+  ["}\n\n", "}\n\n\n", "}\n\n"],
+  ["}\n\n", "}\n", "}\n"],
+  ["}\n\n", "}\n\n", "}\n\n"],
+  ["}\n", "}\n \t", "}\n"],
+  ["}", "}\n\n", "}"],
+  ["}", "}\r\n \r\n", "}"],
+  ["}", " \r\n\t", ""],
+  ["}\r\n", "}\r\n \r\n", "}\r\n"],
+  ["}\n", "first\n\n\nsecond   \r\n\n", "first\n\n\nsecond   \r\n"],
+])("limits the source ending with original %j and result %j", (original, result, expected) => {
+  expect(normalizeSourceEnding(original, result)).toBe(expected);
 });

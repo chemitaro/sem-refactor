@@ -1619,6 +1619,40 @@ function inferFormatOptions(root, from, to, existing, sources = new SourceFiles(
   }
   return Object.keys(options).length ? options : void 0;
 }
+function normalizeCreatedFile(content) {
+  const bom = content.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const text = content.slice(bom.length).replace(/^(?:[^\S\r\n]*\r?\n)+/, "");
+  const directives = /^(?:[^\S\r\n]*(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|'(?:[^'\\\r\n]|\\[^\r\n])*')[^\S\r\n]*;?[^\S\r\n]*\r?\n)*/.exec(
+    text
+  )?.[0] ?? "";
+  const rest = text.slice(directives.length);
+  if (!/^import\b/.test(rest)) return bom + text;
+  const normalized = rest.replace(
+    /(\r?\n[^\S\r\n]*\r?\n)(?:[^\S\r\n]*\r?\n)*/,
+    "$1"
+  );
+  return bom + directives + normalized;
+}
+function normalizeSourceEnding(original, result) {
+  const contentEnd = result.trimEnd().length;
+  let newline = result.indexOf("\n", contentEnd);
+  if (!original.endsWith("\n")) {
+    if (contentEnd === 0) return "";
+    if (newline === -1) return result;
+    return result.slice(
+      0,
+      result[newline - 1] === "\r" ? newline - 1 : newline
+    );
+  }
+  const originalContentEnd = original.trimEnd().length;
+  const originalBreaks = original.slice(originalContentEnd).match(/\n/g)?.length ?? 0;
+  const limit = originalBreaks - Number(originalContentEnd > 0) + Number(contentEnd > 0);
+  if (limit === 0) return "";
+  for (let count = 1; count < limit && newline !== -1; count++) {
+    newline = result.indexOf("\n", newline + 1);
+  }
+  return newline === -1 ? result : result.slice(0, newline + 1);
+}
 
 // src/rename.ts
 import { lstatSync as lstatSync4, realpathSync as realpathSync6 } from "node:fs";
@@ -2287,6 +2321,21 @@ async function moveSymbol({
     );
     for (const { tsconfig, files } of results) {
       verifyUpdatedReferences(references.get(tsconfig) ?? [], files);
+    }
+    if (changes.conflicts.length === 0) {
+      const created = changes.creates.find(({ path }) => path === to);
+      if (created) created.content = normalizeCreatedFile(created.content);
+      const sourceIndex = changes.edits.findIndex(({ path }) => path === from);
+      if (sourceIndex !== -1) {
+        const sourceEdit = changes.edits[sourceIndex];
+        const { text, bom } = sources.read(from);
+        const normalized = normalizeSourceEnding(
+          text,
+          sourceEdit.new_content.slice(bom.length)
+        );
+        if (normalized === text) changes.edits.splice(sourceIndex, 1);
+        else sourceEdit.new_content = bom + normalized;
+      }
     }
     if (changes.conflicts.length === 0 && (!changes.edits.some(({ path }) => path === from) || !(existing ? changes.edits : changes.creates).some(
       ({ path }) => path === to

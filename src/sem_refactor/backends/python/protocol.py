@@ -92,7 +92,7 @@ def read_request(stream: BinaryIO, cwd: Path) -> Request:
     if request["protocol"] != PROTOCOL:
         raise _invalid("protocol")
     operation = request["operation"]
-    if operation in ("move-file", "move-symbol"):
+    if operation == "move-symbol":
         raise BackendError(
             "INVALID_REQUEST",
             "Operation is not implemented",
@@ -101,7 +101,7 @@ def read_request(stream: BinaryIO, cwd: Path) -> Request:
                 "reason": "operation_not_implemented",
             },
         )
-    if not isinstance(operation, str) or operation not in ("doctor", "rename-symbol"):
+    if not isinstance(operation, str) or operation not in ("doctor", "rename-symbol", "move-file"):
         raise _invalid("operation")
     root_value = request["root"]
     if (
@@ -117,8 +117,14 @@ def read_request(stream: BinaryIO, cwd: Path) -> Request:
     if not isinstance(started, int) or isinstance(started, bool):
         raise _invalid("started_at_ns")
     args = _object(request["args"], "args")
-    expected: set[str] = {"file", "symbol", "new_name"} if operation == "rename-symbol" else set()
-    if args.keys() != expected or any(not isinstance(arg, str) or not arg for arg in args.values()):
+    expected_args: dict[str, set[str]] = {
+        "doctor": set(),
+        "rename-symbol": {"file", "symbol", "new_name"},
+        "move-file": {"from", "to"},
+    }
+    if args.keys() != expected_args[operation] or any(
+        not isinstance(arg, str) or not arg for arg in args.values()
+    ):
         raise _invalid("args")
     options = _options(request["options"])
     if cwd.resolve().is_relative_to(root):
@@ -138,9 +144,10 @@ def _execute(request: Request) -> dict[str, object]:
 
         return {"checks": checks(request.root, request.options)}
 
-    from .operations import rename_symbol
+    from .operations import move_file, rename_symbol
 
-    return {"plan": rename_symbol(request, Path.cwd())}
+    operate = move_file if request.operation == "move-file" else rename_symbol
+    return {"plan": operate(request, Path.cwd())}
 
 
 def _run() -> dict[str, object]:

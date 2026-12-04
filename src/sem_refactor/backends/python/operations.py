@@ -3,9 +3,10 @@ import stat
 from pathlib import Path, PurePosixPath
 
 from .environment import Environment, resolve_environment
+from .movefile import validate_move
 from .protocol import BackendError, Request
 from .symbols import qualified_name, resolve_symbol
-from .workspace import OperationResult, build_plan, source_lstat
+from .workspace import OperationResult, ResourceEvent, Warning, build_plan, source_lstat
 
 
 def _target_file(root: Path, path: str) -> None:
@@ -57,5 +58,49 @@ def rename_symbol(request: Request, cwd: Path) -> dict[str, object]:
         "warnings": list(result.warnings),
         "conflicts": [],
         "leftover_patterns": [qualified_name(path, environment.source_folders, symbol)],
+        "engine": {"name": "rope", "version": environment.rope_version},
+    }
+
+
+def move_file(request: Request, cwd: Path) -> dict[str, object]:
+    environment = resolve_environment(request.root, request.options)
+    move = validate_move(
+        request.root, request.args["from"], request.args["to"], environment.source_folders
+    )
+
+    def operate(shadow: Path, env: Environment) -> OperationResult:
+        from .engine import open_project
+
+        move.check_listing(shadow)
+        events: list[ResourceEvent] = []
+        warnings: list[Warning] = []
+        with open_project(shadow, env) as project:
+            for directory in move.new_directories:
+                if not (shadow / directory).is_dir():
+                    project.create_folder(directory.as_posix())
+                if directory != move.destination_folder and directory.is_relative_to(
+                    move.destination_folder
+                ):
+                    events.extend(project.create_file((directory / "__init__.py").as_posix()))
+            current = move.source
+            for destination in move.steps:
+                if current.parent != destination.parent:
+                    events.extend(
+                        project.move_module(current.as_posix(), destination.parent.as_posix())
+                    )
+                else:
+                    name = destination.name if move.is_package else destination.stem
+                    renamed = project.rename_module(current.as_posix(), name)
+                    events.extend(renamed.events)
+                    warnings.extend(renamed.warnings)
+                current = destination
+        return OperationResult(tuple(events), tuple(warnings))
+
+    result = build_plan(request.root, cwd, request.started_at_ns, environment, operate)
+    return {
+        **result.changes,
+        "warnings": list(result.warnings),
+        "conflicts": [],
+        "leftover_patterns": move.leftover_patterns(),
         "engine": {"name": "rope", "version": environment.rope_version},
     }

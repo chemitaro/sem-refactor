@@ -9,11 +9,13 @@ from rope.base.change import (
     ChangeContents,
     ChangeSet,
     CreateFile,
+    CreateFolder,
     MoveResource,
     RemoveResource,
 )
 from rope.base.exceptions import ModuleSyntaxError
 from rope.base.project import Project
+from rope.refactor.move import MoveModule
 from rope.refactor.occurrences import Occurrence
 from rope.refactor.rename import Rename
 
@@ -67,14 +69,41 @@ class ProjectSession:
         changes.add_change(CreateFile(folder, relative.name))
         return self.apply_changes(ShadowChanges(self._project, changes))
 
+    def create_folder(self, path: str) -> None:
+        relative = _resource_path(path)
+        parent = self._project.get_folder(
+            "" if relative.parent == PurePosixPath(".") else relative.parent.as_posix()
+        )
+        changes = ChangeSet(f"Create folder {path}")
+        changes.add_change(CreateFolder(parent, relative.name))
+        self._project.do(changes)
+
+    def move_module(self, path: str, parent: str) -> tuple[ResourceEvent, ...]:
+        resource = self._project.get_resource(_resource_path(path).as_posix())
+        destination = self._project.get_folder(_resource_path(parent).as_posix())
+        changes = MoveModule(self._project, resource).get_changes(destination)
+        return self.apply_changes(ShadowChanges(self._project, changes))
+
     def changes(self) -> ShadowChanges:
         return ShadowChanges(self._project, ChangeSet("Update shadow files"))
 
     def rename(self, path: str, location: SymbolLocation, new_name: str) -> OperationResult:
-        resource = self._project.get_file(_resource_path(path).as_posix())
-        source: str = resource.read()
+        return self._rename(path, new_name, location)
+
+    def rename_module(self, path: str, new_name: str) -> OperationResult:
+        return self._rename(path, new_name, None)
+
+    def _rename(self, path: str, new_name: str, location: SymbolLocation | None) -> OperationResult:
+        if location is None:
+            resource = self._project.get_resource(_resource_path(path).as_posix())
+            offset = None
+            sources: dict[str, str] = {}
+        else:
+            resource = self._project.get_file(_resource_path(path).as_posix())
+            source: str = resource.read()
+            offset = location.offset(source)
+            sources = {path: source}
         warnings: dict[tuple[str, int], Warning] = {}
-        sources: dict[str, str] = {path: source}
 
         def unsure(occurrence: Occurrence) -> bool:
             file: str = occurrence.resource.path
@@ -91,13 +120,14 @@ class ProjectSession:
                 }
             return False
 
-        rename = Rename(self._project, resource, location.offset(source))
+        rename = Rename(self._project, resource, offset)
         changes = rename.get_changes(new_name, unsure=unsure)
         # Rope also proposes a module move when the selected binding holds a module.
         # Symbol rename changes that binding and its references, keeping the module in place.
-        changes.changes = [
-            change for change in changes.changes if not isinstance(change, MoveResource)
-        ]
+        if location is not None:
+            changes.changes = [
+                change for change in changes.changes if not isinstance(change, MoveResource)
+            ]
         events = self.apply_changes(ShadowChanges(self._project, changes))
         return OperationResult(events, tuple(warnings[key] for key in sorted(warnings)))
 

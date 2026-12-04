@@ -16,7 +16,7 @@ ID: "iss-00008"
 
 ## Verification
 
-- 最終品質ゲート iss-00008-fqg1 は d7409a2 で合格（詳細は `## レビュー記録`）。main のマージ後の 5dff2a7 で test_commands の6つが終了コード0（pytest 531 件）。PR #19 の CI は下の記録に追記する。
+- 最終品質ゲート iss-00008-fqg1 は d7409a2 で合格（詳細は `## レビュー記録`）。main のマージ後の 5dff2a7 で test_commands の6つが終了コード0（pytest 531 件）。PR #19 の CI：run 47292965513（pull_request、head 5dff2a7）で ubuntu-latest・macos-latest × Python 3.11・3.14 の4ジョブがすべて success。GitHub は MERGEABLE・CLEAN（2026-12-04T07:55Z 観測、watch-pr-checks exit 0、OBSERVED_CI_PASS）。
 
 ## Residual Risks / Follow-ups
 

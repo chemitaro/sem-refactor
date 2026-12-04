@@ -1,9 +1,38 @@
 import json
 import subprocess
+import sys
+from importlib import metadata
+from pathlib import Path
 
 import pytest
 
-from sem_refactor import cli
+from sem_refactor import __version__, cli
+
+
+def test_version(tmp_path: Path) -> None:
+    executable = Path(sys.executable).with_name("sem-refactor")
+    result = subprocess.run(
+        [str(executable), "--version"],
+        cwd=tmp_path,
+        env={"SEM_REFACTOR_STATE_DIR": str(tmp_path / "state")},
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 0
+    assert result.stdout == f"sem-refactor {metadata.version('sem-refactor')}\n"
+    assert result.stderr == ""
+
+
+def test_package_version_falls_back_when_metadata_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def missing_metadata(name: str) -> str:
+        assert name == "sem-refactor"
+        raise metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(metadata, "version", missing_metadata)
+    assert cli._package_version() == __version__  # pyright: ignore[reportPrivateUsage]
 
 
 @pytest.mark.parametrize(

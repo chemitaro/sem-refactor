@@ -8,6 +8,8 @@ commands save a plan and return a summary. Use `apply` with the same root to
 execute it. See [supported scope and known limitations](../README.md#supported-scope-and-known-limitations)
 for language-specific restrictions.
 
+`sem-refactor --version` prints the version on one line and exits with code 0.
+
 ### doctor
 
 Check the root, Git worktree, external state directory, and language backends.

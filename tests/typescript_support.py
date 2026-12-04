@@ -43,7 +43,7 @@ def require_typescript(version: str) -> Path:
 
 @pytest.fixture(scope="session")
 def typescript_packages(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
-    versions = ("5.1", "5.9", "6.0")
+    versions = ("5.1", "5.5", "5.9", "6.0")
     sources = {version: require_typescript(version) for version in versions}
     staging = tmp_path_factory.mktemp("typescript-packages")
     return {

@@ -14,11 +14,13 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { SourceFiles } from "../src/changes.js";
 import {
   assertEquivalentConfig,
+  contextContains,
   createWrapperConfig,
   fallbackWrapperConfig,
   mergeContextEdits,
   prepareContext,
   runInContexts,
+  unexpectedContextProjects,
   withContextDirectory,
 } from "../src/contexts.js";
 
@@ -137,6 +139,68 @@ function result(tsconfig: string, fileName: string, newText: string) {
 const digest = (text: string) =>
   createHash("sha256").update(text).digest("hex");
 
+function newFile(tsconfig: string, path: string, newText: string) {
+  const position = { line: 0, offset: 0 };
+  return {
+    tsconfig,
+    files: [
+      {
+        fileName: join(root, path),
+        textChanges: [{ start: position, end: position, newText }],
+      },
+    ],
+  };
+}
+
+test("creates a new file once when the contexts agree", () => {
+  expect(
+    mergeContextEdits(
+      root,
+      new SourceFiles(root),
+      [
+        newFile("first.json", "new.ts", "export {};\n"),
+        newFile("second.json", "new.ts", "export {};\n"),
+      ],
+      ["new.ts"],
+    ),
+  ).toEqual({
+    edits: [],
+    creates: [{ path: "new.ts", content: "export {};\n" }],
+    base_hashes: {},
+    conflicts: [],
+  });
+  expect(existsSync(join(root, "new.ts"))).toBe(false);
+});
+
+test("reports disagreement on a new file and ignores an empty create", () => {
+  expect(
+    mergeContextEdits(
+      root,
+      new SourceFiles(root),
+      [
+        newFile("first.json", "new.ts", "first"),
+        newFile("second.json", "new.ts", "second"),
+        newFile("second.json", "empty.ts", ""),
+      ],
+      ["new.ts", "empty.ts"],
+    ),
+  ).toEqual({
+    edits: [],
+    creates: [],
+    base_hashes: {},
+    conflicts: [
+      {
+        path: "new.ts",
+        reason: "context_mismatch",
+        contexts: [
+          { tsconfigs: ["first.json"], sha256: digest("first") },
+          { tsconfigs: ["second.json"], sha256: digest("second") },
+        ],
+      },
+    ],
+  });
+});
+
 test("merges identical final contents and ignores unchanged or absent edits", () => {
   const fileName = join(root, "a.ts");
   writeFileSync(fileName, "old");
@@ -149,6 +213,7 @@ test("merges identical final contents and ignores unchanged or absent edits", ()
     ]),
   ).toEqual({
     edits: [{ path: "a.ts", new_content: "new" }],
+    creates: [],
     base_hashes: { "a.ts": `sha256:${digest("old")}` },
     conflicts: [],
   });
@@ -165,6 +230,7 @@ test("reports incompatible final contents by their first context", () => {
     ]),
   ).toEqual({
     edits: [],
+    creates: [],
     base_hashes: {},
     conflicts: [
       {
@@ -241,11 +307,20 @@ test.each([
       expect(wrapper.warnings).toMatchObject([
         { code: "TSCONFIG_NOT_UPDATED", path: "tsconfig.test.json" },
       ]);
-      return runInContexts(engine, root, [base, wrapper], (session) =>
-        session.request("getEditsForFileRename", {
-          oldFilePath: from,
-          newFilePath: join(root, "src/lib/util.ts"),
-        }),
+      return runInContexts(
+        engine,
+        root,
+        [base, wrapper],
+        async (session, context) => {
+          expect(await contextContains(session, context, from)).toBe(true);
+          expect(await contextContains(session, context, testFile)).toBe(
+            context === wrapper,
+          );
+          return session.request("getEditsForFileRename", {
+            oldFilePath: from,
+            newFilePath: join(root, "src/lib/util.ts"),
+          });
+        },
       );
     });
     expect(
@@ -262,6 +337,128 @@ test.each([
   },
   30_000,
 );
+
+test("detects the standard project loaded by opening a file in a wrapped context", async () => {
+  const require = createRequire(import.meta.url);
+  const tsserverPath = require.resolve("typescript/lib/tsserver.js");
+  const engine = {
+    tsserverPath,
+    packageDir: dirname(dirname(tsserverPath)),
+    version: "6.0.3",
+  };
+  const from = join(root, "a.ts");
+  const standard = join(root, "tsconfig.json");
+  writeFileSync(from, "export const value = 1;\n");
+  writeFileSync(standard, '{"files":["a.ts"]}');
+  writeFileSync(join(root, "tsconfig.other.json"), '{"files":["a.ts"]}');
+  await expect(
+    withContextDirectory(root, async (tempDir) => {
+      const context = await prepareContext(
+        engine,
+        root,
+        "tsconfig.other.json",
+        tempDir,
+        0,
+      );
+      return runInContexts(engine, root, [context], async (session) => {
+        session.open({ file: from });
+        return [];
+      });
+    }),
+  ).rejects.toMatchObject({
+    code: "ENGINE_ERROR",
+    details: {
+      reason: "context_mixed",
+      tsconfig: "tsconfig.other.json",
+      projects: [standard],
+    },
+  });
+}, 30_000);
+
+test("accepts the selected projects and references but rejects unrelated and inferred projects", () => {
+  const projects = [
+    "selected",
+    "external",
+    "direct",
+    "transitive",
+    "unrelated",
+    "inferred",
+  ].map((projectName) => ({
+    info: { projectName, isInferred: projectName === "inferred" },
+  }));
+  expect(
+    unexpectedContextProjects(projects, [
+      "selected",
+      "external",
+      "direct",
+      "transitive",
+      "inferred",
+    ]),
+  ).toEqual(projects.slice(-2));
+});
+
+test.each([
+  true,
+  false,
+])("checks transitive project references with valid leaf config=%s", async (valid) => {
+  const require = createRequire(import.meta.url);
+  const tsserverPath = require.resolve("typescript/lib/tsserver.js");
+  const engine = {
+    tsserverPath,
+    packageDir: dirname(dirname(tsserverPath)),
+    version: "6.0.3",
+  };
+  const leaf = join(root, "leaf", "leaf.ts");
+  const leafConfig = join(root, "leaf", "tsconfig.json");
+  for (const directory of ["middle", "leaf"]) mkdirSync(join(root, directory));
+  writeFileSync(join(root, "main.ts"), "export const main = 1;\n");
+  writeFileSync(
+    join(root, "middle", "middle.ts"),
+    "export const middle = 1;\n",
+  );
+  writeFileSync(leaf, "export const leaf = 1;\n");
+  writeFileSync(
+    join(root, "tsconfig.json"),
+    '{"files":["main.ts"],"references":[{"path":"./middle"}]}',
+  );
+  writeFileSync(
+    join(root, "middle", "tsconfig.json"),
+    '{"files":["middle.ts"],"references":[{"path":"../leaf"}]}',
+  );
+  writeFileSync(
+    leafConfig,
+    JSON.stringify({
+      files: ["leaf.ts"],
+      compilerOptions: valid ? {} : { invalidOption: true },
+    }),
+  );
+  const compute = withContextDirectory(root, async (tempDir) => {
+    const context = await prepareContext(
+      engine,
+      root,
+      "tsconfig.json",
+      tempDir,
+      0,
+    );
+    return runInContexts(engine, root, [context], async (session) => {
+      session.open({ file: leaf });
+      return [];
+    });
+  });
+  if (valid) {
+    await expect(compute).resolves.toMatchObject([
+      { tsconfig: "tsconfig.json", files: [] },
+    ]);
+  } else {
+    await expect(compute).rejects.toMatchObject({
+      code: "ENGINE_ERROR",
+      details: {
+        reason: "context_mixed",
+        projects: expect.arrayContaining([leafConfig]),
+      },
+    });
+  }
+}, 30_000);
 
 test("pins the original files only for a config with files and no include key", () => {
   const files = ["./src/a.ts", join(sourceDir, "test/b.ts")];
@@ -288,7 +485,7 @@ test("discards only an edit to the context's wrapper before validating paths", (
     mergeContextEdits(root, new SourceFiles(root), [
       { ...wrapperEdit, wrapperPath: outsideWrapper },
     ]),
-  ).toEqual({ edits: [], base_hashes: {}, conflicts: [] });
+  ).toEqual({ edits: [], creates: [], base_hashes: {}, conflicts: [] });
   expect(() =>
     mergeContextEdits(root, new SourceFiles(root), [
       { ...wrapperEdit, wrapperPath: resolve(root, "../ctx-2/tsconfig.json") },

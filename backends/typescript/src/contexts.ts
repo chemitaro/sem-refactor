@@ -5,6 +5,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,7 +30,7 @@ import { type Engine, engineBoundary, isWithin } from "./engine.js";
 import { BackendError } from "./errors.js";
 import type { PathWarning } from "./paths.js";
 import { discoverConfigs, equivalentConfig, showConfig } from "./tsconfig.js";
-import { TsServer } from "./tsserver.js";
+import { type ProjectList, TsServer } from "./tsserver.js";
 
 type ConfigDescription = Record<string, unknown>;
 
@@ -168,7 +169,9 @@ export function mergeContextEdits(
   root: string,
   sources: SourceFiles,
   results: readonly ContextEdits[],
+  newFiles: readonly string[] = [],
 ) {
+  const newPaths = new Set(newFiles);
   const alternatives = new Map<string, Map<string, string[]>>();
   for (const { tsconfig, files, wrapperPath } of results) {
     const contextEdits = new Map<string, TextEdit[]>();
@@ -181,10 +184,27 @@ export function mergeContextEdits(
       contextEdits.set(path, edits);
     }
     for (const [path, changes] of contextEdits) {
-      const source = sources.read(path);
-      const contents = applyEdits(source.text, changes);
-      if (contents === source.text) continue;
-      const fullContents = source.bom + contents;
+      const source = newPaths.has(path) ? undefined : sources.read(path);
+      const previous = source?.text ?? "";
+      // tsserver represents insertion into a new file as a 0:0 span.
+      const normalized = source
+        ? changes
+        : changes.map((change) => {
+            const { start, end } = change;
+            if (
+              start.line === 0 &&
+              start.offset === 0 &&
+              end.line === 0 &&
+              end.offset === 0
+            ) {
+              const position = { line: 1, offset: 1 };
+              return { ...change, start: position, end: position };
+            }
+            return change;
+          });
+      const contents = applyEdits(previous, normalized);
+      if (contents === previous) continue;
+      const fullContents = (source?.bom ?? "") + contents;
       const groups = alternatives.get(path) ?? new Map<string, string[]>();
       const tsconfigs = groups.get(fullContents) ?? [];
       tsconfigs.push(tsconfig);
@@ -194,15 +214,21 @@ export function mergeContextEdits(
   }
 
   const edits: { path: string; new_content: string }[] = [];
+  const creates: { path: string; content: string }[] = [];
   const hashes: [string, string][] = [];
   const conflicts: ContextConflict[] = [];
   for (const [path, groups] of [...alternatives].sort(([a], [b]) =>
     a < b ? -1 : 1,
   )) {
     if (groups.size === 1) {
-      for (const new_content of groups.keys())
-        edits.push({ path, new_content });
-      hashes.push([path, baseHash(sources.read(path).bytes)]);
+      for (const content of groups.keys()) {
+        if (newPaths.has(path)) {
+          creates.push({ path, content });
+        } else {
+          edits.push({ path, new_content: content });
+          hashes.push([path, baseHash(sources.read(path).bytes)]);
+        }
+      }
     } else {
       conflicts.push({
         path,
@@ -214,7 +240,7 @@ export function mergeContextEdits(
       });
     }
   }
-  return { edits, base_hashes: Object.fromEntries(hashes), conflicts };
+  return { edits, creates, base_hashes: Object.fromEntries(hashes), conflicts };
 }
 
 type Context = {
@@ -392,6 +418,114 @@ async function verifyContext(
   }
 }
 
+export async function contextContains(
+  session: TsServer,
+  { projectConfig }: Context,
+  absolutePath: string,
+): Promise<boolean> {
+  const { fileNames } = await session.request("projectInfo", {
+    file: projectConfig,
+    projectFileName: projectConfig,
+    needFileNameList: true,
+  });
+  if (
+    !Array.isArray(fileNames) ||
+    fileNames.some((file) => typeof file !== "string")
+  ) {
+    throw new BackendError(
+      "ENGINE_ERROR",
+      "Invalid tsserver project file list",
+      {
+        reason: "protocol",
+      },
+    );
+  }
+  return fileNames.some((file) => equivalentConfig(absolutePath, file));
+}
+
+export function unexpectedContextProjects(
+  projects: ProjectList,
+  allowed: readonly string[],
+): ProjectList {
+  return projects.filter(
+    ({ info }) =>
+      info.isInferred ||
+      !allowed.some((config) => equivalentConfig(config, info.projectName)),
+  );
+}
+
+async function referencedConfigs(
+  engine: Engine,
+  root: string,
+  original: string,
+): Promise<string[]> {
+  const pending = [original];
+  const visited = new Set<string>();
+  const references: string[] = [];
+  for (const config of pending) {
+    let actual: string;
+    try {
+      actual = realpathSync.native(config);
+    } catch {
+      return [];
+    }
+    if (visited.has(actual)) continue;
+    visited.add(actual);
+    const result = await showConfig(engine, root, config);
+    if ("error" in result) return [];
+    if (!Array.isArray(result.config.references)) continue;
+    for (const ref of normalizedReferences(
+      dirname(config),
+      result.config.references,
+    )) {
+      if (!isRecord(ref) || typeof ref.path !== "string") return [];
+      let path = ref.path;
+      try {
+        if (statSync(path).isDirectory()) path = join(path, "tsconfig.json");
+      } catch {
+        return [];
+      }
+      pending.push(path);
+      references.push(path);
+    }
+  }
+  return references;
+}
+
+async function verifyIsolation(
+  session: TsServer,
+  engine: Engine,
+  root: string,
+  context: Context,
+): Promise<void> {
+  const projects = await session.request("synchronizeProjectList", {
+    knownProjects: [],
+  });
+  let unexpected = unexpectedContextProjects(projects, [
+    context.projectConfig,
+    context.externalProject,
+  ]);
+  if (unexpected.some(({ info }) => !info.isInferred)) {
+    const references = await referencedConfigs(
+      engine,
+      root,
+      join(root, context.tsconfig),
+    );
+    unexpected = unexpectedContextProjects(unexpected, references);
+  }
+  if (unexpected.length) {
+    throw new BackendError(
+      "ENGINE_ERROR",
+      "tsserver loaded projects outside the selected context",
+      {
+        reason: "context_mixed",
+        tsconfig: context.tsconfig,
+        projects: unexpected.map(({ info }) => info.projectName),
+      },
+    );
+  }
+}
+
 export async function runInContexts(
   engine: Engine,
   root: string,
@@ -411,9 +545,11 @@ export async function runInContexts(
         options: {},
       });
       await verifyContext(session, context);
+      const files = await compute(session, context);
+      await verifyIsolation(session, engine, root, context);
       results.push({
         tsconfig: context.tsconfig,
-        files: await compute(session, context),
+        files,
         wrapperPath:
           context.projectConfig === join(root, context.tsconfig)
             ? undefined

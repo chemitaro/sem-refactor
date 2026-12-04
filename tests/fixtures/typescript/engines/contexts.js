@@ -6,6 +6,16 @@ const marker = process.env.SEM_REFACTOR_TEST_CONTEXTS_PIDFILE;
 if (marker) fs.appendFileSync(marker, `${process.pid}\n`);
 const mode = process.env.SEM_REFACTOR_TEST_CONTEXTS_MODE;
 let config;
+let externalProject;
+
+function sourceFiles(directory) {
+  if (!fs.existsSync(directory)) return [];
+  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const file = path.join(directory, entry.name);
+    if (entry.isDirectory()) return sourceFiles(file);
+    return entry.isFile() && file.endsWith(".ts") ? [file] : [];
+  });
+}
 
 function respond(req, fields) {
   const payload = JSON.stringify({
@@ -30,6 +40,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       break;
     case "openExternalProject":
       config = req.arguments.rootFiles[0].fileName;
+      externalProject = req.arguments.projectFileName;
       respond(req, { body: true });
       break;
     case "projectInfo":
@@ -40,10 +51,25 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           body: {
             configFileName: mode === "unexpected" ? `${config}.other` : config,
             languageServiceDisabled: mode === "disabled",
+            ...(req.arguments.needFileNameList ? {
+              fileNames: [
+                ...sourceFiles(path.join(process.cwd(), "src")),
+                ...(config === path.join(process.cwd(), "tsconfig.json")
+                  ? [] : sourceFiles(path.join(process.cwd(), "test"))),
+              ],
+            } : {}),
           },
         });
       }
       break;
+    case "synchronizeProjectList": {
+      const names = [config, externalProject];
+      if (mode === "mixed") names.push(path.join(process.cwd(), "extra/tsconfig.json"));
+      respond(req, {
+        body: names.map((projectName) => ({ info: { projectName, isInferred: false } })),
+      });
+      break;
+    }
     case "getEditsForFileRename": {
       const standard = config === path.join(process.cwd(), "tsconfig.json");
       respond(req, {

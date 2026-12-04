@@ -572,6 +572,7 @@ import {
   readFileSync as readFileSync3,
   realpathSync as realpathSync4,
   rmSync,
+  statSync as statSync3,
   writeFileSync
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -634,6 +635,14 @@ var FrameReader = class {
     return frames;
   }
 };
+function isProjectList(body) {
+  return Array.isArray(body) && body.every((entry) => {
+    if (typeof entry !== "object" || entry === null || !("info" in entry))
+      return false;
+    const { info } = entry;
+    return typeof info === "object" && info !== null && "projectName" in info && typeof info.projectName === "string" && "isInferred" in info && typeof info.isInferred === "boolean";
+  });
+}
 var TsServer = class _TsServer {
   constructor(engine, root, requestTimeoutMs) {
     this.requestTimeoutMs = requestTimeoutMs;
@@ -736,7 +745,9 @@ var TsServer = class _TsServer {
       const body = "body" in frame ? frame.body : void 0;
       if (command === "configure" || command === "openExternalProject") {
         entry.resolve(void 0);
-      } else if (typeof body !== "object" || body === null || command === "getEditsForFileRename" && !Array.isArray(body)) {
+      } else if (command === "synchronizeProjectList" && !isProjectList(body)) {
+        entry.reject(protocolError("Invalid tsserver project list"));
+      } else if (typeof body !== "object" || body === null || (command === "getEditsForFileRename" || command === "selectionRange" || command === "getApplicableRefactors") && !Array.isArray(body)) {
         entry.reject(
           protocolError(`Missing tsserver response body for ${command}`)
         );
@@ -896,7 +907,8 @@ function fallbackWrapperConfig(configPath, config) {
     files: files.map((file) => absolutePath(dirname2(configPath), file))
   };
 }
-function mergeContextEdits(root, sources, results) {
+function mergeContextEdits(root, sources, results, newFiles = []) {
+  const newPaths = new Set(newFiles);
   const alternatives = /* @__PURE__ */ new Map();
   for (const { tsconfig, files, wrapperPath } of results) {
     const contextEdits = /* @__PURE__ */ new Map();
@@ -909,10 +921,19 @@ function mergeContextEdits(root, sources, results) {
       contextEdits.set(path, edits2);
     }
     for (const [path, changes] of contextEdits) {
-      const source = sources.read(path);
-      const contents = applyEdits(source.text, changes);
-      if (contents === source.text) continue;
-      const fullContents = source.bom + contents;
+      const source = newPaths.has(path) ? void 0 : sources.read(path);
+      const previous = source?.text ?? "";
+      const normalized = source ? changes : changes.map((change) => {
+        const { start, end } = change;
+        if (start.line === 0 && start.offset === 0 && end.line === 0 && end.offset === 0) {
+          const position = { line: 1, offset: 1 };
+          return { ...change, start: position, end: position };
+        }
+        return change;
+      });
+      const contents = applyEdits(previous, normalized);
+      if (contents === previous) continue;
+      const fullContents = (source?.bom ?? "") + contents;
       const groups = alternatives.get(path) ?? /* @__PURE__ */ new Map();
       const tsconfigs = groups.get(fullContents) ?? [];
       tsconfigs.push(tsconfig);
@@ -921,15 +942,21 @@ function mergeContextEdits(root, sources, results) {
     }
   }
   const edits = [];
+  const creates = [];
   const hashes = [];
   const conflicts = [];
   for (const [path, groups] of [...alternatives].sort(
     ([a], [b]) => a < b ? -1 : 1
   )) {
     if (groups.size === 1) {
-      for (const new_content of groups.keys())
-        edits.push({ path, new_content });
-      hashes.push([path, baseHash(sources.read(path).bytes)]);
+      for (const content of groups.keys()) {
+        if (newPaths.has(path)) {
+          creates.push({ path, content });
+        } else {
+          edits.push({ path, new_content: content });
+          hashes.push([path, baseHash(sources.read(path).bytes)]);
+        }
+      }
     } else {
       conflicts.push({
         path,
@@ -941,7 +968,7 @@ function mergeContextEdits(root, sources, results) {
       });
     }
   }
-  return { edits, base_hashes: Object.fromEntries(hashes), conflicts };
+  return { edits, creates, base_hashes: Object.fromEntries(hashes), conflicts };
 }
 function selectContexts(root, explicit) {
   const configs = discoverConfigs(root, explicit);
@@ -1080,6 +1107,72 @@ async function verifyContext(session, context) {
     );
   }
 }
+function unexpectedContextProjects(projects, allowed) {
+  return projects.filter(
+    ({ info }) => info.isInferred || !allowed.some((config) => equivalentConfig(config, info.projectName))
+  );
+}
+async function referencedConfigs(engine, root, original) {
+  const pending = [original];
+  const visited = /* @__PURE__ */ new Set();
+  const references = [];
+  for (const config of pending) {
+    let actual;
+    try {
+      actual = realpathSync4.native(config);
+    } catch {
+      return [];
+    }
+    if (visited.has(actual)) continue;
+    visited.add(actual);
+    const result = await showConfig(engine, root, config);
+    if ("error" in result) return [];
+    if (!Array.isArray(result.config.references)) continue;
+    for (const ref of normalizedReferences(
+      dirname2(config),
+      result.config.references
+    )) {
+      if (!isRecord(ref) || typeof ref.path !== "string") return [];
+      let path = ref.path;
+      try {
+        if (statSync3(path).isDirectory()) path = join4(path, "tsconfig.json");
+      } catch {
+        return [];
+      }
+      pending.push(path);
+      references.push(path);
+    }
+  }
+  return references;
+}
+async function verifyIsolation(session, engine, root, context) {
+  const projects = await session.request("synchronizeProjectList", {
+    knownProjects: []
+  });
+  let unexpected = unexpectedContextProjects(projects, [
+    context.projectConfig,
+    context.externalProject
+  ]);
+  if (unexpected.some(({ info }) => !info.isInferred)) {
+    const references = await referencedConfigs(
+      engine,
+      root,
+      join4(root, context.tsconfig)
+    );
+    unexpected = unexpectedContextProjects(unexpected, references);
+  }
+  if (unexpected.length) {
+    throw new BackendError(
+      "ENGINE_ERROR",
+      "tsserver loaded projects outside the selected context",
+      {
+        reason: "context_mixed",
+        tsconfig: context.tsconfig,
+        projects: unexpected.map(({ info }) => info.projectName)
+      }
+    );
+  }
+}
 async function runInContexts(engine, root, contexts, compute) {
   const results = [];
   for (const context of contexts) {
@@ -1091,9 +1184,11 @@ async function runInContexts(engine, root, contexts, compute) {
         options: {}
       });
       await verifyContext(session, context);
+      const files = await compute(session, context);
+      await verifyIsolation(session, engine, root, context);
       results.push({
         tsconfig: context.tsconfig,
-        files: await compute(session, context),
+        files,
         wrapperPath: context.projectConfig === join4(root, context.tsconfig) ? void 0 : context.projectConfig
       });
     } finally {
@@ -1108,7 +1203,7 @@ import {
   lstatSync as lstatSync3,
   readdirSync as readdirSync2,
   realpathSync as realpathSync5,
-  statSync as statSync3
+  statSync as statSync4
 } from "node:fs";
 import { isAbsolute as isAbsolute4, join as join5 } from "node:path";
 function planMovePaths(root, from, to) {
@@ -1207,7 +1302,7 @@ function assertMissingDestination(root, to, from, source) {
     if (entry.isDirectory()) continue;
     if (entry.isSymbolicLink()) {
       try {
-        if (statSync3(parent).isDirectory()) continue;
+        if (statSync4(parent).isDirectory()) continue;
       } catch {
       }
     }
@@ -1602,7 +1697,7 @@ async function rename({
 }
 
 // src/request.ts
-import { realpathSync as realpathSync7, statSync as statSync4 } from "node:fs";
+import { realpathSync as realpathSync7, statSync as statSync5 } from "node:fs";
 import { isAbsolute as isAbsolute6 } from "node:path";
 var protocol = "sem-refactor.backend/v1";
 var argumentKeys = {
@@ -1623,7 +1718,7 @@ function isNonemptyString(value) {
 function validateRoot(root) {
   if (typeof root !== "string" || !isAbsolute6(root)) invalid("root");
   try {
-    if (realpathSync7(root) === root && statSync4(root).isDirectory())
+    if (realpathSync7(root) === root && statSync5(root).isDirectory())
       return root;
   } catch {
     invalid("root");

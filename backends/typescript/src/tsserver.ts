@@ -62,8 +62,36 @@ type Args = {
   getEditsForFileRename: server.protocol.GetEditsForFileRenameRequest["arguments"];
   navtree: server.protocol.NavTreeRequest["arguments"];
   rename: server.protocol.RenameRequest["arguments"];
+  selectionRange: server.protocol.SelectionRangeRequestArgs;
+  getApplicableRefactors: server.protocol.GetApplicableRefactorsRequestArgs;
+  getEditsForRefactor: server.protocol.GetEditsForRefactorRequestArgs;
+  synchronizeProjectList: { knownProjects: [] };
   exit: undefined;
 };
+
+// synchronizeProjectList is implemented by tsserver without exported protocol types.
+export type ProjectList = readonly {
+  info: { projectName: string; isInferred: boolean };
+}[];
+
+function isProjectList(body: unknown): body is ProjectList {
+  return (
+    Array.isArray(body) &&
+    body.every((entry: unknown) => {
+      if (typeof entry !== "object" || entry === null || !("info" in entry))
+        return false;
+      const { info } = entry;
+      return (
+        typeof info === "object" &&
+        info !== null &&
+        "projectName" in info &&
+        typeof info.projectName === "string" &&
+        "isInferred" in info &&
+        typeof info.isInferred === "boolean"
+      );
+    })
+  );
+}
 
 type ResponseBodies = {
   configure: undefined;
@@ -72,6 +100,12 @@ type ResponseBodies = {
   projectInfo: NonNullable<server.protocol.ProjectInfoResponse["body"]>;
   navtree: NonNullable<server.protocol.NavTreeResponse["body"]>;
   rename: NonNullable<server.protocol.RenameResponse["body"]>;
+  selectionRange: server.protocol.SelectionRange[];
+  getApplicableRefactors: NonNullable<
+    server.protocol.GetApplicableRefactorsResponse["body"]
+  >;
+  getEditsForRefactor: server.protocol.RefactorEditInfo;
+  synchronizeProjectList: ProjectList;
 };
 
 type Pending = {
@@ -200,10 +234,15 @@ export class TsServer {
       const body = "body" in frame ? frame.body : undefined;
       if (command === "configure" || command === "openExternalProject") {
         entry.resolve(undefined);
+      } else if (command === "synchronizeProjectList" && !isProjectList(body)) {
+        entry.reject(protocolError("Invalid tsserver project list"));
       } else if (
         typeof body !== "object" ||
         body === null ||
-        (command === "getEditsForFileRename" && !Array.isArray(body))
+        ((command === "getEditsForFileRename" ||
+          command === "selectionRange" ||
+          command === "getApplicableRefactors") &&
+          !Array.isArray(body))
       ) {
         entry.reject(
           protocolError(`Missing tsserver response body for ${command}`),

@@ -2,6 +2,8 @@ import hashlib
 import json
 import os
 import re
+import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -9,6 +11,8 @@ from typing import cast
 import pytest
 
 from sem_refactor import state
+from sem_refactor.apply import apply_plan
+from sem_refactor.changeplan import ChangePlan, check_sources, parse_change_plan
 from sem_refactor.errors import SemRefactorError
 
 
@@ -501,3 +505,109 @@ def test_save_rejects_moves_into_another_move_source(tmp_path: Path, next_destin
     assert error.value.code == "PLAN_CONFLICT"
     assert error.value.details == {"conflicts": [{"path": "b.py", "reason": "destination_exists"}]}
     assert list(first.path.parent.parent.iterdir()) == [first.path.parent]
+
+
+@pytest.mark.parametrize("replacement", ["symlink", "file", "none"])
+@pytest.mark.parametrize("entry", ["save", "validate", "apply"])
+def test_prevalidation_reads_within_checked_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replacement: str, entry: str
+) -> None:
+    root = tmp_path.resolve() / "root"
+    parent = root / "pkg"
+    parent.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    original = b"old\n"
+    (parent / "a.py").write_bytes(original)
+    (outside / "a.py").write_bytes(original)
+    plan = payload(
+        deletes=[{"path": "pkg/a.py"}],
+        base_hashes={"pkg/a.py": "sha256:" + hashlib.sha256(original).hexdigest()},
+    )
+    saved = save(root, plan) if entry == "apply" else None
+
+    def replace_after_check(
+        checked_root: Path, candidate: ChangePlan, *, git_tops: tuple[Path, ...]
+    ) -> None:
+        check_sources(checked_root, candidate, git_tops=git_tops)
+        if replacement != "none":
+            parent.rename(root / "original")
+        if replacement == "symlink":
+            parent.symlink_to(outside, target_is_directory=True)
+        elif replacement == "file":
+            parent.write_bytes(b"replacement")
+
+    monkeypatch.setattr(state, "check_sources", replace_after_check)
+
+    def run() -> None:
+        if entry == "save":
+            save(root, plan)
+        elif saved is not None:
+            apply_plan(root, saved.plan_id)
+        else:
+            state.validate_plan(root, (), parse_change_plan(plan), None, stale_code="PLAN_STALE")
+
+    if replacement == "none":
+        run()
+        return
+
+    with pytest.raises(SemRefactorError) as error:
+        run()
+    if replacement == "symlink":
+        assert error.value.code == "PATH_OUTSIDE_ROOT"
+        assert error.value.details["reason"] in ("outside_root", "changed_during_apply")
+        assert parent.is_symlink()
+    else:
+        assert error.value.code == ("BACKEND_RACE" if entry == "save" else "PLAN_STALE")
+        assert parent.read_bytes() == b"replacement"
+    assert (root / "original" / "a.py").read_bytes() == original
+    assert (outside / "a.py").read_bytes() == original
+    if saved is None:
+        assert not (state.resolve_state_dir() / "plans").exists()
+    else:
+        assert json.loads(saved.path.read_bytes())["status"] == "ready"
+
+
+@pytest.mark.parametrize("replacement", ["fifo", "symlink"])
+def test_apply_rejects_non_regular_plan(tmp_path: Path, replacement: str) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    original = b"old\n"
+    source = root / "a.py"
+    source.write_bytes(original)
+    saved = save(
+        root,
+        payload(
+            deletes=[{"path": "a.py"}],
+            base_hashes={"a.py": "sha256:" + hashlib.sha256(original).hexdigest()},
+        ),
+    )
+    outside = tmp_path / "outside.json"
+    outside.write_bytes(saved.path.read_bytes())
+    saved.path.unlink()
+    if replacement == "fifo":
+        os.mkfifo(saved.path)
+    else:
+        saved.path.symlink_to(outside)
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "sem_refactor",
+            "apply",
+            "--root",
+            str(root),
+            "--plan",
+            saved.plan_id,
+        ],
+        capture_output=True,
+        timeout=3,
+        check=False,
+    )
+
+    assert result.returncode == 4, result.stdout
+    error = json.loads(result.stdout)["error"]
+    assert error["code"] == "BACKEND_PROTOCOL_ERROR"
+    assert error["details"]["field"] == "plan"
+    assert [(path.name, path.read_bytes()) for path in root.iterdir()] == [("a.py", original)]

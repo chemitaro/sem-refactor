@@ -611,7 +611,12 @@ def apply_plan(
                 details={"plan_root": str(loaded.root), "root": str(root_real)},
             )
         state.validate_plan(
-            root_real, git_tops, loaded.plan, loaded.request_paths, stale_code="PLAN_STALE"
+            root_real,
+            git_tops,
+            loaded.plan,
+            loaded.request_paths,
+            stale_code="PLAN_STALE",
+            root_fd=root_fd,
         )
         ops = file_ops(root_real, git_tops, root_fd)
         backup = _backup(ops, loaded)

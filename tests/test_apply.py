@@ -608,6 +608,8 @@ def test_each_write_failure_restores_tree(
 
     def inject(*args: object, **kwargs: object) -> object:
         nonlocal count
+        if operation == "open_parent" and kwargs.get("reading"):
+            return original(*args, **kwargs)
         count += 1
         if count == call:
             raise exception_type("injected failure")

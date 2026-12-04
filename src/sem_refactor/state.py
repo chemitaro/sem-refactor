@@ -24,12 +24,12 @@ from .changeplan import (
     string_field,
 )
 from .errors import SemRefactorError
+from .fileops import DIRECTORY_FLAGS, FileOps, PreContent, hash_bytes
 from .fsrules import (
     destination_exists,
     fold_name,
     is_case_insensitive,
     relative_within,
-    sha256_of_file,
 )
 
 SCHEMA = "sem-refactor.changeplan/v1"
@@ -143,7 +143,8 @@ def validate_plan(
     request_paths: tuple[str, str] | None,
     *,
     stale_code: str,
-) -> None:
+    root_fd: int | None = None,
+) -> dict[str, PreContent]:
     check_sources(root, plan, git_tops=git_tops)
     check_paths(
         root,
@@ -154,9 +155,20 @@ def validate_plan(
     if request_paths is not None:
         check_paths(root, git_tops, request_paths, pre_paths=request_paths[:1])
 
-    stale = [
-        path for path in plan.pre_paths if sha256_of_file(root, path) != plan.base_hashes[path]
-    ]
+    fd = os.open(root, DIRECTORY_FLAGS) if root_fd is None else root_fd
+    contents: dict[str, PreContent] = {}
+    stale: list[str] = []
+    try:
+        ops = FileOps(root, git_tops, fd)
+        for path in plan.pre_paths:
+            content = ops.read_pre_path(path)
+            if content is None or hash_bytes(content.data) != plan.base_hashes[path]:
+                stale.append(path)
+            else:
+                contents[path] = content
+    finally:
+        if root_fd is None:
+            os.close(fd)
     if stale:
         raise SemRefactorError(
             stale_code, "Source file contents differ from the plan", details={"paths": stale}
@@ -182,6 +194,7 @@ def validate_plan(
                     raise path_conflict(destination, "case_only_directory_rename")
         if destination_exists(root, destination, move_source=source):
             raise path_conflict(destination, "request_destination_exists")
+    return contents
 
 
 def _plan_fields(plan: ChangePlan) -> dict[str, object]:
@@ -326,7 +339,14 @@ def load_plan(
             check_state_dir(location, root, git_tops)
 
     try:
-        data = object_field(json.loads(path.read_text(encoding="utf-8")), "plan")
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise protocol_error("plan")
+            with os.fdopen(fd, encoding="utf-8", closefd=False) as stream:
+                data = object_field(json.load(stream), "plan")
+        finally:
+            os.close(fd)
     except (FileNotFoundError, NotADirectoryError) as exc:
         raise SemRefactorError(
             "PLAN_NOT_FOUND", "Plan not found", details={"plan_id": plan_id}

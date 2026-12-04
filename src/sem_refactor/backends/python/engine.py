@@ -15,6 +15,9 @@ from rope.base.change import (
 )
 from rope.base.exceptions import ModuleSyntaxError
 from rope.base.project import Project
+from rope.base.pyobjectsdef import PyModule
+from rope.refactor.importutils import ImportTools
+from rope.refactor.importutils.importinfo import FromImport, ImportContext, ImportStatement
 from rope.refactor.move import MoveModule
 from rope.refactor.occurrences import Occurrence
 from rope.refactor.rename import Rename
@@ -82,6 +85,34 @@ class ProjectSession:
         resource = self._project.get_resource(_resource_path(path).as_posix())
         destination = self._project.get_folder(_resource_path(parent).as_posix())
         changes = MoveModule(self._project, resource).get_changes(destination)
+        return self.apply_changes(ShadowChanges(self._project, changes))
+
+    def preserve_package_imports(self, path: str) -> tuple[ResourceEvent, ...]:
+        package = _resource_path(path)
+        tools = ImportTools(self._project)
+        changes = ChangeSet(f"Preserve imports from {path}")
+        for resource in sorted(self._project.get_python_files(), key=lambda item: item.path):
+            if not PurePosixPath(resource.path).is_relative_to(package):
+                continue
+            context = ImportContext(self._project, resource.parent)
+
+            def external_relative(
+                statement: ImportStatement, context: ImportContext = context
+            ) -> bool:
+                imported = statement.import_info
+                if not isinstance(imported, FromImport) or not imported.level:
+                    return False
+                resolved = imported.get_imported_resource(context)
+                return resolved is not None and (
+                    resolved.project != self._project
+                    or not PurePosixPath(resolved.path).is_relative_to(package)
+                )
+
+            module = self._project.get_pymodule(resource)
+            assert isinstance(module, PyModule)
+            content = tools.relatives_to_absolutes(module, import_filter=external_relative)
+            if content != module.source_code:
+                changes.add_change(ChangeContents(resource, content))
         return self.apply_changes(ShadowChanges(self._project, changes))
 
     def changes(self) -> ShadowChanges:

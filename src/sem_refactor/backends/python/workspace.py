@@ -87,10 +87,17 @@ def source_lstat(root: Path, path: str) -> os.stat_result:
         return os.lstat(name, dir_fd=directory)
 
 
-def _read_source(root: Path, path: str) -> bytes | None:
+def _read_source(root: Path, path: str, *, reject_symlink: bool = False) -> bytes | None:
     try:
         with _parent(root, path) as (directory, name):
-            if not stat.S_ISREG(os.lstat(name, dir_fd=directory).st_mode):
+            mode = os.lstat(name, dir_fd=directory).st_mode
+            if reject_symlink and stat.S_ISLNK(mode):
+                raise BackendError(
+                    "UNSUPPORTED_TARGET",
+                    "Package contains a listed symbolic link",
+                    {"path": path, "reason": "symlink_in_package"},
+                )
+            if not stat.S_ISREG(mode):
                 return None
             flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
             with os.fdopen(os.open(name, flags, dir_fd=directory), "rb") as file:
@@ -134,22 +141,29 @@ def _git_paths(root: Path) -> Iterator[str]:
             yield os.fsdecode(path)
 
 
-def _walk_paths(root: Path) -> Iterator[str]:
+def _walk_paths(root: Path, include_tree: str | None) -> Iterator[str]:
     for directory, children, files in os.walk(root, followlinks=False):
         children[:] = [name for name in children if name not in _EXCLUDED_DIRECTORIES]
+        folder = Path(directory)
+        if include_tree is not None and folder.is_relative_to(root / include_tree):
+            for name in children:
+                child = folder / name
+                if child.is_symlink():
+                    yield child.relative_to(root).as_posix()
         for name in files:
-            yield (Path(directory) / name).relative_to(root).as_posix()
+            yield (folder / name).relative_to(root).as_posix()
 
 
-def _source_paths(root: Path) -> Iterator[str]:
+def _source_paths(root: Path, include_tree: str | None) -> Iterator[str]:
     def has_git_marker(directory: Path) -> bool:
         marker = directory / ".git"
         return marker.is_dir() or marker.is_file()
 
     with_git = any(has_git_marker(parent) for parent in (root, *root.parents))
-    paths = _git_paths(root) if with_git else _walk_paths(root)
+    paths = _git_paths(root) if with_git else _walk_paths(root, include_tree)
     for path in sorted(set(paths)):
-        if Path(path).suffix not in {".py", ".pyi"}:
+        in_package = include_tree is not None and path.startswith(include_tree + "/")
+        if not in_package and Path(path).suffix not in {".py", ".pyi"}:
             continue
         try:
             _path_parts(path)
@@ -162,10 +176,11 @@ def _hash(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def _copy_sources(root: Path, shadow: Path) -> dict[str, str]:
+def _copy_sources(root: Path, shadow: Path, include_tree: str | None) -> dict[str, str]:
     hashes: dict[str, str] = {}
-    for path in _source_paths(root):
-        data = _read_source(root, path)
+    for path in _source_paths(root, include_tree):
+        in_package = include_tree is not None and path.startswith(include_tree + "/")
+        data = _read_source(root, path, reject_symlink=in_package)
         if data is None:
             continue
         destination = shadow / path
@@ -263,19 +278,66 @@ def _check_race(root: Path, paths: dict[str, str], started_at_ns: int) -> None:
         )
 
 
+def _ignored_files_warning(
+    root: Path, include_tree: str, copied: dict[str, str]
+) -> tuple[Warning, ...]:
+    count = 0
+    examples: list[str] = []
+    try:
+        with _parent(root, include_tree) as (parent, name):
+            for directory, children, files, fd in os.fwalk(
+                name, dir_fd=parent, follow_symlinks=False
+            ):
+                children.sort()
+                relative = Path(include_tree).parent / directory
+                for entry in sorted(children + files):
+                    path = (relative / entry).as_posix()
+                    if path in copied:
+                        continue
+                    try:
+                        mode = os.lstat(entry, dir_fd=fd).st_mode
+                    except FileNotFoundError:
+                        continue
+                    if stat.S_ISREG(mode) or stat.S_ISLNK(mode):
+                        count += 1
+                        if len(examples) < 5:
+                            examples.append(
+                                path.encode("utf-8", "backslashreplace").decode("utf-8")
+                            )
+    except OSError as error:
+        if error.errno not in _VANISHED_OR_SYMLINK:
+            raise
+    if not count:
+        return ()
+    return (
+        {
+            "code": "IGNORED_FILES_NOT_MOVED",
+            "message": (
+                f"{count} file(s) under {include_tree} are not moved (e.g. {', '.join(examples)})"
+            ),
+            "path": include_tree,
+        },
+    )
+
+
 def build_plan(
     root: Path,
     cwd: Path,
     started_at_ns: int,
     environment: Environment,
     operation: Callable[[Path, Environment], OperationResult],
+    *,
+    include_tree: str | None = None,
 ) -> WorkspaceResult:
     shadow = Path(tempfile.mkdtemp(prefix="shadow-", dir=cwd))
     try:
-        originals = _copy_sources(root, shadow)
+        originals = _copy_sources(root, shadow, include_tree)
         result = operation(shadow, environment)
         changes = _changes(shadow, originals, result.events)
+        warnings = result.warnings
+        if include_tree is not None:
+            warnings += _ignored_files_warning(root, include_tree, originals)
         _check_race(root, changes["base_hashes"], started_at_ns)
-        return WorkspaceResult(changes, result.warnings)
+        return WorkspaceResult(changes, warnings)
     finally:
         shutil.rmtree(shadow)

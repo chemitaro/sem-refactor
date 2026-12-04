@@ -82,6 +82,8 @@ def move_file(request: Request, cwd: Path) -> dict[str, object]:
                     move.destination_folder
                 ):
                     events.extend(project.create_file((directory / "__init__.py").as_posix()))
+            if move.is_package and move.source.parent != move.steps[-1].parent:
+                events.extend(project.preserve_package_imports(move.source.as_posix()))
             current = move.source
             for destination in move.steps:
                 if current.parent != destination.parent:
@@ -96,7 +98,14 @@ def move_file(request: Request, cwd: Path) -> dict[str, object]:
                 current = destination
         return OperationResult(tuple(events), tuple(warnings))
 
-    result = build_plan(request.root, cwd, request.started_at_ns, environment, operate)
+    result = build_plan(
+        request.root,
+        cwd,
+        request.started_at_ns,
+        environment,
+        operate,
+        include_tree=move.source.as_posix() if move.is_package else None,
+    )
     return {
         **result.changes,
         "warnings": list(result.warnings),

@@ -35,20 +35,23 @@ database "plans/<plan_id>" as P
 Agent -> C : move-file --root R --from a --to b
 C -> B : stdin: 要求 JSON
 B --> C : stdout: ChangePlan
-C -> C : 形・境界・base_hashes を検証
+C -> C : 形・操作の衝突・境界・base_hashes を検証
+note right: 衝突があれば保存せずに PLAN_CONFLICT
 C -> P : plan.json + diff.patch
-C --> Agent : 要約 JSON (plan_id, 件数, warnings, conflicts, diff_path)
+C --> Agent : 要約 JSON (plan_id, 件数, warnings, diff_path)
 Agent -> C : apply --root R --plan <id>
 C -> C : ハッシュ・境界・衝突を再検証
 C -> P : 元の内容を backup/ へ退避
-C -> C : 編集 → 移動 → 作成 → 削除
+C -> C : 各ファイルの直前に再照合し、編集 → 移動（先は排他作成）→ 作成 → 削除
 C --> Agent : 結果（失敗なら退避から戻す）
 @enduml
 ```
 
 ## 契約の要点
 
-- 出力は常に1つの JSON（`schema`、`command`、`ok`、`result`、`error`）。終了コード: 0 成功、2 引数、3 安全のための拒否、4 環境・エンジン、5 適用失敗（戻した）、6 適用失敗（戻せないファイルあり）。
+- 出力は常に1つの JSON（`schema`、`command`、`ok`、`result`、`error`）。終了コード: 0 成功、2 引数、3 安全のための拒否、4 環境・エンジン・バックエンドの異常、5 適用失敗（戻した）、6 適用失敗（戻せないファイルあり）。code と終了コードの対応は design.cue D-09 の表が正本。
+- バックエンドは `python -I -B` / `node` で、対象の外の作業ディレクトリから起動する（対象のコードを読み込ませない）。
+- 移動先・作成先が「存在する」かは、大文字・小文字を区別しないファイルシステムでも同じ規則で判定し、同じファイルの大文字・小文字だけの改名は許す。
 - ChangePlan のパスは `--root` からの相対。`edits` と `moves.from` と `deletes` は **適用前** のパスを指し、編集を当ててから移動する。
 - `base_hashes` はバックエンドが読んだ時点の SHA-256。保存の直後と `apply` の直前に再計算して照合する。
 - 状態ディレクトリは `$SEM_REFACTOR_STATE_DIR` → `$XDG_STATE_HOME/sem-refactor` → `~/.local/state/sem-refactor`。対象の中なら止まる。

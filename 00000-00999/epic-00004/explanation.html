@@ -40,16 +40,17 @@ B --> C : ChangePlan (stdout)
 
 - `createRequire(<root>/package.json)` で解決し、実パスが対象（Git の worktree）の中にあることを確かめる。
 - `--disableAutomaticTypingAcquisition` で起動し、ログもキャッシュも書かせない。
-- TypeScript 5〜6 だけを扱い、7 以上は `UNSUPPORTED_ENGINE` で止まる（黙って切り替えない）。
+- `lib/tsserver.js` が実在し protocol で応答する TypeScript 5.1〜6.x だけを扱う。7 以上（`tsserver.js` を持たないネイティブ版）や 5.0 以下は `UNSUPPORTED_ENGINE` で止まる（黙って切り替えない）。
+- tsconfig の `plugins` は対象のコードの実行にあたるので、読み込ませない方法を確かめるまでは、宣言のあるプロジェクトでは止まる。
 - 実行時の依存は Node.js の標準だけ。esbuild で単一の ESM にし、Git で管理して CI で一致を確かめる。利用者側でビルドは要らない。
 
 ## 操作の対応
 
 | 操作 | tsserver の要求 |
 |---|---|
-| rename-symbol | `navtree` で定義を探し、`rename`（文字列とコメントは除く） |
+| rename-symbol | `navtree` で定義を探し、`rename` で位置を得て、新しい名前の編集を自分で作る（文字列とコメントは除く） |
 | move-file | `getEditsForFileRename` |
-| move-symbol | `getApplicableRefactors` / `getEditsForRefactor`（`Move to file`、`targetFile`） |
+| move-symbol | `getApplicableRefactors`（`includeInteractiveActions`）/ `getEditsForRefactor`（`Move to file`、`targetFile`） |
 
 ## 進め方
 

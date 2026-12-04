@@ -13,7 +13,7 @@ steps: {
 	"S-02": {title: "大きさで打ち切る退避の読み込み（D-04）: apply.py の BackupFile・_backup・manifest・_read_backup と docs/reference.md の manifest の説明。確かめ: T-03。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-04", "F-02", "F-01"], status: "done", after: ["S-01"], session: "impl"}
 	"S-03": {title: "作成と控えを1つにする部品（D-05）: state.make_owned_state_directory と、save_plan・_backup・backend の作業ディレクトリでの使用。確かめ: T-04。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-05", "F-01"], status: "done", after: ["S-02"], session: "impl"}
 	"S-04": {title: "置き換え直前の照合の退行テスト（D-03）: tests/test_apply.py の4件と、4つの変異の確かめの記録。確かめ: T-02。完了: 変異のない今のコードで4件が通り、各変異で少なくとも1件が失敗したことを report.md に書き、test_commands が通る。区切りのレビューなし", realizes: ["R-03", "F-01"], status: "done", after: ["S-03"], session: "impl"}
-	"S-05": {title: "バックエンドの TMPDIR（D-06）: backend.py の子の環境、tests/fake_backend.py の mode、TS の時間切れと CLI の SIGKILL のテスト、docs/reference.md の状態ディレクトリの文。確かめ: T-05、T-06。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-06", "F-01"], status: "doing", after: ["S-04"], session: "impl"}
+	"S-05": {title: "バックエンドの TMPDIR（D-06）: backend.py の子の環境、tests/fake_backend.py の mode、TS の時間切れと CLI の SIGKILL のテスト、docs/reference.md の状態ディレクトリの文。確かめ: T-05、T-06。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-06", "F-01"], status: "done", after: ["S-04"], session: "impl"}
 	"S-06": {title: "`BACKUP_CORRUPT` の文書（D-02）: README の Troubleshooting の表、skills/semantic-refactoring/SKILL.md の Reading errors の表、tests/test_docs.py のテスト。確かめ: T-07。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-02", "F-02"], status: "todo", after: ["S-05"], session: "spec"}
 }
 

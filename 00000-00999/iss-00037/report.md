@@ -23,6 +23,8 @@ ID: "iss-00037"
 
 - S-04 `a00d3094898f59fe582b8acff6d8403c0ed53b69`。Red: `uv run pytest -q --tb=short tests/test_apply.py::test_replace_checks_temporary_immediately_before_replace` を各変異に実行し、毎回、終了コード1、2件失敗、2件成功。`recheck_parent` は一時ファイルを確保する前にも呼ばれるため、一時ファイルが存在する呼び出しでのみ注入した。変異別の失敗は、edit の直前照合を `verify_temporary` に差し替えた場合が `mtime-edit` と `size-edit`、restore_replaced の同じ差し替えが `mtime-restore_replaced` と `size-restore_replaced`、`st_size` を外した場合が `size-edit` と `size-restore_replaced`、`st_mtime_ns` を外した場合が `mtime-edit` と `mtime-restore_replaced`。変異ログは `.workbench/implement/iss-00037/mutation-*.log`。Green: 各変異を戻し、`src/sem_refactor/apply.py` に差分がないことを確認した上で `uv run pytest -q tests/test_apply.py` は新規4件を含む113件成功、1件スキップ。指定9コマンドすべて成功。Python 1008件成功、3件スキップ、README E2E 1件成功。ログは `.workbench/implement/iss-00037/s-04.log`。
 
+- S-05 `2da016695325dc2beae7083501fccad3294303f4`。Red: 偽バックエンドの TMPDIR と cwd が不一致、TypeScript のタイムアウト後に外部 TMPDIR が空にならず、CLI の SIGKILL テストで状態ディレクトリ下に一時領域が出現しなかった。Green: `CI=1 uv run pytest -q tests/test_typescript_timeout.py` は SIGKILL とタイムアウトを含む4件成功、`CI=1 uv run pytest -q tests/test_backend.py tests/test_docs.py` は84件成功。別の作業ディレクトリが保持されることも確認。指定9コマンドすべて成功。Python 1011件成功、3件スキップ、README E2E 1件成功。ログは `.workbench/implement/iss-00037/s-05.log`。
+
 ## Residual Risks / Follow-ups
 
 ## レビュー記録

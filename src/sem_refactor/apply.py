@@ -114,9 +114,10 @@ def _backup(ops: FileOps, loaded: state.LoadedPlan, gate: InterruptGate) -> Back
             candidate = parent / (timestamp + "-" + secrets.token_hex(4))
             try:
                 with defer_interrupt():
-                    state.make_state_directory(candidate, ops.root, ops.git_tops, exist_ok=False)
+                    attempt_identity = state.make_owned_state_directory(
+                        candidate, ops.root, ops.git_tops
+                    )
                     attempt = candidate
-                    attempt_identity = state.state_directory_identity(attempt)
             except FileExistsError:
                 continue
             break

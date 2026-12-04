@@ -112,7 +112,9 @@ class BackendReply:
         return _backend_details(self.language, self.stderr_tail, self.returncode)
 
 
-def _make_work_directory(state_dir: Path, root: Path, git_tops: tuple[Path, ...]) -> Path:
+def _make_work_directory(
+    state_dir: Path, root: Path, git_tops: tuple[Path, ...]
+) -> tuple[Path, tuple[int, int]]:
     state_dir = state.check_state_dir(state_dir, root, git_tops)
     state.make_state_directory(state_dir, root, git_tops)
     temporary = state_dir / "tmp"
@@ -121,10 +123,10 @@ def _make_work_directory(state_dir: Path, root: Path, git_tops: tuple[Path, ...]
     while True:
         path = temporary / f"{timestamp}-{secrets.token_hex(4)}"
         try:
-            state.make_state_directory(path, root, git_tops, exist_ok=False)
+            identity = state.make_owned_state_directory(path, root, git_tops)
         except FileExistsError:
             continue
-        return path
+        return path, identity
 
 
 @contextmanager
@@ -317,8 +319,7 @@ def run_backend(
     work_dir_identity: tuple[int, int] | None = None
     try:
         with defer_interrupt():
-            work_dir = _make_work_directory(state_dir, root_real, git_tops)
-            work_dir_identity = state.state_directory_identity(work_dir)
+            work_dir, work_dir_identity = _make_work_directory(state_dir, root_real, git_tops)
         command = LAUNCHERS[language]()
         request: dict[str, object] = {
             "protocol": PROTOCOL,

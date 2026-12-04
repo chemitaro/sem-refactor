@@ -335,6 +335,35 @@ def test_rollback_backup_manifest_maps_original_paths_to_numbered_files(
     }
 
 
+def test_apply_removes_backup_attempt_when_identity_capture_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    write(root, "edit.py", b"original")
+    saved = save(
+        root,
+        edits=[{"path": "edit.py", "new_content": "updated"}],
+        base_hashes=base_hashes(root, "edit.py"),
+    )
+    parent = saved.path.parent / "backup"
+    identity = state.state_directory_identity
+
+    def fail_new_attempt(path: Path) -> tuple[int, int]:
+        if path.parent == parent:
+            assert path.is_dir()
+            raise state.state_unwritable(path, OSError("cannot record backup directory identity"))
+        return identity(path)
+
+    monkeypatch.setattr(state, "state_directory_identity", fail_new_attempt)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+
+    assert status == 4, envelope
+    assert error_code(envelope) == "STATE_DIR_UNWRITABLE"
+    assert not list(parent.glob("*"))
+    assert tree(root) == {"edit.py": b"original"}
+    assert json.loads(saved.path.read_bytes())["status"] == "ready"
+
+
 @pytest.mark.parametrize("damage", ["rewrite", "remove", "symlink"])
 def test_corrupt_backup_stops_rollback_before_any_target_write(
     tmp_path: Path,

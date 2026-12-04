@@ -1784,6 +1784,78 @@ def test_replace_refuses_changed_contents_in_its_temporary_file(
     assert json.loads(saved.path.read_text(encoding="utf-8"))["status"] == "ready"
 
 
+@pytest.mark.parametrize("phase", ["edit", "restore_replaced"])
+@pytest.mark.parametrize("change", ["mtime", "size"])
+def test_replace_checks_temporary_immediately_before_replace(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    phase: str,
+    change: str,
+) -> None:
+    root = tmp_path / "root"
+    write(root, "edit.py", b"original")
+    saved = save(
+        root,
+        edits=[{"path": "edit.py", "new_content": "updated"}],
+        base_hashes=base_hashes(root, "edit.py"),
+    )
+    recheck_parent = FileOps.recheck_parent
+    rollback_started = False
+    injected = False
+
+    def change_temporary(ops: FileOps, parent_fd: int, path: str) -> None:
+        nonlocal injected
+        # Reserving the temporary file also checks the parent, before the file exists.
+        temporaries = list(root.glob(".edit.py.sem-refactor-*.tmp"))
+        if (
+            path == "edit.py"
+            and temporaries
+            and not injected
+            and rollback_started == (phase == "restore_replaced")
+        ):
+            (temporary,) = temporaries
+            before = temporary.stat()
+            if change == "mtime":
+                temporary.write_bytes(b"x" * before.st_size)
+                os.utime(temporary, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
+            else:
+                temporary.write_bytes(b"x" * (before.st_size + 1))
+                os.utime(temporary, ns=(before.st_atime_ns, before.st_mtime_ns))
+            after = temporary.stat()
+            assert os.path.samestat(before, after)
+            assert (before.st_size == after.st_size) == (change == "mtime")
+            assert (before.st_mtime_ns == after.st_mtime_ns) == (change == "size")
+            injected = True
+        recheck_parent(ops, parent_fd, path)
+
+    def fail_mark(*_args: object, **_kwargs: object) -> None:
+        nonlocal rollback_started
+        assert (root / "edit.py").read_bytes() == b"updated"
+        rollback_started = True
+        raise OSError("failed to record status")
+
+    monkeypatch.setattr(FileOps, "recheck_parent", change_temporary)
+    if phase == "restore_replaced":
+        monkeypatch.setattr(state, "mark_applied", fail_mark)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+
+    assert injected
+    assert not list(root.glob(".edit.py.sem-refactor-*.tmp"))
+    if phase == "edit":
+        assert tree(root) == {"edit.py": b"original"}
+        assert status == 3, envelope
+        assert error_code(envelope) == "PATH_OUTSIDE_ROOT"
+        assert details(envelope) == {"path": "edit.py", "reason": "changed_during_apply"}
+    else:
+        assert tree(root) == {"edit.py": b"updated"}
+        assert status == 6, envelope
+        assert error_code(envelope) == "APPLY_FAILED_PARTIAL"
+        assert details(envelope)["unrestored"] == [
+            {"path": "edit.py", "reason": "changed_during_apply"}
+        ]
+
+
 @pytest.mark.parametrize("phase", ["apply", "rollback"])
 @pytest.mark.parametrize("change", ["size", "parent"])
 def test_replace_refuses_temporary_changes_during_readback(

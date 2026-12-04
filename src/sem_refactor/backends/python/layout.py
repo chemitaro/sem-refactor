@@ -51,6 +51,50 @@ def _nonblank_lines(text: str) -> list[str]:
     return [line.removesuffix("\n") for line in io.StringIO(text) if line.strip()]
 
 
+def _header_keys(module: ast.Module, segments: list[_Segment]) -> list[str]:
+    docstring = ast.get_docstring(module, clean=False)
+    header_stop = 0
+    for index, node in enumerate(module.body):
+        if not (
+            (index == 0 and docstring is not None)
+            or isinstance(node, ast.ImportFrom)
+            and node.module == "__future__"
+            and node.level == 0
+        ):
+            break
+        assert node.end_lineno is not None
+        header_stop = node.end_lineno
+    return [segment.key for segment in segments if segment.start < header_stop]
+
+
+def _restore_header(lines: list[str], segments: list[_Segment], header: list[str]) -> str | None:
+    if not header:
+        return None
+    keys = [segment.key for segment in segments]
+    indexes: set[int] = set()
+    end = 0
+    for key in header:
+        try:
+            index = keys.index(key, end)
+        except ValueError:
+            return None
+        indexes.add(index)
+        end = index + 1
+    if end == len(indexes):
+        return None
+
+    header_lines: list[str] = []
+    moved_lines: list[str] = []
+    start = 0
+    for index, segment in enumerate(segments[:end]):
+        group = header_lines if index in indexes else moved_lines
+        group.extend(lines[start : segment.stop])
+        start = segment.stop
+    # Preserve the line boundary if the header previously ended an unterminated file.
+    header_lines[-1] = header_lines[-1].removesuffix("\n") + "\n"
+    return "".join(header_lines + moved_lines + lines[start:])
+
+
 def tidy_module(original: str | None, final: str, *, keep_header: bool) -> str:
     """Normalize blank lines around the changed top-level adjacencies."""
     final_module = try_parse_module(final)
@@ -65,6 +109,18 @@ def tidy_module(original: str | None, final: str, *, keep_header: bool) -> str:
         if original_module is not None and original is not None
         else []
     )
+    reordered = final
+    if keep_header and original_module is not None:
+        header = _header_keys(original_module, original_segments)
+        restored = _restore_header(lines, segments, header)
+        if restored is not None:
+            restored_module = try_parse_module(restored)
+            if restored_module is None:
+                return final
+            reordered = restored
+            lines = list(io.StringIO(restored))
+            segments = _segments(restored_module, lines)
+
     original_pairs = {
         (previous.key, following.key)
         for previous, following in zip(original_segments, original_segments[1:], strict=False)
@@ -92,7 +148,7 @@ def tidy_module(original: str | None, final: str, *, keep_header: bool) -> str:
             result[-1] = result[-1].removesuffix("\n") + "\n"
 
     tidied = "".join(result)
-    nonblank = _nonblank_lines(final)
+    nonblank = _nonblank_lines(reordered)
     if not segments and not nonblank:
         return ""
     return tidied if _nonblank_lines(tidied) == nonblank else final

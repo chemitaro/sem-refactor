@@ -1,3 +1,5 @@
+import ast
+
 import pytest
 
 from sem_refactor.backends.python.layout import tidy_module
@@ -128,3 +130,78 @@ def test_tidy_preserves_statement_bodies_and_an_unchanged_adjacent_pair() -> Non
 )
 def test_tidy_leaves_unparseable_inputs_to_the_caller(original: str, final: str) -> None:
     assert tidy_module(original, final, keep_header=False) == final
+
+
+def test_tidy_restores_the_original_destination_docstring() -> None:
+    docstring = '"""Dest."""\n'
+    moved = "def second():\n    return 2\n"
+
+    tidied = tidy_module(docstring, moved + docstring, keep_header=True)
+
+    assert tidied == docstring + "\n\n" + moved
+    assert ast.get_docstring(ast.parse(tidied)) == "Dest."
+
+
+def test_tidy_restores_a_docstring_and_future_import_with_moved_comments() -> None:
+    docstring = '"""Dest."""\n'
+    future = "from __future__ import annotations\n"
+    first = "# First declaration\ndef first(value: Later):\n    return value\n"
+    second = "# Second declaration\ndef second():\n    return 2\n"
+    remainder = "X = 1\n"
+
+    tidied = tidy_module(
+        docstring + future + remainder,
+        first + docstring + second + future + remainder,
+        keep_header=True,
+    )
+
+    assert tidied == docstring + future + "\n\n" + first + "\n\n" + second + "\n\n" + remainder
+    compile(tidied, "destination.py", "exec")
+
+
+@pytest.mark.parametrize(
+    ("original", "final", "keep_header", "expected"),
+    [
+        (
+            "from __future__ import annotations\n",
+            "def moved(): pass\nfrom __future__ import annotations\n",
+            True,
+            "from __future__ import annotations\n\n\ndef moved(): pass\n",
+        ),
+        (
+            '"""Dest."""\nfrom __future__ import annotations\n',
+            '"""Dest."""\nfrom __future__ import annotations\ndef moved(): pass\n',
+            True,
+            '"""Dest."""\nfrom __future__ import annotations\n\n\ndef moved(): pass\n',
+        ),
+        (
+            '"""Dest."""\n',
+            'def moved(): pass\n"""Dest."""\n',
+            False,
+            'def moved(): pass\n\n\n"""Dest."""\n',
+        ),
+        (
+            '"""Dest."""\nfrom __future__ import annotations\n',
+            'def moved(): pass\n"""Dest."""\n',
+            True,
+            'def moved(): pass\n\n\n"""Dest."""\n',
+        ),
+        (
+            '"""Dest."""',
+            'def moved(): pass\n"""Dest."""',
+            True,
+            '"""Dest."""\n\n\ndef moved(): pass\n',
+        ),
+    ],
+    ids=[
+        "future-only",
+        "already-after-header",
+        "source-module",
+        "missing-header-key",
+        "header-without-terminal-newline",
+    ],
+)
+def test_tidy_restores_only_a_complete_destination_header(
+    original: str, final: str, keep_header: bool, expected: str
+) -> None:
+    assert tidy_module(original, final, keep_header=keep_header) == expected

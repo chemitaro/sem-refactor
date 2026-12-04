@@ -105,15 +105,18 @@ design: {
 			   a. `contextContains(file)` が偽なら空の配列を返す。既存の移動先で `contextContains(target)` が偽なら `UNSUPPORTED_TARGET`（`reason: "target_not_in_context"`、`details.tsconfig`、`details.path: to`）。
 			   b. `navtree(file)` のトップレベルの項目から、iss-00011 の `select`（`top` の種類。`SYMBOL_NOT_FOUND`、`SYMBOL_AMBIGUOUS`、import の別名は `UNSUPPORTED_TARGET` の `alias`）で項目を選ぶ。
 			      `export default` の判定: tsserver の `kindModifiers` は `default` を出さない（5.5.4・5.9.3・6.0.3 で実装担当が確かめた、2026-12-04）ので、項目の `spans[0].start` から `nameSpan.start` までの本文（宣言の頭。修飾子、`function`・`class` などの語、デコレーター）から、
-			      `/* */` と `//` のコメントを除いた文字列に、語としての `default`（`\bdefault\b`）があれば `UNSUPPORTED_TARGET`（`reason: "default_export"`）。デコレーターの引数の文字列などで誤って止まるのは許す（fail-closed）。
+			      `/* */` と `//` のコメントを除いた文字列に、語としての `default`（`\\bdefault\\b`）があれば `UNSUPPORTED_TARGET`（`reason: "default_export"`）。デコレーターの引数の文字列などで誤って止まるのは許す（fail-closed）。
 			      バックエンドのプロセスに typescript を読み込んではならない（epic-00004 の constraints）ので、`createSourceFile` などの構文解析は使わない。`nameSpan` がない、または `spans` が2つ以上（多重の宣言・宣言の併合）なら `UNSUPPORTED_TARGET`（`reason: "unsupported_declaration"`）。
 			   c. 既存の移動先なら、`navtree(target)` のトップレベルの項目に、名前が `symbol` のもの（種類を問わず、import の別名を含む）があれば `DESTINATION_EXISTS`（`details.path: to`、`details.existing: {kind, line}`。F-01）。
 			   d. 移動の範囲: `selectionRange({file, locations: [nameSpan.start]})` の最初の要素から `parent` をたどった連鎖で、`parent` を持たない範囲（ファイル全体）のすぐ内側の範囲を選ぶ。連鎖が2つ未満なら `UNSUPPORTED_TARGET`（`reason: "unsupported_declaration"`）。
 			      `navtree` のほかのトップレベルの項目（import の別名を除く）の `spans[0]` がこの範囲に入れば `UNSUPPORTED_TARGET`（`reason: "multiple_declarations"`、`details.names`）。
 			   e. `getApplicableRefactors({file, startLine, startOffset, endLine, endOffset, triggerReason: "invoked", includeInteractiveActions: true})` に、名前が `Move to file` の refactor と、その名前が `Move to file` で `notApplicableReason` のない action がなければ `UNSUPPORTED_TARGET`（`reason: "move_not_applicable"`）。`isInteractive` の値では判定しない（epic D-04）。
-			   e2. 更新されない参照の下調べ: `references({file, ...nameSpan.start})` の各参照のうち、`isDefinition` が偽で、`contextStart` を持ち（import・export の宣言の中の参照。式の中の利用は `contextStart` を持たないので含まない。式の中の利用は名前が変わらないので書き換える必要がない）、
+			   e2. 更新されない参照の下調べ: `references({file, ...nameSpan.start})` の各参照のうち、`isDefinition` が偽で、`contextStart`・`contextEnd` を持ち、その範囲の本文（宣言の全体）からコメントを除いた文字列が `export` で始まり、`from` の句（`\\bfrom\\s*["']`）を持つもの（直接の再エクスポート。Move to file が書き換えない形）で、
 			      `from` と `to` でないファイルにあり、参照の範囲の本文がちょうど `symbol` のもの（別名、たとえば `barrelArea` は含まない）の、ファイルと範囲（`start`・`end`）を文脈ごとに覚える。
-			      （5.5.4・6.0.3 で、`import { area } from`・`export { area } from`・`export { area as other } from` の `area` は `contextStart` を持ち、`area(1)` と `s.area(3)` は持たないことをタスク担当が確かめた、2026-12-04。名前空間の import による利用は確かめの対象外で、Move to file はそれを `geo.area` のように書き換える）
+			      import の宣言（Move to file が移動元からの import を書き換える）、`from` のない `export { X }`（ローカルの名前の再エクスポート。移動元からの import が書き換われば正しい）、式の中の利用（`contextStart` を持たず、名前が変わらない）、
+			      barrel から import する利用側（`import { X } from "./index"`）は対象にしない。barrel を通した `export { X } from "./index"` のように移動元でないモジュールからの直接の再エクスポートも止まるが、それは許す（fail-closed。README に書く）。
+			      （5.5.4・6.0.3 で、`import { area } from`・`export { area } from`・`export { area as other } from` の `area` は `contextStart` を持ち、`area(1)` と `s.area(3)` は持たないこと、直接の再エクスポートのファイルは編集されないことをタスク担当が確かめた。
+			      5.5.4・5.9.3・6.0.3 で、`export { barrelArea, Circle };` と、利用側の `import { Circle as BarrelCircle } from "./index"` の `Circle` も `contextStart` を持って返り、書き換えなくても型検査が通ることを実装担当が確かめた。2026-12-04）
 			      `Move to file` は直接の再エクスポート（`export { area } from "./shapes"`）や名前空間の import（`s.area`）の参照を書き換えないことがあり（3つの版で直接の再エクスポートが残り、`tsc` が TS2614 を出すことを実装担当が確かめた、2026-12-04）、そのまま返すと壊れたコードになるため。
 			   f. `getEditsForRefactor({同じ範囲, refactor: "Move to file", action: "Move to file", interactiveRefactorArguments: {targetFile: target}})`。本文に `notApplicableReason` があれば `UNSUPPORTED_TARGET`（`move_not_applicable`）。
 			      既存のファイル（新しい移動先でないパス）への編集に `isNewFile` が真のものがあれば `ENGINE_ERROR`（`reason: "unexpected_new_file"`、`details.path`）。本文の `edits` を返す。
@@ -159,7 +162,7 @@ design: {
 			README の `## 開発` の、Python の move-file などの説明の後に、TypeScript の段落を足す（日本語、今の書き方に合わせる）:
 			rename-symbol と move-file と move-symbol は、探索したすべての tsconfig（`--tsconfig` で選べる）の文脈で計算し、結果が食い違えば `PLAN_CONFLICT` で止まること。
 			move-symbol はトップレベルの1つの宣言（`export default` と、1つの文で複数の名前を宣言する文を除く）を既存・新しいファイルへ移し、対象の TypeScript が 5.5 以上であること（5.1〜5.4 は `UNSUPPORTED_ENGINE`）。
-			移動で書き換わらない参照（直接の再エクスポート `export { x } from` など）があれば `UNSUPPORTED_TARGET`（`reference_not_updated`）で止まり、利用者が import と export の2文に書き換えてから移すこと。移動先に同じ名前（そのシンボルの import を含む）があれば `DESTINATION_EXISTS`（import なら消してから移す）。`leftover_patterns` は出さない。移動元に残る宣言への `export` の追加や import の循環は tsserver の結果のままなので、適用後に型検査とテストで確かめること。
+			そのシンボルの直接の再エクスポート（`export { x } from "..."`。移動元でない barrel からの再エクスポートを含む）があれば `UNSUPPORTED_TARGET`（`reference_not_updated`）で止まり、利用者が import と `from` のない export の2文に書き換えてから移すこと。移動先に同じ名前（そのシンボルの import を含む）があれば `DESTINATION_EXISTS`（import なら消してから移す）。`leftover_patterns` は出さない。移動元に残る宣言への `export` の追加や import の循環は tsserver の結果のままなので、適用後に型検査とテストで確かめること。
 			"""
 		satisfies: ["R-01"]
 	}

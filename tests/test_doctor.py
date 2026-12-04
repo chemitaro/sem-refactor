@@ -191,8 +191,10 @@ def test_doctor_skips_backends_when_root_or_state_is_unusable(
 
 def test_doctor_default_backends_report_uninstalled(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    monkeypatch.setattr(backend, "TYPESCRIPT_BACKEND", tmp_path / "missing.mjs")
     root = tmp_path / "target"
     root.mkdir()
     status, envelope = invoke(capsys, "doctor", "--root", str(root))

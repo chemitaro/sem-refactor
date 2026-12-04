@@ -42,6 +42,22 @@ uv run pytest
 git diff --check
 ```
 
+TypeScript バックエンドの開発とテストには Node.js 20 以上と pnpm を使います。
+pnpm と依存パッケージの版は `backends/typescript/package.json` とロックファイルで固定しています。
+
+```sh
+cd backends/typescript
+pnpm install --frozen-lockfile
+pnpm run check
+pnpm run build
+cd ../..
+git diff --exit-code -- src/sem_refactor/backends/typescript/backend.mjs
+CI=1 uv run pytest
+```
+
+バックエンドのソースを変えた場合は、再ビルドして生成された `backend.mjs` もコミットします。
+`CI=1` を指定すると Node.js やテスト用の TypeScript が不足している場合にテストが失敗します。
+
 テストは `SEM_REFACTOR_STATE_DIR` をテストごとの一時ディレクトリに向けます。
 バックエンド連携のテストでは、偽の Python・TypeScript バックエンドを子プロセスとして起動し、JSON の要求と応答、プレビューの保存、`doctor` の診断を確認します。
 手元の対象を診断するときは `uv run sem-refactor doctor --root <dir>` を実行します。

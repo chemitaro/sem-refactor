@@ -1,0 +1,24 @@
+{
+  "name": "sem-refactor-typescript",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.5",
+  "engines": {"node": ">=20"},
+  "scripts": {
+    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node20 --legal-comments=none --banner:js='// Generated file. Rebuild with pnpm run build in backends/typescript.' --outfile=../../src/sem_refactor/backends/typescript/backend.mjs",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run test",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.4.16",
+    "@types/node": "20.19.41",
+    "esbuild": "0.28.1",
+    "typescript": "6.0.3",
+    "typescript-5.1": "npm:typescript@5.1.6",
+    "typescript-5.9": "npm:typescript@5.9.3",
+    "typescript-6.0": "npm:typescript@6.0.3",
+    "vitest": "3.2.6"
+  }
+}

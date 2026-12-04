@@ -32,6 +32,8 @@ ID: "iss-00037"
 
 - S-06 `b1fbd21`。Red: `tests/test_docs.py::test_docs_explain_backup_corrupt` の2件が失敗（README と SKILL.md に行がない）。Green: `uv run pytest tests/test_docs.py tests/test_readme_e2e_support.py tests/test_skill_installer.py` は84件成功、1件スキップ。ruff・format・`git diff --check` が通過。
 
+- PR #40（https://github.com/chemitaro/sem-refactor/pull/40）、head 58bb876。CI run 47403312049 の6つのジョブ（Linux・macOS × Python 3.11・3.14 の checks、Linux・macOS の e2e）がすべて success、mergeStateStatus CLEAN（github-pr-checks の observer exit 0、2026-12-04T19:05:54Z UTC）。
+
 ## Residual Risks / Follow-ups
 
 - CLI そのものが SIGKILL で止まると、バックエンドの作業ディレクトリ（`sem-refactor-ts-*` を含む）が状態ディレクトリの `tmp/` に残りうる（requirement の excludes。システムの TMPDIR には残らない）。次の実行が片付ける仕組みは、必要なら次の Issue の候補。

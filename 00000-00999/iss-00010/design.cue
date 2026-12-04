@@ -127,7 +127,7 @@ design: {
 			- `circular_import`: 「A が B をトップレベルで import する」を、A の `module.body` から関数・クラスの本体と `if TYPE_CHECKING:`・`if typing.TYPE_CHECKING:` の本体を除いて集めた `Import`・`ImportFrom` に、B（`import B`、`import B as x`、`from B import ...`、`from <B の親> import <B の最後の部分>`。相対は解決して）を指すものがある、とする。
 			  最終の移動元が D を、最終の移動先が S を、ともにトップレベルで import し、かつ元の内容でそうでなかった（移動先が新しいときは元を空とする）なら止める。`line` は移動先の側の文。
 			- `destination_name_collision`: 最終の移動先のトップレベルの束縛の名前ごとの数が2以上で、元の移動先での数が1以下のもの。`line` は2つ目の束縛。
-			- `import_removed_in_use`: 移動先を除く各ファイル F（モジュール名 M_F）について、Rope の前の内容のトップレベル（`module.body` から関数・クラスの本体を除いた階層）の import の束縛の名前のうち、最終の内容のトップレベルの束縛にない名前 N を「消えた名前」とする。
+			- `import_removed_in_use`: 各ファイル F（移動元、既存の移動先、利用側。新しい移動先は Rope の前に import がないので当たらない。モジュール名 M_F）について、Rope の前の内容のトップレベル（`module.body` から関数・クラスの本体を除いた階層）の import の束縛の名前のうち、最終の内容のトップレベルの束縛にない名前 N を「消えた名前」とする。
 			  F 以外の最終のファイルに、M_F から N を名前で import する文（すべての階層。解決したモジュールが M_F、別名の `name` が N）か、M_F に束縛した名前を通した `<名前>.N` の参照があれば止める。`path` は参照したファイル。
 			  M_F に束縛した名前の集め方は、上の「S に束縛した名前」の S を M_F に置き換えたもの。
 			- 最初に見つかった1件（上の順の理由ごとに、ファイルの相対パスの順、行の順）を `details` の `reason`、`path`、`line` に入れ、ほかの件数（すべての理由の合計から1を引いた数）を `details.count` に入れる。
@@ -171,7 +171,7 @@ compatibility: "契約（`sem-refactor.backend/v1`、`sem-refactor.changeplan/v1
 
 risks: [
 	"Rope の `MoveGlobal` は、移動先に移したシンボルを import の直後に空行2つで入れ、後ろのコードとの空行を詰め、移動元の空行を残すことがある。fixture の期待の木で固定し、利用者はプレビューで確かめる",
-	"Rope は移動元のモジュールの使われていない import をすべてと、利用側の移動元からの使われていない import を消す。副作用のための import の消失は `IMPORT_REMOVED` の警告で示し、外から使われているものは止める",
+	"Rope は移動元のモジュールの使われていない import をすべてと、移動先と利用側の移動元からの使われていない import を消す。副作用のための import の消失は `IMPORT_REMOVED` の警告で示し、外から使われているものは止める",
 	"Rope が利用側に `from D import <symbol>` を足すとき、そのファイルに同じ名前の別のものがあると隠す。移動先の衝突（F-02、`destination_name_collision`）は止めるが、利用側の衝突は確かめない（Phase 2 の提案）",
 	"`if`・`try` の中の条件つきの import の文も前処理で書き換えるので、`try: from pkg.a import Foo except ImportError:` の代わりの経路も移動先を指す。意図した書き換えとみなす",
 	"文字列の中の参照（`importlib`、`mock.patch`、`__all__` の文字列、`getattr`）は書き換えず、`leftover_patterns` の警告で示すだけ（`__all__` の素の名前は修飾名を含まないので警告に出ない。移動元の `__all__` は F-03 で止める）",

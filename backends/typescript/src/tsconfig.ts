@@ -122,12 +122,12 @@ export type PluginDeclaration =
   | { tsconfig: string; plugins: string[]; verified: true }
   | { tsconfig: string; plugins: []; verified: false; error: string };
 
-type ConfigDescription = {
+type ConfigDescription = Record<string, unknown> & {
   compilerOptions?: { plugins?: { name?: unknown }[] };
   references?: { path?: unknown }[];
 };
 
-async function showConfig(
+export async function showConfig(
   engine: Engine,
   root: string,
   path: string,
@@ -236,4 +236,35 @@ export async function findPluginDeclarations(
     }
   }
   return declarations;
+}
+
+export async function assertConfigsWithoutPlugins(
+  engine: Engine,
+  root: string,
+  configs: readonly string[],
+): Promise<void> {
+  const declarations = await findPluginDeclarations(engine, root, configs);
+  if (declarations.length) {
+    const declared = declarations.some((config) => config.verified);
+    throw new BackendError(
+      "UNSUPPORTED_TARGET",
+      declared
+        ? "TypeScript language service plugins are declared"
+        : "TypeScript configuration could not be verified",
+      {
+        reason: declared ? "language_service_plugins" : "tsconfig_unverifiable",
+        configs: declarations,
+      },
+    );
+  }
+}
+
+export function equivalentConfig(expected: string, actual: string): boolean {
+  if (expected === actual) return true;
+  if (expected.toLowerCase() !== actual.toLowerCase()) return false;
+  try {
+    return realpathSync.native(expected) === realpathSync.native(actual);
+  } catch {
+    return false;
+  }
 }

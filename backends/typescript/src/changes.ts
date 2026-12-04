@@ -8,7 +8,7 @@ import {
   readFileSync,
   realpathSync,
 } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import type { server } from "typescript";
 import { isWithin } from "./engine.js";
 import { BackendError } from "./errors.js";
@@ -17,9 +17,26 @@ type Source = { text: string; bom: string; bytes: Buffer };
 type Location = server.protocol.Location;
 export type TextEdit = server.protocol.TextSpan & { newText: string };
 
-export function readSource(root: string, rel: string): Source {
+export function relativeEditPath(root: string, fileName: string): string {
+  const path = relative(root, fileName);
+  if (
+    !isAbsolute(fileName) ||
+    !path ||
+    path.startsWith("..") ||
+    isAbsolute(path) ||
+    path.split(sep).includes("node_modules")
+  ) {
+    throw new BackendError(
+      "UNSUPPORTED_TARGET",
+      "Edit would modify a file outside the project",
+      { reason: "outside_project", path: fileName },
+    );
+  }
+  return path;
+}
+
+function readBytes(root: string, rel: string): Buffer {
   const path = join(root, rel);
-  let bytes: Buffer;
   try {
     if (!isWithin(root, realpathSync(path)))
       throw new Error("Source is outside root");
@@ -31,7 +48,7 @@ export function readSource(root: string, rel: string): Source {
     try {
       if (!fstatSync(fd).isFile())
         throw new Error("Source is not a regular file");
-      bytes = readFileSync(fd);
+      return readFileSync(fd);
     } finally {
       closeSync(fd);
     }
@@ -45,6 +62,18 @@ export function readSource(root: string, rel: string): Source {
       },
     );
   }
+}
+
+export function hashFile(root: string, rel: string): string {
+  return baseHash(readBytes(root, rel));
+}
+
+export function baseHash(bytes: Buffer): string {
+  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+}
+
+export function readSource(root: string, rel: string): Source {
+  const bytes = readBytes(root, rel);
   try {
     const contents = new TextDecoder("utf-8", {
       fatal: true,
@@ -158,10 +187,7 @@ export class SourceFiles {
       const contents = applyEdits(file.text, editsForFile);
       if (contents === file.text) continue;
       edits.push({ path, new_content: file.bom + contents });
-      hashes.push([
-        path,
-        `sha256:${createHash("sha256").update(file.bytes).digest("hex")}`,
-      ]);
+      hashes.push([path, baseHash(file.bytes)]);
     }
     return { edits, base_hashes: Object.fromEntries(hashes) };
   }

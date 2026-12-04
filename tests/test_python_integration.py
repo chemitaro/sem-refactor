@@ -454,3 +454,58 @@ else:
         timeout=10,
     )
     assert runtime.returncode == 0, runtime.stderr
+
+
+@pytest.mark.parametrize(
+    ("case", "symbol", "module"),
+    [
+        ("first", "first", "moved"),
+        ("second", "second", "moved"),
+        ("third", "third", "moved"),
+        ("notes", "second", "notes"),
+    ],
+)
+def test_move_symbol_formats_python_through_cli_and_apply(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], case: str, symbol: str, module: str
+) -> None:
+    target, _ = _fixture(tmp_path, "move_symbol_layout")
+    before = _files(target)
+
+    status, preview = invoke(
+        capsys,
+        "move-symbol",
+        "--root",
+        str(target),
+        "--language",
+        "python",
+        "--from",
+        "src/app/util.py",
+        "--symbol",
+        symbol,
+        "--to",
+        f"src/app/{module}.py",
+        "--source-root",
+        "src",
+        "--json",
+    )
+
+    assert status == 0 and preview["ok"], preview
+    assert _files(target) == before
+    status, applied = invoke(
+        capsys, "apply", "--root", str(target), "--plan", preview["result"]["plan_id"], "--json"
+    )
+    assert status == 0 and applied["ok"], applied
+    expected = _files(FIXTURES / "move_symbol_layout" / f"expected_{case}")
+    assert expected
+    assert _files(target) == expected | {".gitignore": before[".gitignore"]}
+
+    subprocess.run(
+        [sys.executable, "-m", "compileall", "-q", "src"],
+        cwd=target,
+        env=os.environ | {"PYTHONPYCACHEPREFIX": str(tmp_path / "pycache")},
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+    assert _files(target) == expected | {".gitignore": before[".gitignore"]}

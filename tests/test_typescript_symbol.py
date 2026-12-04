@@ -317,6 +317,7 @@ def test_move_symbol_checks_ctime_after_planning(node_fixture: str, symbol_root:
     [
         ("new-file", "ENGINE_ERROR", {"reason": "unexpected_new_file", "path": "src/geometry.ts"}),
         ("incomplete-move", "ENGINE_ERROR", {"reason": "incomplete_move"}),
+        ("blank-line-only-move", "ENGINE_ERROR", {"reason": "incomplete_move"}),
         ("not-applicable", "UNSUPPORTED_TARGET", {"reason": "move_not_applicable"}),
     ],
 )

@@ -25,14 +25,30 @@ def resolved_parent(root: Path, rel: str) -> Path:
     return Path(os.path.realpath((root / rel).parent))
 
 
+def relative_within(path: Path, root: Path) -> Path | None:
+    if path.is_relative_to(root):
+        return path.relative_to(root)
+    if len(path.parts) < len(root.parts):
+        return None
+
+    # POSIX realpath resolves symlinks but can preserve a case alias on macOS.
+    prefix = Path(*path.parts[: len(root.parts)])
+    try:
+        if prefix.samefile(root):
+            return path.relative_to(prefix)
+    except OSError:
+        pass
+    return None
+
+
 def canonical_key(root_real: Path, rel: str, *, case_insensitive: bool | None = None) -> str:
     parent = resolved_parent(root_real, rel)
     if case_insensitive is None:
         case_insensitive = is_case_insensitive(root_real)
-    return fold_name(
-        (parent / Path(rel).name).relative_to(root_real).as_posix(),
-        case_insensitive=case_insensitive,
-    )
+    relative = relative_within(parent / Path(rel).name, root_real)
+    if relative is None:
+        raise ValueError(f"Path {rel!r} does not resolve inside root")
+    return fold_name(relative.as_posix(), case_insensitive=case_insensitive)
 
 
 def destination_exists(root: Path, rel: str, *, move_source: str | None = None) -> bool:
@@ -77,7 +93,10 @@ def sha256_of_file(root: Path, rel: str) -> str | None:
         if exc.errno in {errno.ENOENT, errno.ENOTDIR, errno.ELOOP, errno.EISDIR}:
             return None
         raise
-    with os.fdopen(fd, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
             return None
-        return "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            return "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
+    finally:
+        os.close(fd)

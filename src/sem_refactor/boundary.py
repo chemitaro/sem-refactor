@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from .errors import SemRefactorError
-from .fsrules import fold_name, resolved_parent
+from .fsrules import fold_name, relative_within, resolved_parent
 
 
 def resolve_root(root: str | os.PathLike[str]) -> Path:
@@ -79,11 +79,12 @@ def check_paths(
     for rel in paths:
         check_lexical_path(rel)
         parent = resolved_parent(root_real, rel)
-        if not parent.is_relative_to(root_real):
+        relative = relative_within(parent, root_real)
+        if relative is None:
             raise outside(rel, "outside_root")
-        if any(not parent.is_relative_to(top) for top in tops):
+        if any(relative_within(parent, top) is None for top in tops):
             raise outside(rel, "outside_worktree")
-        if _has_git(parent.relative_to(root_real).parts):
+        if _has_git(relative.parts):
             raise outside(rel, "git_directory")
         if rel in pre:
             try:

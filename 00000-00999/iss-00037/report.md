@@ -25,6 +25,8 @@ ID: "iss-00037"
 
 - S-05 `2da016695325dc2beae7083501fccad3294303f4`。Red: 偽バックエンドの TMPDIR と cwd が不一致、TypeScript のタイムアウト後に外部 TMPDIR が空にならず、CLI の SIGKILL テストで状態ディレクトリ下に一時領域が出現しなかった。Green: `CI=1 uv run pytest -q tests/test_typescript_timeout.py` は SIGKILL とタイムアウトを含む4件成功、`CI=1 uv run pytest -q tests/test_backend.py tests/test_docs.py` は84件成功。別の作業ディレクトリが保持されることも確認。指定9コマンドすべて成功。Python 1011件成功、3件スキップ、README E2E 1件成功。ログは `.workbench/implement/iss-00037/s-05.log`。
 
+- 最終 HEAD `2da016695325dc2beae7083501fccad3294303f4` で担当者指定の再実行を完了。Node 24.14.0 で `CI=1 uv run pytest` は1011件成功、3件スキップ。`SEM_REFACTOR_E2E=1 uv run pytest tests/e2e -v` は1件成功。ログは `.workbench/implement/iss-00037/final-pytest.log` と `final-e2e.log`。作業ツリーはクリーン。要件・設計と、S-01〜S-05 の status を除く計画がレビュー合格時の SHA-256 と一致。
+
 ## Residual Risks / Follow-ups
 
 ## レビュー記録

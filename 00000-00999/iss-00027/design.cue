@@ -46,7 +46,7 @@ design: {
 		title: "退避の置き方と読み戻しの検証、BACKUP_CORRUPT（apply.py、errors.py、docs）"
 		text: """
 			- 退避のディレクトリは今どおり `plans/<plan_id>/backup/<UTC の時刻>-<8桁の16進>/`。その下の `files/<n>` に、計画の前のパス（`plan.pre_paths` の順）の n 番目（0 から、10進）の内容を置く。`files/` の下にサブディレクトリを作らない。
-			- 退避のファイルは `apply._write_backup(ops, path, content)` が `os.open(path, O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW, 0o600)` で作って書く（書き込みは全部を書き切る）。
+			- 退避のファイルは `apply._write_backup(ops, path, content)` が `os.open(path, O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW, 0o600)` で作り、`os.write` の繰り返しで全部を書き切る。`FileOps` のメソッド（`write_all` など）は使わない（`FileOps` の呼び出しの回数を数える既存のテストと T-09・T-11 が、対象への書き込みだけを数えるため）。作成と書き込みの `OSError` は今どおり `_write_backup` の中で `STATE_DIR_UNWRITABLE` にする。
 			- `manifest.json` は `{"files": [{"path": <対象のパス>, "mode": <権限>, "sha256": <"sha256:" + 16進>, "file": "files/<n>"}, ...]}`（前のパスの順）。`sha256` は計画の `base_hashes` と同じ値。
 			- `BackupFile` に `hash` を足す。退避の読み込みは `apply._read_backup(path, expected_hash, root, git_tops) -> bytes` に集める: `state.check_state_dir` の後、`os.open(path, O_RDONLY|O_NOFOLLOW|O_NONBLOCK)`、`fstat` で通常のファイルを確かめ、全部を読み、`hash_bytes` を `expected_hash` と照らす。
 			  開けない（`OSError`）、通常のファイルでない、ハッシュが違う、のどれでも `SemRefactorError("BACKUP_CORRUPT", ..., details={"path": <対象のパス>, "backup": <退避のファイルの絶対パス>, "reason": "unreadable"|"not_regular"|"hash_mismatch"})`。
@@ -59,7 +59,7 @@ design: {
 			  4. 返す誤りの優先: `BACKUP_CORRUPT` ＞ `APPLY_FAILED_PARTIAL` ＞ 今どおりの素通し（`PLAN_STALE` など）＞ `APPLY_FAILED_ROLLED_BACK`。
 			- apply の前向きの経路（`move` が編集のない移動元の内容を退避から読む）で退避が壊れていたときは、その移動の書き込みの前に `BACKUP_CORRUPT` が起き、戻しに要る退避ではないので普通に戻り、`APPLY_FAILED_ROLLED_BACK`（`cause.code` が `BACKUP_CORRUPT`）になる。
 			- `docs/reference.md`: 誤りの表に `BACKUP_CORRUPT`（6、戻しに要る退避が読めない・ハッシュが違うので、戻しを止めて何も書かなかった。`error.details` の `backup_dir`・`unrestored` と Git の状態を確かめる）を足す。状態ディレクトリの節に、退避の場所（`plans/<plan_id>/backup/…/`）と `manifest.json` の鍵（`path`、`mode`、`sha256`、`file`）を書く。
-			- 既存のテストで `backup_dir / "files/<パス>"` を読む3つの確かめ（`test_rollback_leaves_changes_made_after_apply_writes` の2つと `test_rollback_continues_after_its_own_filesystem_failure` の1つ）は、`manifest.json` でパスから `file` を引いて読む形に書き換える（確かめる内容は同じ。F-02）。
+			- 既存のテストの書き換えはこの2種類だけ（F-02）: `backup_dir / "files/<パス>"` を読む3つの確かめ（`test_rollback_leaves_changes_made_after_apply_writes` の2つと `test_rollback_continues_after_its_own_filesystem_failure` の1つ）を、`manifest.json` でパスから `file` を引いて読む形にする（確かめる内容は同じ）。`tests/test_errors.py::test_error_table` の期待の表に `"BACKUP_CORRUPT": 6` を足す（足すだけ）。
 			- 継ぎ目: `_write_backup` と `_read_backup` は apply.py の関数で、テストは両方を包む偽物（退避の最後の名前を小文字に畳む）で、大文字小文字を区別しない状態ディレクトリを模す。退避の改ざんは、`state.mark_applied` を失敗させる注入の中で `manifest.json` から引いた退避のファイルを書き換えて起こす。
 			"""
 		satisfies: ["R-03", "F-01", "F-02"]
@@ -96,7 +96,7 @@ design: {
 			- `apply._backup`: 退避のディレクトリ（`<時刻>-<16進>`）の作成と代入を `defer_interrupt()` の中で行い、その後の全体を `try` で包む。失敗（`BaseException`）のときは、`state.check_state_dir` の後に `shutil.rmtree` でその退避のディレクトリを消し、`backup/` が空なら `rmdir` し（`OSError` は無視）、元の例外をそのまま上げる。成功した退避は今どおり残す（`details.backup_dir` が指す）。
 			- `backend.run_backend`（統括の回答 msg_58f80f5e68e6 で範囲に含めた部分だけ）: `work_dir` を `None` で始め、`try` の中で `defer_interrupt()` の中で `_make_work_directory` を呼んで代入し、`finally` の片付けは `work_dir` が `None` でないときだけ行う。`_make_work_directory` と run_backend のほかの行（時間制限、環境、HINTS）は変えない。
 			- `plans/`、`tmp/` の入れ物そのものは、ほかの実行と共有するので消さない。
-			- 継ぎ目: `pathlib.Path.mkdir`（計画のディレクトリ）と `state.make_state_directory`（退避と作業のディレクトリ）を包み、作った直後に `signal.raise_signal(signal.SIGINT)` を呼ぶ、または `apply._write_backup` に `OSError` を注入する。その後の `plans/`、`plans/<plan_id>/backup/`、`tmp/` の中身を観測する。
+			- 継ぎ目: `pathlib.Path.mkdir`（計画のディレクトリ）と `state.make_state_directory`（退避と作業のディレクトリ）を包み、作った直後に `signal.raise_signal(signal.SIGINT)` を呼ぶ、または `apply._write_backup` の2回目を、`state.state_unwritable(path, OSError(errno.EIO, ...))` を上げる偽物に替える（`_write_backup` が書き込みの失敗で上げる誤りと同じ）。その後の `plans/`、`plans/<plan_id>/backup/`、`tmp/` の中身を観測する。
 			"""
 		satisfies: ["R-02"]
 	}

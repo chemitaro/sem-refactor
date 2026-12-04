@@ -94,7 +94,7 @@ requirements: {
 	"R-05": {
 		title: "保存と前検証が、ハッシュを境界を確かめた親の記述子から読み、`plan.json` を非ブロック・通常ファイルとしてだけ開く（iss-00006 の強化 E1、E4）"
 		acceptance: [
-			"E1: `save_plan` と `apply` の前検証で、境界を確かめた後、ハッシュを読む前に、前パスの途中のディレクトリを `--root` の外の、同じ内容のファイルを持つディレクトリへのシンボリックリンクに置き換えると、外のファイルを読まずに `PATH_OUTSIDE_ROOT`（`details.reason` が `changed_during_apply`）で止まり、保存しない・対象に何も書かない",
+			"E1: `save_plan` と `apply` の前検証で、境界を確かめた後、ハッシュを読む前に、前パスの途中のディレクトリを `--root` の外の、同じ内容のファイルを持つディレクトリへのシンボリックリンクに置き換えると、外のファイルの内容でハッシュを一致させずに `PATH_OUTSIDE_ROOT`（`details.reason` が `outside_root` か `changed_during_apply`）で止まり、保存しない・対象に何も書かない（iss-00006 の読み方では、外のファイルの内容が同じなのでハッシュが一致して通ってしまう）",
 			"E4: `plan.json` が FIFO のとき、`apply` は待たずに（テストの時間切れの前に）`BACKEND_PROTOCOL_ERROR` で止まる。`plan.json` が、正しい内容のプランを指すシンボリックリンクのときも `BACKEND_PROTOCOL_ERROR` で止まり、対象に何も書かない",
 			"iss-00006 の既存のテスト（保存、境界、衝突、状態ディレクトリ、apply）が、要約の項目の追加に合わせた変更のほかは、そのまま通る",
 		]

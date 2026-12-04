@@ -7,8 +7,8 @@ goal: "Python のバックエンドが move-symbol（トップレベルのクラ
 // 各手順は TDD（tdd スキル）で、先にテストを書いて失敗を見てから実装する。各手順の終わりに、その時点の test_commands を通してコミットする。
 // 開始のコミットは 47eb796（main、iss-00009 のマージ）。
 steps: {
-	"S-01": {title: "move-symbol の要求の受け付け（D-02）、要求・パス・シンボルの規則と移動先の同名（D-03 の手順1〜10）、Rope の MoveGlobal による既存・新しいモジュールへの移動と Rope の import の形の設定（D-04。前処理と事後の検査はまだ呼ばない）、leftover_patterns（D-07）、共有の部品の公開（D-01 の movefile.py・symbols.py）。iss-00008 の T-01 の move-symbol の operation_not_implemented の場合を消す。確かめ: T-01〜T-05。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "R-02", "R-03", "R-05", "F-01", "F-02", "F-03", "F-05"], status: "doing", session: "impl"}
-	"S-02": {title: "前処理の書き換え（D-05）と、事後の検査と IMPORT_REMOVED の警告（D-06）を move-symbol の流れに入れる。確かめ: T-06〜T-08。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-02", "R-04", "F-03", "F-04"], status: "todo", after: ["S-01"], session: "impl"}
+	"S-01": {title: "move-symbol の要求の受け付け（D-02）、要求・パス・シンボルの規則と移動先の同名（D-03 の手順1〜10）、Rope の MoveGlobal による既存・新しいモジュールへの移動と Rope の import の形の設定（D-04。前処理と事後の検査はまだ呼ばない）、leftover_patterns（D-07）、共有の部品の公開（D-01 の movefile.py・symbols.py）。iss-00008 の T-01 の move-symbol の operation_not_implemented の場合を消す。確かめ: T-01〜T-05。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "R-02", "R-03", "R-05", "F-01", "F-02", "F-03", "F-05"], status: "done", session: "impl"}
+	"S-02": {title: "前処理の書き換え（D-05）と、事後の検査と IMPORT_REMOVED の警告（D-06）を move-symbol の流れに入れる。確かめ: T-06〜T-08。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-02", "R-04", "F-03", "F-04"], status: "doing", after: ["S-01"], session: "impl"}
 	"S-03": {title: "fixture（tests/fixtures/python/move_symbol と expected_<場合>）と統合核の CLI からの通しのテスト（D-08）、README の開発の節の追記（Python の move-symbol の対象と制限: トップレベルの名前1つ、既存・新しいモジュール、新しいディレクトリは作らない、__init__.py と .pyi は対象外、source folder とパッケージの連なりの制限、前処理が書き換える import の形、事後の検査で止まる場合、スター import・__all__・global で止まること、IMPORT_REMOVED の警告）。確かめ: T-09〜T-10。完了: test_commands が通り、全受け入れの条件にテストがある", realizes: ["R-02", "R-03", "R-04", "R-05", "R-06"], status: "todo", after: ["S-02"], session: "impl"}
 }
 

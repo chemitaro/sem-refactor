@@ -34,3 +34,12 @@ ID: "iss-00010"
   - `a.py` が `value = 1; keep = 2`、`b.py` が空の場合、`a.py` が空になり、`b.py` に両方の代入が入った。D-03 の手順6は `value` を認め、D-06 は選択されていない `keep` の移動を検出しない。対象を1つの名前に限る契約を守るには、同じ行の別文を分離して移すか、明示的に拒否する規則が必要。
   - 推奨は、移動先の該当 import の別名だけを AST で特定して影の前処理で除き、同じ行の別文と一緒に移動されうる定義は事前に診断して止めること。対応範囲とテストを正本で決め直してから再開する。
   - 開始コミットの基準検証では、`uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`git diff --check 47eb796` が終了コード0。`uv run pytest` は611件成功、2件失敗、59件スキップ。失敗は `test_backend_pipe_and_child_lifetime` の detached=True の2ケース、スキップは TypeScript テスト依存の未配置。サンドボックス外で同テストを単独実行すると、その2ケースは成功し、別の detached=False のケースが `BACKEND_TIMEOUT` で失敗した。
+
+- S-01 `d030d7713c255599738d20e8ad6945c5fd1d2b9d`。要求の受け付け、パスとシンボルの規則、Rope の定義移動、既存・新規モジュールの ChangePlan、旧修飾名を実装。T-01〜T-05 を検証した。元のソースは既存のディレクトリ記述子経由の読み取りを使い、列挙の判定はパスの綴りを含め影のファイル一覧と突き合わせる。Rope の import 設定は計算の間だけ変更する。
+  - 最初に新規モジュールへの移動の子プロセステストで `operation_not_implemented` を確認し、実装後に同テストが成功。追加で要求・パス・束縛・構文・エンジン例外・版・競合と、既存・新規へのクラス・関数・変数の移動を検証した。
+  - `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 47eb796` はすべて終了コード0。pytest は689件成功、既存の TypeScript 依存未配置により59件スキップ、既存の Rope 非推奨警告2件。開始時に失敗した子プロセス寿命のテストは今回成功した。
+  - S-01 は `doing`。Rope 1.16.0 の追加制約について判断待ち。`uv run python -IB .workbench/implement/iss-00010/rope-nfkc-repro.py` で、移動元が `ｖａｌｕｅ = 1`、`def ｖａｌｕｅ(): ...`、`class Ｖａｌｕｅ: ...` のとき、AST で束縛を正規形の名前として解決できても Rope がそれぞれ `RefactoringError` または `MismatchedTokenError` を返すことを再現した。応答は `ENGINE_ERROR` でプランはない。正規形のソースに等価な要求名、および正規形の非 ASCII 名 `café` は成功した。F-05 のエンジン制約として適用範囲を明記する案を推奨する。
+
+- S-01 完了 `0d644d0eb8d34a46aae2ce22125b2f83153a9fc4`（実装コミット `d030d7713c255599738d20e8ad6945c5fd1d2b9d`）。逸脱と判断。タスク担当は、ソース上の宣言名の綴りが NFKC 正規形と異なる場合の Rope の失敗を既存の F-05 の解釈として扱うと判断した。仕様の意味と固定のハッシュは維持する。再現は `.workbench/implement/iss-00010/rope-nfkc-repro.py`。Rope 1.16.0 の変数の `RefactoringError`、関数とクラスの `MismatchedTokenError` を、いずれも `ENGINE_ERROR`、部分プランなし、対象変更なし、影なしの回帰テストで固定した。
+  - `uv run pytest -q tests/test_python_move_symbol.py -k non_nfkc` は Python 3.15.2 で3件成功。Python 3.11.10 と 3.14.10 の隔離環境（`uv run --isolated --locked --no-python-downloads --python <版>`）でも同じ選択が各3件成功。
+  - `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 47eb796` が終了コード0。pytest は692件成功、59件スキップ、既存の Rope 非推奨警告2件。開始時に失敗した子プロセス寿命のテストは今回成功した。

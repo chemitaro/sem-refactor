@@ -21,6 +21,7 @@ import { assertDestinationParents } from "./paths.js";
 import { describe, isIdentifier, select } from "./rename.js";
 import type { RequestFor } from "./request.js";
 import { assertConfigsWithoutPlugins, equivalentConfig } from "./tsconfig.js";
+import { verifyRemainingReferences } from "./verifyreferences.js";
 
 export function validateMoveSymbol(
   root: string,
@@ -165,6 +166,51 @@ export function rejectDefaultExport(head: string): void {
 }
 
 type MoveReference = server.protocol.TextSpan & { path: string; file: string };
+type ReferenceCandidate = server.protocol.ReferencesResponseItem;
+
+function overlaps(
+  change: server.protocol.TextSpan,
+  span: server.protocol.TextSpan,
+): boolean {
+  return (
+    compare(change.start, change.end) < 0 &&
+    compare(change.start, span.end) < 0 &&
+    compare(span.start, change.end) < 0
+  );
+}
+
+function remainingReferenceFiles(
+  root: string,
+  sources: SourceFiles,
+  candidates: readonly ReferenceCandidate[],
+  files: readonly server.protocol.FileCodeEdits[],
+): string[] {
+  const remaining = new Set<string>();
+  for (const { file, contextStart, contextEnd } of candidates) {
+    if (remaining.has(file)) continue;
+    const changes = files
+      .filter(({ fileName }) => equivalentConfig(file, fileName))
+      .flatMap(({ textChanges }) => textChanges);
+    if (changes.length === 0) {
+      remaining.add(file);
+      continue;
+    }
+    if (!contextStart || !contextEnd) continue;
+    const { text } = sources.read(relativeEditPath(root, file));
+    const declaration = withoutComments(
+      text.slice(toOffset(text, contextStart), toOffset(text, contextEnd)),
+    ).trimStart();
+    if (
+      /^(?:import|export)\b/.test(declaration) &&
+      !changes.some((change) =>
+        overlaps(change, { start: contextStart, end: contextEnd }),
+      )
+    ) {
+      remaining.add(file);
+    }
+  }
+  return [...remaining].sort();
+}
 
 function verifyUpdatedReferences(
   references: readonly MoveReference[],
@@ -174,12 +220,7 @@ function verifyUpdatedReferences(
     const updated = files.some(
       ({ fileName, textChanges }) =>
         equivalentConfig(ref.file, fileName) &&
-        textChanges.some(
-          (change) =>
-            compare(change.start, change.end) < 0 &&
-            compare(change.start, ref.end) < 0 &&
-            compare(ref.start, change.end) < 0,
-        ),
+        textChanges.some((change) => overlaps(change, ref)),
     );
     if (!updated) {
       throw new BackendError(
@@ -234,7 +275,7 @@ export async function moveSymbol({
   );
   await assertConfigsWithoutPlugins(engine, root, configs);
 
-  const plan = await withContextDirectory(root, async (tempDir) => {
+  const result = await withContextDirectory(root, async (tempDir) => {
     const contexts = [];
     for (const [index, tsconfig] of selected.entries()) {
       contexts.push(
@@ -243,6 +284,7 @@ export async function moveSymbol({
     }
     const sources = new SourceFiles(root);
     const references = new Map<string, MoveReference[]>();
+    const candidates = new Map<string, ReferenceCandidate[]>();
     let containsSource = false;
     const results = await runInContexts(
       engine,
@@ -341,14 +383,18 @@ export async function moveSymbol({
             { reason: "protocol" },
           );
         }
+        const contextCandidates = refs.filter(
+          (ref) =>
+            !equivalentConfig(file, ref.file) &&
+            !equivalentConfig(target, ref.file),
+        );
+        candidates.set(context.tsconfig, contextCandidates);
         const contextReferences: MoveReference[] = [];
-        for (const ref of refs) {
+        for (const ref of contextCandidates) {
           if (
             ref.isDefinition !== false ||
             !ref.contextStart ||
-            !ref.contextEnd ||
-            equivalentConfig(file, ref.file) ||
-            equivalentConfig(target, ref.file)
+            !ref.contextEnd
           )
             continue;
           const path = relativeEditPath(root, ref.file);
@@ -436,17 +482,76 @@ export async function moveSymbol({
         },
       );
     }
+    let barrelError: BackendError | undefined;
+    const unverifiedPaths = new Set<string>();
+    if (changes.conflicts.length === 0) {
+      const contents = new Map(
+        changes.edits.map(({ path, new_content }) => [
+          join(root, path),
+          new_content,
+        ]),
+      );
+      for (const { path, content } of changes.creates)
+        contents.set(join(root, path), content);
+      for (const [index, { tsconfig, files }] of results.entries()) {
+        const remaining = remainingReferenceFiles(
+          root,
+          sources,
+          candidates.get(tsconfig) ?? [],
+          files,
+        );
+        if (remaining.length === 0) continue;
+        const verification = await verifyRemainingReferences(
+          engine,
+          root,
+          contexts[index],
+          remaining,
+          contents,
+          changes.creates.length > 0,
+        );
+        if (verification.status === "broken") {
+          const { file, diagnostic } = verification;
+          barrelError = new BackendError(
+            "MOVE_BREAKS_BARREL",
+            "The move introduces a TypeScript error in a remaining reference",
+            {
+              path: relativeEditPath(root, file),
+              line: diagnostic.start.line,
+              code: diagnostic.code,
+              message: diagnostic.text,
+              tsconfig,
+            },
+          );
+          break;
+        }
+        if (verification.status === "unverified") {
+          for (const file of remaining)
+            unverifiedPaths.add(relativeEditPath(root, file));
+        }
+      }
+    }
     return {
-      ...changes,
-      moves: [],
-      deletes: [],
-      warnings: existing
-        ? warnings
-        : [...warnings, ...contexts.flatMap((context) => context.warnings)],
-      leftover_patterns: [],
-      engine: { name: "tsserver", version: engine.version },
+      plan: {
+        ...changes,
+        moves: [],
+        deletes: [],
+        warnings: [
+          ...warnings,
+          ...(existing ? [] : contexts.flatMap((context) => context.warnings)),
+          ...Array.from(unverifiedPaths, (path) => ({
+            code: "BARREL_NOT_VERIFIED",
+            message: `TypeScript could not verify remaining references in ${path}`,
+            path,
+          })),
+        ],
+        leftover_patterns: [],
+        engine: { name: "tsserver", version: engine.version },
+      },
+      barrelError,
     };
   });
+  const { plan, barrelError } = result;
   assertUnchanged(root, Object.keys(plan.base_hashes), startedAtNs);
+  if (barrelError) throw barrelError;
   return plan;
 }

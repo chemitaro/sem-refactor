@@ -25,6 +25,36 @@ BACKEND_SLEEP_SECONDS = 20
 CHILD_EXIT_WAIT_SECONDS = 4
 
 
+@pytest.mark.parametrize("timeout", [2.0, 1e308])
+def test_backend_passes_remaining_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, timeout: float
+) -> None:
+    root = (tmp_path / "target").resolve()
+    root.mkdir()
+    fake_dir = tmp_path / "fake"
+    command = command_for(
+        fake_dir,
+        response={"protocol": PROTOCOL, "ok": True, "checks": []},
+        timeout_limit_ms=int(timeout) * 1000,
+    )
+    monkeypatch.setitem(backend.LAUNCHERS, "python", lambda: command)
+    monkeypatch.setenv("SEM_REFACTOR_BACKEND_TIMEOUT_MS", "999999")
+
+    backend.run_backend(
+        language="python",
+        operation="doctor",
+        root_real=root,
+        git_tops=(),
+        args={},
+        options={},
+        state_dir=tmp_path / "state",
+        timeout=timeout,
+    )
+
+    seen = json.loads((fake_dir / "observation.json").read_bytes())
+    assert seen["timeout_in_range"] is True
+
+
 @pytest.mark.parametrize(
     ("language", "operation", "args", "options"),
     [
@@ -423,6 +453,7 @@ def test_keyboard_interrupt_before_popen_returns_reaps_backend(
         stdout: int,
         stderr: int,
         cwd: Path,
+        env: Mapping[str, str],
         start_new_session: bool,
     ) -> subprocess.Popen[bytes]:
         nonlocal process
@@ -432,6 +463,7 @@ def test_keyboard_interrupt_before_popen_returns_reaps_backend(
             stdout=stdout,
             stderr=stderr,
             cwd=cwd,
+            env=env,
             start_new_session=start_new_session,
         )
         os.kill(os.getpid(), signal.SIGINT)

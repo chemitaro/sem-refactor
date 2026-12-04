@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { backendTimeoutEnv } from "./deadline.js";
 import { BackendError } from "./errors.js";
 
 export interface Engine {
@@ -21,7 +22,9 @@ export function isWithin(root: string, path: string): boolean {
 
 export function engineEnvironment(): NodeJS.ProcessEnv {
   return Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.startsWith("TSS_")),
+    Object.entries(process.env).filter(
+      ([name]) => !name.startsWith("TSS_") && name !== backendTimeoutEnv,
+    ),
   );
 }
 

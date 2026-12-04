@@ -38,9 +38,9 @@ def symbol_root(
     return root
 
 
-def assert_tsservers_stopped(marker: Path) -> None:
+def assert_tsservers_stopped(marker: Path, *, expected_count: int = 2) -> None:
     processes = [json.loads(line) for line in marker.read_text(encoding="utf-8").splitlines()]
-    assert len(processes) == 2
+    assert len(processes) == expected_count
     for process in processes:
         with pytest.raises(ProcessLookupError):
             os.kill(process["pid"], 0)
@@ -485,13 +485,14 @@ def test_move_symbol_preview_apply_and_typecheck(
     preview = reply["result"]
     assert tree_snapshot(symbol_root) == before
     assert not list((tmp_path / "temp").glob("sem-refactor-ts-*"))
-    assert_tsservers_stopped(marker)
+    assert_tsservers_stopped(marker, expected_count=4)
 
     plan_id = preview["plan_id"]
     plan = saved_plan(tmp_path, plan_id)
     assert plan["engine"] == {"name": "tsserver", "version": version}
     assert plan["leftover_patterns"] == []
     assert not any(warning["code"] == "LEFTOVER_REFERENCE" for warning in preview["warnings"])
+    assert not any(warning["code"] == "BARREL_NOT_VERIFIED" for warning in preview["warnings"])
     assert plan["moves"] == plan["deletes"] == []
     assert plan["conflicts"] == []
     assert plan["creates"] == (

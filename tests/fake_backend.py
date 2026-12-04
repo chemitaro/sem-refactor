@@ -42,9 +42,13 @@ def command_for(directory: Path, **settings: object) -> list[str]:
 def main() -> None:
     script = json.loads(Path(sys.argv[1]).read_bytes())
     request = json.load(sys.stdin)
-    Path(script["observation"]).write_text(
-        json.dumps({"cwd": os.getcwd(), "pid": os.getpid(), "request": request}), encoding="utf-8"
-    )
+    observation = {"cwd": os.getcwd(), "pid": os.getpid(), "request": request}
+    if "timeout_limit_ms" in script:
+        timeout = os.environ.get("SEM_REFACTOR_BACKEND_TIMEOUT_MS", "")
+        observation["timeout_in_range"] = (
+            timeout.isdecimal() and 0 < int(timeout) <= script["timeout_limit_ms"]
+        )
+    Path(script["observation"]).write_text(json.dumps(observation), encoding="utf-8")
     child = script.get("child")
     if child:
         subprocess.Popen(

@@ -11,6 +11,7 @@ ERROR_EXIT_CODES: Mapping[str, int] = MappingProxyType(
         "SYMBOL_AMBIGUOUS": 3,
         "DESTINATION_EXISTS": 3,
         "NAME_CONFLICT": 3,
+        "MOVE_BREAKS_BARREL": 3,
         "UNSUPPORTED_SYNTAX": 3,
         "UNSUPPORTED_TARGET": 3,
         "INVALID_REQUEST": 3,

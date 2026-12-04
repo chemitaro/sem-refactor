@@ -1,48 +1,64 @@
 package spec
 
-// 要件（Epic）。型 specdock/v1。書き方は spec-dock/docs/authoring/ のガイドにある。
-// 文章の項目には Markdown を書いてよい。型にない項目は、必要に応じて足してよい。
+// 要件（Epic）。配布。init-00001 から R-01（端から端の確認）、R-06、R-07 を任された。
 
-// 型の版。消さない。
 schema: "specdock/v1"
 
-// 保証レベル（light、standard、strict、critical）と、その理由。
-// 失敗したときの影響と回復の難しさで選ぶ（工数や作業の難しさでは選ばない）。
-// 具体化や作業の途中で、上げても下げてもよい。正本はここだけで、ほかの場所に写さない。
 assurance: {
 	level:  "standard"
 	reason: "利用者の .agents/skills へ書き込むが、既存の変更を上書きせず止まり、再導入やファイル削除で戻せる"
 }
 
-// 目的と背景（任意）。
-// purpose:    "この Epic が実現する価値"
-// background: "解く問題と、関係者"
+purpose: "利用者とエージェントが、CLI と同梱の Skill を導入し、文書の手順だけで最初のリファクタリングまで進められる。"
 
-// 対象と対象外（任意）。
-// includes: ["..."]
-// excludes: ["..."]
+includes: [
+	"`skills/semantic-refactoring/SKILL.md` と `skills/semantic-refactoring/scripts/sem-refactor`（薄いラッパー）",
+	"`sem-refactor install-skill`（Skill をパッケージ内から `.agents/skills/` へ導入・更新）",
+	"README と導入文書、外部インストールからの端から端のスモークテスト",
+]
 
-// 観測できる要件。番号（R-01、R-02、…）をキーにする。
-// title は必須。acceptance（観測できる受け入れの条件）は standard 以上で必須。
+excludes: [
+	"`.claude/skills` へのリンクの自動作成（文書で案内する）",
+	"PyPI への公開",
+]
+
 requirements: {
-	// "R-01": {
-	// 	title: "利用者が〜できる"
-	// 	text:  "詳しい説明"
-	// 	acceptance: ["〜が観測できる"]
-	// }
+	"R-01": {
+		title: "同梱の Skill が、エージェントに安全な手順を指示する"
+		text:  "Skill は短く保ち、いつ使うか、プレビュー → 要約の確認 → `apply` → 対象の検証 → `rg` で旧パスの確認、の順、拒否と警告の読み方、静的解析の死角（handoff 4）を書く。"
+		acceptance: [
+			"`SKILL.md` に、frontmatter（`name`、`description`）と上の手順がある",
+			"ラッパー `scripts/sem-refactor` は、PATH 上の `sem-refactor` に引数をそのまま渡し、見つからなければ導入の方法を標準エラーに出して終了コード 127 で終わる",
+		]
+	}
+	"R-02": {
+		title: "`install-skill` が、Skill を `.agents/skills/semantic-refactoring/` に導入・更新する"
+		text:  "既定の置き場は `~/.agents/skills/`、`--target <dir>` で `<dir>/semantic-refactoring/` に置く（例: ワークスペースの `.agents/skills`）。"
+		acceptance: [
+			"初めての導入でファイルが置かれ、置いたファイルのハッシュの記録（`.sem-refactor-skill.json`）が残る",
+			"同じ版の再導入は何も変えず、新しい版は記録と一致するファイルだけを更新する",
+			"`--dry-run` は何も書かずに、作る・更新する・そのままのファイルの一覧を返す",
+		]
+	}
+	"R-03": {
+		title: "README と導入文書で、導入から最初のリファクタリングまでを再現できる"
+		acceptance: [
+			"README に、`uv tool install git+https://github.com/chemitaro/sem-refactor`、`install-skill`、`doctor`、Python と TypeScript のプレビューと `apply` の例、Claude Code で Skill を読ませるリンクの作り方、既知の死角がある",
+		]
+	}
+	"R-04": {
+		title: "外部インストールした CLI で、両言語の操作を端から端まで確かめる"
+		acceptance: [
+			"CI で、ビルドした wheel を一時の `uv tool` 環境に入れ、Python と TypeScript の fixture を写した Git リポジトリで、プレビュー、`apply`、対象の検証、`git status --porcelain --ignored` の非汚染の確認が通る",
+		]
+	}
 }
 
-// 失敗・境界の条件。番号（F-01、…）をキーにする。
-// title は必須。impact（起きたときの影響）と recovery（回復のしかた）は strict 以上で必須。
 failures: {
-	// "F-01": {
-	// 	title:    "〜のときは、何も書かずに止まる"
-	// 	impact:   "〜"
-	// 	recovery: "〜"
-	// }
+	"F-01": {
+		title: "導入先に、記録と違う（利用者が変えた）ファイルや記録のないファイルがあるときは、何も書かずに止まり、`--force` を求める"
+	}
+	"F-02": {
+		title: "導入先がシンボリックリンクで外を指すなど、書けない・安全でないときは止まる"
+	}
 }
-
-// 制約・前提、合意した判断、未解決事項（任意）。
-// constraints: ["..."]
-// decisions: ["..."]
-// questions: ["..."]

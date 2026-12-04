@@ -9,52 +9,39 @@
 <!-- ▼ 説明資料の本文（Markdown）。編集するのはこのブロックだけです。 -->
 <script type="text/markdown" id="ds-source">
 ---
-title: この Scope の説明資料（題名を書き換えます）
-lead: この資料で理解できることを、初めて読む人にも分かるように1〜2文で書きます。
+title: Python バックエンド（epic-00003）
+lead: Rope を対象の外から使い、import と参照を含む Python の3操作を ChangePlan にする。
 category: 説明資料
-audience: 本日チームに加わった新メンバー
-status: 下書き
+audience: Python バックエンドを実装する開発者
+status: 確定（Epic の計画）
 ---
-
-<!-- spec-dock:explanation-skeleton -->
-<!-- 雛形から書き換えたら、上の印の行を消します。印が残っていると、検査は「雛形のまま」と判定します。 -->
 
 ## この資料で分かること
 
 :::summary
-- 読み終えたときに理解できていることを、1文ずつ書きます。
-- 背景、仕組み、失敗時の動き、確認方法のうち、特に伝えたい点を選びます。
-- 短い Scope なら、1〜2項目でかまいません。
+- 対象を汚さずに Rope の Project を開く方法。
+- 3つの操作と、Rope の部品の対応。
+- 進める順序と、確かめるべき危うい点。
 :::
 
-## 背景と目的
+## 対象を汚さない開き方
 
-なぜこの Scope に取り組むのか、どの問題を解決するのかを具体的に説明します。
+- `Project(root, ropefolder=None, ...)` で `.ropeproject/` を作らない。
+- 対象の `.venv` の `site-packages` を `python_path` に読ませる。対象のインタープリターもコードも実行しない。
+- 動的な解析と objectdb の保存を切る。
+- Rope の Change は適用せず、ChangePlan（`edits` は全文、`moves`、`creates`、`deletes`、`base_hashes`）に変える。
 
-## 全体の構成
+## 操作の対応
 
-構成要素の役割と関係を説明します。図は、理解を大きく助ける場合だけ入れます。
+| 操作 | Rope | 注意 |
+|---|---|---|
+| rename-symbol | `Rename` | `Name` / `Class.member` を `ast` で位置にする。曖昧なら止まる |
+| move-file | `MoveModule`（＋改名は `Rename`） | 移動先の `__init__.py` がなければ作る |
+| move-symbol | `create_move`（`MoveGlobal`） | 移動先が無いときに対象へ書かずに計算する方法を iss-00010 で確かめる |
 
-```plantuml id=overview
-@startuml
-title 全体の構成
-top to bottom direction
-actor "利用者" as User
-component "説明対象の仕組み" as System
-database "データ" as Data
-User -> System : 操作する
-System -> Data : 読み書きする
-System --> User : 結果を返す
-@enduml
-```
+## 進め方
 
-## 確認方法
-
-読者が手元で確かめられる手順を書きます。
-
-```sh
-spec-dock active show --json
-```
+iss-00008（土台と rename-symbol、doctor）→ iss-00009（move-file）→ iss-00010（move-symbol）。同じファイルを触るので順に進める。
 </script>
 <script src="../../../design-system/ds.js"></script>
 </head>

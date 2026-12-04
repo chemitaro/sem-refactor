@@ -1,33 +1,28 @@
 package spec
 
-// 計画（Epic）。型 specdock/v1。
-// Epic の計画は、子の Scope への切り分けを持つ。実装の手順とテストは子の Scope が持つので、
-// steps と tests は書かない。
+// 計画（Epic）。同じバックエンドのファイルを触るので、Issue は順に進める。epic-00003 とは並行に進める。
 
-// 目標（任意）。
-// goal: "..."
+goal: "対象の tsserver による TypeScript の3操作を、fixture で固定して揃える。"
 
-// 子の Scope への切り分け。子の ID（iss-00001 など）をキーにする。covers（子に任せる要件・失敗の条件の番号）が必須。
-// すべての要件を、いずれかの子に任せる。standard 以上では、それが「確かめるテストがある」にも当たり、
-// strict 以上では、すべての失敗の条件を任せ、どの子にも、任せる番号を書く。
-// 子の題名は GitHub に、子の保証レベルは子の requirement.cue にあるので、ここには書かない。
 slices: {
-	// "iss-00001": {
-	// 	covers: ["R-01", "F-01"]
-	// 	text:   "この Issue に任せること"
-	// 	after: ["iss-00002"]
-	// 	session: "coord"
-	// }
+	"iss-00011": {
+		covers: ["R-01", "R-02", "R-05", "R-06", "F-01", "F-02", "F-04"]
+		text:   "`backends/typescript/` の土台とビルド・CI（D-01）、tsserver の解決と対話（D-02）、編集の変換（D-03）、rename-symbol、TypeScript の doctor、fixture の土台（D-06）。"
+	}
+	"iss-00012": {
+		covers: ["R-03", "R-06", "F-03"]
+		text:   "move-file（ファイル、ディレクトリ、パス別名、複数の tsconfig、barrel）。"
+		after: ["iss-00011"]
+	}
+	"iss-00013": {
+		covers: ["R-04", "R-06", "F-02"]
+		text:   "move-symbol（`Move to file`、新しいファイルへの移動）。"
+		after: ["iss-00012"]
+	}
 }
 
-// 検証のしかた、戻し方、終わりの条件（任意）。critical では、切り分けがあれば rollback が要る。
-// verification: "..."
-// rollback:     "..."
-// exit:         "..."
+verification: "各 Issue の fixture テストで、プレビュー → `apply` → 期待のソースとの一致と fixture の `tsc --noEmit` → 対象に新しいファイルが増えていないこと、を確かめる。"
 
-// 実行の割り当て（任意）。切り分けの session は、ここのセッションの名前を指す。
-// レビューの after は、どの切り分けの後かを指す。モデルと推論の名前は、どんな文字列でもよい。
-// execution: {
-// 	sessions: coord: {task: "統括", model: "...", effort: "...", rationale: "..."}
-// 	reviews: gate: {role: "最終の確かめ", after: "iss-00001", model: "...", effort: "..."}
-// }
+rollback: "各 Issue の PR を revert する。"
+
+exit: "iss-00011 から iss-00013 が完了し、Initiative R-03 の受け入れの fixture がすべて通っている。"

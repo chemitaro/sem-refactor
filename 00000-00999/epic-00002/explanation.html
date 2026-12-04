@@ -9,52 +9,54 @@
 <!-- ▼ 説明資料の本文（Markdown）。編集するのはこのブロックだけです。 -->
 <script type="text/markdown" id="ds-source">
 ---
-title: この Scope の説明資料（題名を書き換えます）
-lead: この資料で理解できることを、初めて読む人にも分かるように1〜2文で書きます。
+title: 統合安全核と横断契約（epic-00002）
+lead: すべての言語のプランが通る、検証・保存・適用の1本の経路と、バックエンドとの JSON 契約を定める。
 category: 説明資料
-audience: 本日チームに加わった新メンバー
-status: 下書き
+audience: バックエンドと統合核を実装する開発者
+status: 確定（Epic の計画）
 ---
-
-<!-- spec-dock:explanation-skeleton -->
-<!-- 雛形から書き換えたら、上の印の行を消します。印が残っていると、検査は「雛形のまま」と判定します。 -->
 
 ## この資料で分かること
 
 :::summary
-- 読み終えたときに理解できていることを、1文ずつ書きます。
-- 背景、仕組み、失敗時の動き、確認方法のうち、特に伝えたい点を選びます。
-- 短い Scope なら、1〜2項目でかまいません。
+- CLI の出力の形と終了コード。
+- ChangePlan（`sem-refactor.changeplan/v1`）とバックエンド呼び出し（`sem-refactor.backend/v1`）の契約。
+- `apply` がどの順で何を確かめ、失敗したときにどう戻すか。
 :::
 
-## 背景と目的
+## プレビューから適用まで
 
-なぜこの Scope に取り組むのか、どの問題を解決するのかを具体的に説明します。
-
-## 全体の構成
-
-構成要素の役割と関係を説明します。図は、理解を大きく助ける場合だけ入れます。
-
-```plantuml id=overview
+```plantuml id=flow
 @startuml
-title 全体の構成
-top to bottom direction
-actor "利用者" as User
-component "説明対象の仕組み" as System
-database "データ" as Data
-User -> System : 操作する
-System -> Data : 読み書きする
-System --> User : 結果を返す
+actor Agent
+participant "CLI" as C
+participant "Backend" as B
+database "plans/<plan_id>" as P
+Agent -> C : move-file --root R --from a --to b
+C -> B : stdin: 要求 JSON
+B --> C : stdout: ChangePlan
+C -> C : 形・境界・base_hashes を検証
+C -> P : plan.json + diff.patch
+C --> Agent : 要約 JSON (plan_id, 件数, warnings, conflicts, diff_path)
+Agent -> C : apply --root R --plan <id>
+C -> C : ハッシュ・境界・衝突を再検証
+C -> P : 元の内容を backup/ へ退避
+C -> C : 編集 → 移動 → 作成 → 削除
+C --> Agent : 結果（失敗なら退避から戻す）
 @enduml
 ```
 
-## 確認方法
+## 契約の要点
 
-読者が手元で確かめられる手順を書きます。
+- 出力は常に1つの JSON（`schema`、`command`、`ok`、`result`、`error`）。終了コード: 0 成功、2 引数、3 安全のための拒否、4 環境・エンジン、5 適用失敗（戻した）、6 適用失敗（戻せないファイルあり）。
+- ChangePlan のパスは `--root` からの相対。`edits` と `moves.from` と `deletes` は **適用前** のパスを指し、編集を当ててから移動する。
+- `base_hashes` はバックエンドが読んだ時点の SHA-256。保存の直後と `apply` の直前に再計算して照合する。
+- 状態ディレクトリは `$SEM_REFACTOR_STATE_DIR` → `$XDG_STATE_HOME/sem-refactor` → `~/.local/state/sem-refactor`。対象の中なら止まる。
 
-```sh
-spec-dock active show --json
-```
+## Issue の分担
+
+- **iss-00006**: 骨格と品質ゲート、封筒と終了コード、ChangePlan と境界の検証、保存、`apply`。
+- **iss-00007**: 子プロセス呼び出しと言語の振り分け、プレビューの要約と diff、旧パスの残りの検出、`doctor` の枠組み。偽のバックエンドで端から端まで確かめる。
 </script>
 <script src="../../../design-system/ds.js"></script>
 </head>

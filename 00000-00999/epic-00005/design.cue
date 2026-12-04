@@ -1,23 +1,30 @@
 package spec
 
-// 設計（Epic）。型 specdock/v1。
+// 設計（Epic）。
 
-// 設計目標、今の状態と、この Epic の後の状態（任意）。
-// goals: ["..."]
-// current: "..."
-// target:  "..."
-
-// 設計の単位（責務、interface、data など）。番号（D-01、…）をキーにする。
-// title と satisfies（満たす要件・失敗の条件の番号）が必須。
-// standard 以上では、すべての要件に、それを満たす設計が要る。
 design: {
-	// "D-01": {
-	// 	title:     "〜の部品"
-	// 	text:      "責務と interface"
-	// 	satisfies: ["R-01"]
-	// }
+	"D-01": {
+		title: "Skill の正本と同梱"
+		text:  "正本はリポジトリの `skills/semantic-refactoring/`。hatchling の `force-include` で wheel の `sem_refactor/_skill/semantic-refactoring/` に入れ、`importlib.resources` で読む。ソースの木からの実行（`uv run`）でも同じ部品で読めるようにする。"
+		satisfies: ["R-01", "R-02"]
+	}
+	"D-02": {
+		title: "インストーラー（`src/sem_refactor/skill_installer.py`）"
+		text: """
+			導入先 `<target>/semantic-refactoring/` の各ファイルを、記録 `.sem-refactor-skill.json`（`version`、`files: {path: sha256}`）と比べ、
+			作る・更新する・そのまま・衝突（F-01）に分ける。衝突がなければ一時ファイルと `os.replace` で書き、ラッパーに実行ビットを付け、記録を更新する。
+			出力は epic-00002 の CLI の封筒（R-01）で、終了コードも共通。
+			"""
+		satisfies: ["R-02", "F-01", "F-02"]
+	}
+	"D-03": {
+		title: "端から端の確認"
+		text:  "`tests/e2e/`（既定では飛ばし、CI の専用のジョブで動かす）。wheel を作り、`UV_TOOL_DIR` と `UV_TOOL_BIN_DIR` を一時の場所にして入れ、fixture を `git init` したコピーで3操作を行う。"
+		satisfies: ["R-04"]
+	}
+	"D-04": {
+		title: "文書"
+		text:  "README（概要、導入、最初の例、安全の保証、死角、開発）と、`docs/` の詳しい参照（コマンド、JSON の形、終了コード）。"
+		satisfies: ["R-03"]
+	}
 }
-
-// 移行・互換性、リスク（任意）。
-// compatibility: "..."
-// risks: ["..."]

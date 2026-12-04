@@ -1,6 +1,8 @@
 import json
+import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -329,3 +331,126 @@ def test_package_move_through_cli_and_apply(
         for warning in warnings
         if warning["code"] == "IGNORED_FILES_NOT_MOVED"
     ] == [("src/pkg/sub", f"1 file(s) under src/pkg/sub are not moved (e.g. {ignored})")]
+
+
+@pytest.mark.parametrize(
+    ("case", "symbol", "module"),
+    [
+        ("class_existing", "Widget", "helpers"),
+        ("class_new", "Widget", "widgets"),
+        ("function_new", "build", "builders"),
+        ("variable_existing", "LIMIT", "helpers"),
+        ("variable_new", "LIMIT", "settings"),
+    ],
+)
+def test_move_symbol_through_cli_and_apply(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], case: str, symbol: str, module: str
+) -> None:
+    target, _ = _fixture(tmp_path, "move_symbol")
+    before = _files(target)
+    status, envelope = invoke(
+        capsys,
+        "move-symbol",
+        "--root",
+        str(target),
+        "--language",
+        "python",
+        "--from",
+        "src/pkg/models.py",
+        "--symbol",
+        symbol,
+        "--to",
+        f"src/pkg/{module}.py",
+        "--source-root",
+        "src",
+        "--python-venv",
+        ".venv",
+        "--json",
+    )
+    assert status == 0 and envelope["ok"], envelope
+    assert _files(target) == before
+    result = envelope["result"]
+    assert [
+        (warning["path"], warning["line"], warning["pattern"])
+        for warning in result["warnings"]
+        if warning["code"] == "LEFTOVER_REFERENCE"
+    ] == ([("src/pkg/dynamic_refs.py", 5, "pkg.models.Widget")] if symbol == "Widget" else [])
+    assert [
+        (warning["path"], warning["message"])
+        for warning in result["warnings"]
+        if warning["code"] == "IMPORT_REMOVED"
+    ] == [("src/pkg/models.py", "Rope removed the unused import of math from src/pkg/models.py")]
+
+    status, applied = invoke(
+        capsys, "apply", "--root", str(target), "--plan", result["plan_id"], "--json"
+    )
+    assert status == 0 and applied["ok"], applied
+    after = _files(target)
+    venv = {path: data for path, data in before.items() if path.startswith(".venv/")}
+    expected_path = FIXTURES / "move_symbol" / f"expected_{case}"
+    assert expected_path.is_dir()
+    expected = _files(expected_path)
+    assert after == expected | venv
+    expected_status = {
+        f" M {path}" if path in before else f"?? {path}"
+        for path, data in expected.items()
+        if before.get(path) != data
+    }
+    assert _git_status(target) == expected_status | {"!! .venv/"}
+
+    _assert_move_symbol_imports(target, symbol, module)
+    assert _files(target) == after
+    assert _git_status(target) == expected_status | {"!! .venv/"}
+    assert not list(target.rglob(".ropeproject"))
+    assert not list(target.rglob("__pycache__"))
+
+
+def _git_status(target: Path) -> set[str]:
+    return set(
+        subprocess.run(
+            ["git", "-C", str(target), "status", "--porcelain", "--ignored"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.splitlines()
+    )
+
+
+def _assert_move_symbol_imports(target: Path, symbol: str, module: str) -> None:
+    script = """
+import importlib
+import os
+import sys
+
+sys.path[:0] = os.environ["PYTHONPATH"].split(os.pathsep)
+from pkg import Widget
+from pkg.api import Widget as ApiWidget
+from pkg.attributes import load as load_attributes
+from pkg.named import load as load_named
+
+symbol, module = sys.argv[1:]
+moved = getattr(importlib.import_module("pkg." + module), symbol)
+named, limit = load_named()
+assert ApiWidget is Widget
+assert limit == 10
+assert all(type(item) is Widget and item.score() == 42 for item in named + load_attributes())
+assert all(item.label == "fixture" and item.marked for item in named)
+if symbol == "Widget":
+    assert moved is Widget
+    from pkg.models import build
+    assert type(build()) is moved
+elif symbol == "build":
+    assert type(moved()) is Widget
+else:
+    assert moved == limit
+"""
+    paths = [target / "src", target / ".venv/lib/python3.11/site-packages"]
+    runtime = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", script, symbol, module],
+        cwd=target.parent,
+        env=os.environ | {"PYTHONPATH": os.pathsep.join(map(str, paths))},
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert runtime.returncode == 0, runtime.stderr

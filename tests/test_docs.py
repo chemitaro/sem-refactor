@@ -1,7 +1,11 @@
+import re
+import subprocess
 from pathlib import Path
 
 import pytest
 from readme_blocks import BLOCK_NAMES, INSTALL_URL, extract_blocks
+
+from sem_refactor.errors import ERROR_EXIT_CODES
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE_BLOCKS = {"install": f"uv tool install {INSTALL_URL}"}
@@ -106,10 +110,54 @@ def test_readme_supported_scope() -> None:
 
 
 def test_docs_have_no_machine_specific_paths() -> None:
-    paths = [ROOT / "README.md"]
+    paths = [ROOT / "README.md", ROOT / "docs/reference.md"]
     paths.extend((ROOT / "skills/semantic-refactoring").rglob("*"))
     for path in paths:
         if path.is_file():
             contents = path.read_bytes()
             for prefix in (b"/Users/", b"/Volumes/", b"/home/"):
                 assert prefix not in contents, f"{path.relative_to(ROOT)} contains {prefix!r}"
+
+
+def test_reference_matches_cli_help_and_errors() -> None:
+    path = ROOT / "docs/reference.md"
+    assert path.is_file()
+    reference = path.read_text(encoding="utf-8")
+    sections = dict(
+        re.findall(r"^### ([a-z-]+)\n(.*?)(?=^#{2,3} |\Z)", reference, re.MULTILINE | re.DOTALL)
+    )
+    help_result = subprocess.run(
+        ["sem-refactor", "--help"], check=True, capture_output=True, text=True
+    )
+    command_list = re.search(r"^\s+\{([a-z,-]+)\}", help_result.stdout, re.MULTILINE)
+    assert command_list is not None
+    assert set(sections) == set(command_list[1].split(","))
+    for command, section in sections.items():
+        result = subprocess.run(
+            ["sem-refactor", command, "--help"], check=True, capture_output=True, text=True
+        )
+        flags = set(re.findall(r"--[a-z-]+", result.stdout)) - {"--help"}
+        for flag in flags:
+            assert f"`{flag}`" in section, f"{command} is missing {flag}"
+
+    table = reference.split("\n## Error codes\n", 1)[1].split("\n## ", 1)[0]
+    codes: dict[str, int] = {}
+    for line in table.splitlines():
+        if line.startswith("|"):
+            _, code, status, *_ = line.split("|")
+            if status.strip().isdecimal():
+                codes[code.strip(" `")] = int(status)
+    assert codes == ERROR_EXIT_CODES
+
+
+def test_reference_documents_envelope_and_preview_keys() -> None:
+    path = ROOT / "docs/reference.md"
+    assert path.is_file()
+    reference = path.read_text(encoding="utf-8")
+    for heading, keys in (
+        ("Output envelope", ("schema", "command", "ok", "result", "error")),
+        ("Preview summary", ("plan_id", "operation", "language")),
+    ):
+        section = reference.split(f"\n## {heading}\n", 1)[1].split("\n## ", 1)[0]
+        for key in keys:
+            assert f"`{key}`" in section

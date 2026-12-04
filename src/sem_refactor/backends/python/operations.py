@@ -3,10 +3,17 @@ import stat
 from pathlib import Path, PurePosixPath
 
 from .environment import Environment, resolve_environment
-from .movefile import validate_move
+from .movefile import ImportChange, check_imports, validate_move
 from .protocol import BackendError, Request
 from .symbols import qualified_name, resolve_symbol
-from .workspace import OperationResult, ResourceEvent, Warning, build_plan, source_lstat
+from .workspace import (
+    OperationResult,
+    ResourceEvent,
+    Warning,
+    build_plan,
+    final_paths,
+    source_lstat,
+)
 
 
 def _target_file(root: Path, path: str) -> None:
@@ -72,6 +79,13 @@ def move_file(request: Request, cwd: Path) -> dict[str, object]:
         from .engine import open_project
 
         move.check_listing(shadow)
+        originals = {
+            file.relative_to(shadow).as_posix(): (
+                file.read_bytes() if file.suffix in {".py", ".pyi"} else None
+            )
+            for file in shadow.rglob("*")
+            if file.is_file()
+        }
         events: list[ResourceEvent] = []
         warnings: list[Warning] = []
         with open_project(shadow, env) as project:
@@ -96,6 +110,16 @@ def move_file(request: Request, cwd: Path) -> dict[str, object]:
                     events.extend(renamed.events)
                     warnings.extend(renamed.warnings)
                 current = destination
+        paths = final_paths(originals, tuple(events))
+        check_imports(
+            (
+                ImportChange(original, content, path, (shadow / path).read_bytes())
+                for path, original in paths.items()
+                if original is not None and (content := originals[original]) is not None
+            ),
+            env.source_folders,
+            *move.module_names(),
+        )
         return OperationResult(tuple(events), tuple(warnings))
 
     result = build_plan(

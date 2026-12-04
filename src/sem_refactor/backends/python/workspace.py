@@ -5,7 +5,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -190,8 +190,8 @@ def _copy_sources(root: Path, shadow: Path, include_tree: str | None) -> dict[st
     return hashes
 
 
-def _final_paths(
-    originals: dict[str, str], events: tuple[ResourceEvent, ...]
+def final_paths(
+    originals: Iterable[str], events: tuple[ResourceEvent, ...]
 ) -> dict[str, str | None]:
     current: dict[str, str | None] = {path: path for path in originals}
     for event in events:
@@ -226,7 +226,7 @@ def _decode(path: str, data: bytes) -> str:
 def _changes(
     shadow: Path, originals: dict[str, str], events: tuple[ResourceEvent, ...]
 ) -> PlanChanges:
-    current = _final_paths(originals, events)
+    current = final_paths(originals, events)
     surviving: dict[str, str] = {
         original: path for path, original in current.items() if original is not None
     }

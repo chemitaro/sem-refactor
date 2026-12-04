@@ -1,8 +1,10 @@
+import ast
 import errno
 import keyword
 import os
 import stat
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import NoReturn
@@ -20,10 +22,18 @@ class MoveTarget:
     new_directories: tuple[PurePosixPath, ...]
     steps: tuple[PurePosixPath, ...]
 
+    def module_parts(self, path: PurePosixPath, folder: PurePosixPath) -> tuple[str, ...]:
+        parts = path.relative_to(folder).parts
+        return parts if self.is_package else (*parts[:-1], path.stem)
+
+    def module_names(self) -> tuple[str, str]:
+        return (
+            ".".join(self.module_parts(self.source, self.source_folder)),
+            ".".join(self.module_parts(self.steps[-1], self.destination_folder)),
+        )
+
     def leftover_patterns(self) -> list[str]:
-        parts = self.source.relative_to(self.source_folder).parts
-        if not self.is_package:
-            parts = (*parts[:-1], self.source.stem)
+        parts = self.module_parts(self.source, self.source_folder)
         dotted = ".".join(parts)
         return [dotted] if len(parts) == 1 else [dotted, "/".join(parts)]
 
@@ -242,3 +252,106 @@ def validate_move(
         _missing_directories(root, new.parent),
         _steps(root, old, new),
     )
+
+
+@dataclass(frozen=True)
+class ImportChange:
+    original_path: str
+    original: bytes
+    path: str
+    content: bytes
+
+
+def _imports(content: bytes) -> list[ast.Import | ast.ImportFrom] | None:
+    try:
+        tree = ast.parse(content)
+    except SyntaxError:
+        return None
+    return sorted(
+        (node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))),
+        key=lambda node: (node.lineno, node.col_offset),
+    )
+
+
+def _file_package(path: str, folders: tuple[str, ...]) -> tuple[str, ...]:
+    file = PurePosixPath(path)
+    folder = max(
+        (folder for folder in map(PurePosixPath, folders) if file.is_relative_to(folder)),
+        key=lambda item: len(item.parts),
+        default=None,
+    )
+    # The parent directory is the package both for a module and for __init__.
+    return () if folder is None else file.parent.relative_to(folder).parts
+
+
+def _from_module(node: ast.ImportFrom, package: tuple[str, ...]) -> str | None:
+    if node.level == 0:
+        return node.module
+    if node.level > len(package):
+        return None
+    parts = package[: len(package) - node.level + 1]
+    return ".".join((*parts, node.module)) if node.module else ".".join(parts)
+
+
+def _within_module(name: str, module: str) -> bool:
+    return name == module or name.startswith(module + ".")
+
+
+def _import_issues(
+    change: ImportChange, source_folders: tuple[str, ...], old: str, new: str
+) -> Iterable[tuple[int, str]]:
+    original = _imports(change.original)
+    final = _imports(change.content)
+    if original is None or final is None:
+        return
+
+    original_package = _file_package(change.original_path, source_folders)
+    final_package = _file_package(change.path, source_folders)
+    expected: set[str] = set()
+    already_unresolved: set[tuple[int, str | None]] = set()
+    for node in original:
+        if isinstance(node, ast.ImportFrom):
+            module = _from_module(node, original_package)
+            if module is None:
+                already_unresolved.add((node.level, node.module))
+            else:
+                expected.add(new + module[len(old) :] if _within_module(module, old) else module)
+
+    for node in final:
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        else:
+            module = _from_module(node, final_package)
+            names = (
+                []
+                if module is None
+                else [module, *(f"{module}.{alias.name}" for alias in node.names)]
+            )
+            if (
+                node.level
+                and module not in expected
+                and (node.level, node.module) not in already_unresolved
+            ):
+                yield node.lineno, "relative_import_not_rewritten"
+                continue
+        if any(_within_module(name, old) and not _within_module(name, new) for name in names):
+            yield node.lineno, "import_not_rewritten"
+
+
+def check_imports(
+    changes: Iterable[ImportChange], source_folders: tuple[str, ...], old: str, new: str
+) -> None:
+    first: tuple[str, int, str] | None = None
+    count = 0
+    for change in changes:
+        for line, reason in _import_issues(change, source_folders, old, new):
+            if first is None or (change.path, line) < first[:2]:
+                first = change.path, line, reason
+            count += 1
+    if first is not None:
+        path, line, reason = first
+        raise BackendError(
+            "UNSUPPORTED_TARGET",
+            "Move leaves an import pointing at the wrong module",
+            {"path": path, "line": line, "reason": reason, "count": count - 1},
+        )

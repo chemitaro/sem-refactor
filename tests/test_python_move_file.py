@@ -7,6 +7,8 @@ import pytest
 from test_python_backend import request_for, run_python_backend
 
 from sem_refactor import backend
+from sem_refactor.backends.python.movefile import ImportChange, check_imports
+from sem_refactor.backends.python.protocol import BackendError
 from sem_refactor.changeplan import (
     ChangePlan,
     Move,
@@ -545,3 +547,118 @@ raise SystemExit(protocol.main())
         "BACKEND_RACE",
         {"paths": ["src/pkg/sub/data.bin"]},
     )
+
+
+def test_package_move_rejects_changed_nested_relative_import(target: Path) -> None:
+    put(target, "src/pkg/__init__.py")
+    put(target, "src/pkg/shared.py", "value = 42\n")
+    put(target, "src/pkg/sub/__init__.py")
+    put(
+        target,
+        "src/pkg/sub/item.py",
+        "def f():\n    from ..shared import value\n    return value\n",
+    )
+    put(target, "src/other/__init__.py")
+
+    assert move_error(target, "src/pkg/sub", "src/other/sub") == (
+        "UNSUPPORTED_TARGET",
+        {
+            "reason": "relative_import_not_rewritten",
+            "path": "src/other/sub/item.py",
+            "line": 2,
+            "count": 0,
+        },
+    )
+
+
+def test_module_move_rejects_old_import_in_unmoved_function(target: Path) -> None:
+    put(target, "src/pkg/__init__.py")
+    put(target, "src/pkg/a.py", "value = 42\n")
+    put(target, "src/pkg/sub/__init__.py")
+    put(target, "src/pkg/use.py", "def f():\n    from pkg import a\n    return a.value\n")
+
+    assert move_error(target, "src/pkg/a.py", "src/pkg/sub/b.py") == (
+        "UNSUPPORTED_TARGET",
+        {"reason": "import_not_rewritten", "path": "src/pkg/use.py", "line": 3, "count": 0},
+    )
+
+
+def test_package_move_preserves_internal_nested_relative_import(target: Path) -> None:
+    put(target, "src/pkg/__init__.py")
+    put(target, "src/pkg/sub/__init__.py")
+    put(target, "src/pkg/sub/inner.py", "value = 42\n")
+    put(
+        target, "src/pkg/sub/item.py", "def f():\n    from . import inner\n    return inner.value\n"
+    )
+    put(target, "src/other/__init__.py")
+
+    plan = move_plan(target, "src/pkg/sub", "src/other/renamed")
+
+    assert Move("src/pkg/sub/item.py", "src/other/renamed/item.py") in plan.moves
+    assert not plan.edits
+
+
+def test_import_check_maps_package_references_and_uses_init_as_package() -> None:
+    content = b"def load():\n    from .inner import value\n    return value\n"
+    change = ImportChange(
+        "src/pkg/sub/__init__.py",
+        content,
+        "src/other/renamed/__init__.py",
+        content,
+    )
+    check_imports([change], (".", "src"), "pkg.sub", "other.renamed")
+
+
+def test_import_check_rejects_relative_import_that_climbs_past_new_package() -> None:
+    content = b"def load():\n    from ...x import y\n    return y\n"
+    change = ImportChange("src/pkg/sub/deep/m.py", content, "src/pkg/m.py", content)
+
+    with pytest.raises(BackendError) as error:
+        check_imports([change], ("src",), "pkg.sub.deep.m", "pkg.m")
+
+    assert error.value.code == "UNSUPPORTED_TARGET"
+    assert error.value.details == {
+        "reason": "relative_import_not_rewritten",
+        "path": "src/pkg/m.py",
+        "line": 2,
+        "count": 0,
+    }
+
+
+def test_import_check_keeps_an_already_unresolved_relative_import() -> None:
+    content = b"def load():\n    from ...x import y\n    return y\n"
+    change = ImportChange("src/pkg/sub/m.py", content, "src/pkg/m.py", content)
+    check_imports([change], ("src",), "pkg.sub.m", "pkg.m")
+
+
+def test_import_check_reports_first_file_and_line_and_counts_other_issues() -> None:
+    first = b"def load():\n    from pkg import a\n\nimport pkg.a\n"
+    second = b"class C:\n    import pkg.a\n"
+    ignored_syntax = b"import pkg.a\nif :\n"
+    changes = [
+        ImportChange("src/z.pyi", second, "src/z.pyi", second),
+        ImportChange("src/b.py", first, "src/b.py", first),
+        ImportChange("src/a.py", ignored_syntax, "src/a.py", ignored_syntax),
+    ]
+
+    with pytest.raises(BackendError) as error:
+        check_imports(changes, ("src",), "pkg.a", "pkg.a.b")
+
+    assert error.value.details == {
+        "reason": "import_not_rewritten",
+        "path": "src/b.py",
+        "line": 2,
+        "count": 2,
+    }
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "reference"),
+    [("pkg.a", "pkg.a.b", "pkg.a.b"), ("pkg.a", "pkg.alpha", "pkg.aardvark")],
+)
+def test_import_check_accepts_new_name_and_dotted_prefix_boundaries(
+    old: str, new: str, reference: str
+) -> None:
+    content = f"import {reference}\n".encode()
+    change = ImportChange("src/client.py", content, "src/client.py", content)
+    check_imports([change], ("src",), old, new)

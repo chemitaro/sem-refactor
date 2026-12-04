@@ -42,10 +42,10 @@ design: {
 			3. 列挙（ディレクトリ）: `from` の下を、リンクをたどらずに歩き、通常のファイルを `moves: [{from: <前の相対>, to: <to + 残りの部分>}]` にする（パスの順）。
 			   通常のファイルでもディレクトリでもないもの（リンクを含む）があれば `UNSUPPORTED_TARGET`（`reason: "not_regular_file"`、`details.path`）。ファイルが1つもなければ `UNSUPPORTED_TARGET`（`reason: "empty_directory"`）。
 			   ファイルのない下位のディレクトリ（空のディレクトリ）ごとに `{code: "EMPTY_DIRECTORY_NOT_MOVED", message, path}` の警告を作る。
-			4. 移動先の存在（epic-00002 D-02 の規則。統合核の `fsrules.destination_exists` と同じ判定）: `to` と、列挙した各 `moves[].to` について、
+			4. 移動先の存在（epic-00002 D-02 の規則。統合核の `fsrules.destination_exists` に合わせ、違うところは止める側に倒す。統合核も保存の前に確かめ直す）: `to` と、列挙した各 `moves[].to` について、
 			   先のパスそのものに `lstat` で何か（種類を問わない）があれば存在する。途中の各階層は、ないかディレクトリ（リンクの先がディレクトリを含む）なら問題なく、ディレクトリでないものがあれば存在する。
-			   ただし、ファイルの移動で先のパスそのものが移動元と同じファイル（`dev` と `ino` が同じ）で、パスの文字列が違うなら、大文字・小文字だけの改名として存在しないとみなす。
-			   ディレクトリの移動で、`from` と `to` が NFC にして小文字にしたときに同じなら `UNSUPPORTED_TARGET`（`reason: "case_only_directory_rename"`。統合核も止める）。
+			   ただし、ファイルの移動で、先と移動元のパスが違い、NFC にして小文字にすると同じで、先のパスそのものが移動元と同じファイル（`dev` と `ino` が同じ）なら、大文字・小文字だけの改名として存在しないとみなす。
+			   ディレクトリの移動で、先のパスそのものが `from` と同じディレクトリ（`dev` と `ino` が同じ。大文字・小文字を区別しないファイルシステムでの大文字・小文字だけの改名）なら `UNSUPPORTED_TARGET`（`reason: "case_only_directory_rename"`。統合核は同じ要求を `PLAN_CONFLICT` で止める）。
 			   存在すれば `DESTINATION_EXISTS`（`details.path`）。
 			"""
 		satisfies: ["F-01", "F-05"]
@@ -64,7 +64,8 @@ design: {
 			  - 同値の確認（F-06）: 元の設定と包みの両方に `tsc --showConfig -p` を動かし（iss-00011 の `showConfig` を、結果の JSON を返す形で共有する）、包みが失敗したら、または次の比べ方で違えば `UNSUPPORTED_TARGET`（`reason: "tsconfig_context_mismatch"`、`details.tsconfig`、`details.key`）。
 			    比べ方: 最上位の `files`、`include`、`exclude`、`references[].path` の各文字列は、それぞれの設定のディレクトリから絶対パスにして（すでに絶対ならそのまま）順に比べる。
 			    `compilerOptions` の鍵の集合は同じであること。値は、`baseUrl`、`rootDir`、`rootDirs`、`typeRoots`、`outDir`、`outFile`、`declarationDir`、`tsBuildInfoFile`、`sourceRoot`、`mapRoot` の文字列（配列の要素を含む）は同じく絶対パスにして比べ、ほかの鍵（`paths` を含む）は JSON の値をそのまま比べる。
-			    ほかの最上位の鍵は値をそのまま比べる。`${configDir}` を使う設定は、`paths` が絶対パスに展開される・`include` が包みで入力なしになる・パスの値が違う、のどれかでここで止まる（typescript 6.0.3 で確かめた）。
+			    ほかの最上位の鍵は値をそのまま比べる。
+			  - 包みの文脈で、元の設定のファイルの本文（コメントを含む生の文字列）に `"files"`、`"include"`、`"exclude"` のどれかがあれば、`{code: "TSCONFIG_NOT_UPDATED", message: "<tsconfig> is not updated for moved files", path: <元の設定>}` の警告を返す（TypeScript は最上位の設定、つまり包みの鍵だけを更新するため）。`${configDir}` を使う設定は、`paths` が絶対パスに展開される・`include` が包みで入力なしになる・パスの値が違う、のどれかでここで止まる（typescript 6.0.3 で確かめた）。
 			"""
 		satisfies: ["R-02", "F-03", "F-06", "R-04"]
 	}
@@ -72,10 +73,14 @@ design: {
 		title: "文脈ごとの計算と突き合わせ（contexts.ts の後半、操作に依存しない）"
 		text: """
 			- `runInContexts(engine, root, contexts, compute)`: 文脈を順に1つずつ、`TsServer.start(engine, root)`（iss-00011 の起動。configure を含む）→
-			  `openExternalProject({projectFileName: <tempDir>/ctx-<index>/external, rootFiles: [{fileName: projectConfig}], options: {}})`（tsserver は名前が標準の設定を構成済みのプロジェクトにする）→ `compute(session, context)` → `stop()`（`finally`）。
+			  `openExternalProject({projectFileName: <tempDir>/ctx-<index>/external, rootFiles: [{fileName: projectConfig}], options: {}})`（tsserver は名前が標準の設定を構成済みのプロジェクトにする）→
+			  読み込みの確認（epic D-04 の fail-closed）: `projectInfo({file: projectConfig, projectFileName: projectConfig, needFileNameList: false})` の `configFileName` が `projectConfig` と等しい（iss-00011 の `equivalentConfig` で比べる）こと、`languageServiceDisabled` が真でないこと。
+			  誤りの応答（プロジェクトがない）・違う名前は `ENGINE_ERROR`（`reason: "unexpected_project"`、`details.expected`、`details.actual`）、言語サービスが無効なら `ENGINE_ERROR`（`reason: "language_service_disabled"`、`details.tsconfig`）→
+			  `compute(session, context)` → `stop()`（`finally`）。この確認の要求の形が3つの版で動くことは S-01 で実際の tsserver で確かめ、動かなければ実装を止めてタスク担当に返す。
 			  1つの tsserver には1つの文脈だけを読ませる（`getEditsForFileRename` は読み込んだ全プロジェクトの結果を黙ってまとめるため。ファイルを `open` しないので、tsserver が開いたファイルの既定のプロジェクトを自動で読み込むことはない）。
+			  ただし、文脈の設定が `references` を持てば、tsserver は参照先のプロジェクトも同じ tsserver に読み込み、文脈の中ではファイルごとに最初の結果を採る（`loadAncestorProjectTree`）。参照先の設定が探索で別の文脈にもなる既定の場合は、文脈どうしの突き合わせで食い違いが見つかる（risks）。
 			  例外は止めてから投げ直し、残りの文脈を計算しない。
-			- `tsserver.ts`: 要求の型に `openExternalProject`（応答は本文なし。`configure` と同じく本文のない成功の応答を許す）と `getEditsForFileRename`（応答の本文は `FileCodeEdits[]`）を足す。書き込みの要求は引き続き型で使えない。
+			- `tsserver.ts`: 要求の型に `openExternalProject`（成功の応答の本文は `true`。オブジェクトの本文を求めない扱いにする）と `getEditsForFileRename`（応答の本文は `FileCodeEdits[]`）を足す。`projectInfo` の引数に `projectFileName` を渡せるようにする。書き込みの要求は引き続き型で使えない。
 			- 突き合わせ `mergeContextEdits(root, sources, results)`（純粋な関数。`results` は文脈ごとの `{tsconfig, files: FileCodeEdits[]}`）:
 			  1. 各文脈の各 `fileName` を `root` からの相対にする（`path.relative`。`..` で始まる・絶対のまま・成分に `node_modules` を含むなら `UNSUPPORTED_TARGET`、`reason: "outside_project"`、`details.path`。rename.ts と共通の関数にする）。
 			  2. 文脈ごとに、ファイルの編集を `sources.read(path)`（iss-00011 の読み方。ないファイル・リンク・UTF-8 でないなら `UNSUPPORTED_TARGET`。新しいファイルを作る編集もここで止まる）の本文に `applyEdits` で当て、最終の内容を得る。元と同じなら、その文脈はそのファイルに編集を出さなかったとみなす。
@@ -92,7 +97,7 @@ design: {
 			1. D-01 の検証と列挙。2. `resolveEngine(root)`（iss-00011）。3. D-02 の選択と事前の停止。4. 一時ディレクトリを作り、各文脈を D-02 で用意する。
 			5. D-03 の `runInContexts` で、各文脈に `getEditsForFileRename({oldFilePath: join(root, from), newFilePath: join(root, to)})`（ディレクトリも同じ要求）を送り、応答の本文を集める。応答の要素に `isNewFile` が真のものがあれば `ENGINE_ERROR`（`reason: "unexpected_new_file"`）。
 			6. D-03 の突き合わせで `edits`、`base_hashes`、`conflicts` を得る。移動するファイルで `base_hashes` にまだないものは `hashFile(root, path)`（`O_RDONLY | O_NOFOLLOW | O_NONBLOCK` で開き、`fstat` が通常のファイル、全バイトの SHA-256。UTF-8 でなくてよい。読めなければ `UNSUPPORTED_TARGET`、`reason: "not_regular_file"`）で足す。
-			7. プラン: `{edits, moves: <D-01 の列挙。ファイルなら [{from, to}]>, creates: [], deletes: [], base_hashes, warnings: <D-02 の TSCONFIG_NOT_SEARCHED、D-01 の EMPTY_DIRECTORY_NOT_MOVED の順>, conflicts, leftover_patterns: <D-05>, engine: {name: "tsserver", version}}`。
+			7. プラン: `{edits, moves: <D-01 の列挙。ファイルなら [{from, to}]>, creates: [], deletes: [], base_hashes, warnings: <D-02 の TSCONFIG_NOT_SEARCHED、TSCONFIG_NOT_UPDATED、D-01 の EMPTY_DIRECTORY_NOT_MOVED の順>, conflicts, leftover_patterns: <D-05>, engine: {name: "tsserver", version}}`。
 			8. 応答の前に、一時ディレクトリを消し（D-02）、すべての前パス（`edits[].path` と `moves[].from`）に `assertUnchanged`（iss-00011。mtime か ctime が `started_at_ns` 以後、消えた、で `BACKEND_RACE`）。
 			tsserver が読むファイルの内容は、バックエンドが読んだバイト列と別に tsserver がディスクから読む。どちらも `started_at_ns` の後に読むので、前パスの変化は 8 の確認で見つかる（epic-00002 D-03 の保証の範囲）。
 			"""
@@ -115,13 +120,14 @@ design: {
 			- vitest（`backends/typescript/test/`）: D-01 の形の検証と存在の規則（一時ディレクトリで）、D-02 の同値の比べ方（`--showConfig` の JSON を与える純粋な関数）、D-03 の突き合わせ（同じ内容の統合、違う内容の `conflicts`、編集のない文脈、外のパス）、D-05 の語の作り方。
 			- fixture `tests/fixtures/typescript/move/`: package.json、`tsconfig.json`（`src` だけ。module `esnext`、moduleResolution `bundler`、target `es2022`、strict、noEmit、skipLibCheck、types `[]`、`paths: {"@/*": ["./src/*"]}`）、
 			  `tsconfig.test.json`（`tsconfig.json` を extends し、`src` と `test` を含む）、`src/util.ts`（自身が `./shared/consts` を相対で import する）、`src/shared/consts.ts`、`src/index.ts`（barrel。`export * from "./util"` と `export { ... } from "./feature"`）、
-			  `src/feature/index.ts` と `src/feature/widget.ts`（ディレクトリ名で import される）、`src/feature/logo.bin`（UTF-8 でないバイト列）、`src/feature/empty/`（空。Git で空のディレクトリを持てないので、テストが写した後に作る）、
+			  `src/feature/index.ts` と `src/feature/widget.ts`（ディレクトリ名で import される）、`src/feature/logo.bin`（UTF-8 でないバイト列）、
 			  `src/app.ts`（`./util`、`@/util`、`./feature` を import）、`test/util.test.ts`（`../src/util` と `@/util` を import し、`declare const vi: {mock(path: string): void}` の後に `vi.mock("../src/util")` を書く）。
+			  空の下位ディレクトリの場合は、テストが写した後に `src/feature/empty/` を作る別のケースで確かめる（Git で空のディレクトリを持てないため）。
 			  期待のファイルは `expected/move-file/`（`src/util.ts` → `src/lib/util.ts`）と `expected/move-dir/`（`src/feature` → `src/components/feature`）に、移動・変更の後の該当のファイルだけを置く。TS 5.1.6・5.9.3・6.0.3 で期待が違えば版ごとの期待を持つ。
 			- 統合核からの結合（`tests/test_typescript_move.py`。iss-00011 の `typescript_support` を使う）: 3つの版で、fixture の写しに版を写し、`sem_refactor.cli.main(["move-file", "--root", <写し>, "--from", ..., "--to", ..., "--json"])` のプレビュー → 木の写し取りの比較（不変）→ `apply` → 期待との一致・旧パスがない・元のディレクトリがない → `tsc --noEmit -p tsconfig.test.json`（写した版の `lib/tsc.js`）が終了の状態0。
 			  `SEM_REFACTOR_STATE_DIR` と `TMPDIR` はテストの一時ディレクトリに向け、プレビューの後に `TMPDIR` の下に `sem-refactor-ts-` で始まるものが残っていないこと、iss-00011 の pid を書く包みの tsserver の pid がないことを確かめる。
 			- 直接の起動（`backend.mjs` に要求を渡す。6.0.3）: F-01、F-03、F-05、F-06（`${configDir}` を使う標準の名前でない設定、tsserver の pid のファイルがないこと）と F-04（移動だけのファイルを `os.utime` で mtime を戻して書き換える）。
-			- 偽のエンジン `engines/contexts.js`（`lib/tsserver.js` として写す）: `configure`・`openExternalProject` に成功を返し、`getEditsForFileRename` には、直前の `openExternalProject` の `rootFiles[0].fileName` の名前で決まる、同じファイルへの違う編集を返す（F-02 を統合核から確かめる。実際の tsserver で食い違いを確実に起こす設定は版に依存するため）。
+			- 偽のエンジン `engines/contexts.js`（`lib/tsserver.js` として写す）: `configure`・`openExternalProject` に成功を返し、`projectInfo` には環境変数（テストが与える）に応じて正しい `configFileName`、違う `configFileName`、`languageServiceDisabled: true` のどれかを返し、`getEditsForFileRename` には、直前の `openExternalProject` の `rootFiles[0].fileName` の名前で決まる、同じファイルへの違う編集を返す（F-02 を統合核から確かめる。実際の tsserver で食い違いを確実に起こす設定は版に依存するため）。
 			  統合核の結果は `PLAN_CONFLICT`（`details.conflicts[].backend.reason == "context_mismatch"`）で、`plans/` が増えない。同じ内容の統合（R-02）は、実際の tsserver で `tsconfig.json` と `tsconfig.test.json` が同じ `src/app.ts` の編集を出す fixture で確かめる。
 			"""
 		satisfies: ["R-01", "R-02", "R-03", "R-04", "F-02"]
@@ -136,6 +142,7 @@ compatibility: """
 
 risks: [
 	"文脈ごとに tsserver を起動するので、設定の多い対象では時間がかかる（要求ごとの 100 秒の時間切れは iss-00011 のまま。統合核の `--timeout` で全体を延ばす）",
+	"`references` を持つ文脈は、参照先のプロジェクトも同じ tsserver に読み込み、その中では tsserver の最初の結果が採られる。`--tsconfig` で親だけを選ぶと、参照先の結果との食い違いは見つからない（既定の探索では参照先も別の文脈になり突き合わせで見つかる。iss-00013 で rename に流用するときも同じ前提）",
 	"包みは元の設定の `references` を絶対パスで写すが、`extends` で受け継がれない最上位の鍵がほかにあれば、同値の確認で止まる（fail-closed。止まりすぎるなら利用者が `--tsconfig` で文脈を選ぶ）",
 	"編集を出さない文脈を食い違いとみなさないので、ある文脈では移動したファイルに解決されない import が、別の文脈の編集で書き換わることがある（tsserver の既定の動きと同じ。型検査とテストで見つける）",
 	"`getEditsForFileRename` の import の並びや拡張子の扱いが版で違う（版ごとの期待で扱い、意味は `tsc --noEmit` で確かめる）",

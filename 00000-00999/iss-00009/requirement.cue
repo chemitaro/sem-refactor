@@ -33,6 +33,7 @@ excludes: [
 	"名前空間パッケージ（`__init__.py` のないディレクトリ）の移動、`.pyi` のモジュールの移動、`__init__.py` そのものの移動（Phase 2）",
 	"source folder の直下への移動（移動先の親が source folder そのもの）と、移動元・移動先の親までの途中に `__init__.py` のないディレクトリがある移動（Rope 1.16 の `MoveModule` が、source folder と名前空間パッケージを考慮せずに新しいモジュール名を作り、壊れた import になるため。同じディレクトリの中の改名は対象。Phase 2）",
 	"再エクスポートの方針の選択、`topackage`（epic-00003 の excludes）",
+	"Rope 1.16 が書き換えない位置の import（関数・クラスの本体の中の相対 import、関数の中の `from pkg import a` など）の書き換え。移動の後に壊れるものは F-04 で検出して止める（Phase 2）",
 	"統合核（`backend.py` の起動の登録を含め、変えない）、TypeScript のバックエンド、Skill",
 	"統合核の残りの検出（`leftover.py`）の照合のしかた（部分文字列の一致）の変更",
 ]
@@ -57,6 +58,7 @@ requirements: {
 			対象の全モジュールの、絶対 import（`import pkg.a`、`import pkg.a as x`、`from pkg.a import f`、`from pkg import a`）と相対 import（`from ..a import f`、`from . import a`）と、
 			それを通した参照（`pkg.a.f()`、`a.f()`）を新しい場所に合わせて書き換える。移動したモジュールの中の相対 import は、移動の後も同じものを指す（Rope の `MoveModule` は絶対 import に書き換える）。
 			書き換えの形（import の文の並び、絶対・相対の別）は Rope の出力のとおりとし、fixture の期待の木で固定する。
+			Rope が書き換えなかった import が移動の後に壊れるときは、プランを返さずに止まる（F-04）。
 			"""
 		acceptance: [
 			"改名、移動、移動と改名の組み合わせのそれぞれで、別のファイルの絶対 import と相対 import と参照が新しいモジュールを指し、`moves` に `{from, to}` が1件、書き換わったファイルが `edits` に入る",
@@ -72,6 +74,7 @@ requirements: {
 			移動（親のディレクトリが変わる場合）の後も同じものを指すよう、移動の前に絶対 import に書き換える（パッケージの中を指す相対 import はそのまま残す）。
 			ChangePlan はファイルの単位（ディレクトリは `moves` に展開）で、パッケージの中の Python 以外のファイル（`py.typed`、データファイルなど）のうち、
 			epic-00003 D-01 の手順1の集合（Git が追跡している、または無視していないもの。Git の外では既知の除外の外のもの）に入るものも `moves` と `base_hashes` に入る。
+			Rope が書き換えなかった import が移動の後に壊れるときは、プランを返さずに止まる（F-04）。
 			"""
 		acceptance: [
 			"パッケージの改名、移動、移動と改名の組み合わせのそれぞれで、外からの絶対 import・相対 import・参照と、中の絶対 import が新しい場所を指し、中を指す相対 import は変わらない。移動では、中から外を指す相対 import が絶対 import になって元と同じものを指す",
@@ -119,6 +122,16 @@ failures: {
 			P または Q を含む source folder のディレクトリそのものに `__init__.py` がある（`source_folder_is_package`）。どれも `details.path` に当たったディレクトリを入れる。
 			"""
 	}
+	"F-04": {
+		title: "Rope が書き換えなかった import が、移動の後に壊れるときは、プランを返さずに止まる（`UNSUPPORTED_TARGET`）"
+		text: """
+			Rope 1.16 は、関数・クラスの本体の中の相対 import を絶対 import に変えず、関数の中の `from pkg import a` を書き換えないことがある（実装担当が再現: パッケージの中の関数の `from ..shared import value` が、移動の後に `ModuleNotFoundError` になるプランが警告なしに通った。2026-12-04）。
+			移動・改名を影に適用した後、影のすべての Python のファイルの、すべての階層の import の文を確かめ、次のどれかがあれば `UNSUPPORTED_TARGET` で止まる（`details` に `path`（影の最終の場所、root からの相対）と `line`）。
+			- 旧名の参照が残る（`import_not_rewritten`）: 文が指すモジュールパス（`import A.B` の `A.B`、`from M import n` の `M` と `M.n`。相対の `M` は、そのファイルの最終の場所で解決した名前）が、移動元の旧モジュールパスと同じか、その下（`<旧>.` で始まる）で、新しいモジュールパスと同じでもその下でもない（`pkg/a.py` → `pkg/a/b.py` の `pkg.a.b` を旧名の参照とみなさない）。
+			- 相対 import の先が変わる（`relative_import_not_rewritten`）: 最終の内容の相対 import（level 1 以上）の、最終の場所で解決した `M` が、同じファイルの元の内容・元の場所の import の文が指していた `M` を移動の写像（旧モジュールパスとその下を新しいモジュールパスに置き換える）で写した名前のどれとも一致しない。
+			これは計算の誤りではなく、この Issue で扱わない書き換えなので `UNSUPPORTED_TARGET` とし、`ENGINE_ERROR` にしない。
+			"""
+	}
 	"F-03": {
 		title: "構文の誤り、Rope の例外、版の不一致、計算の途中の変更では、部分的なプランを返さずに止まる（iss-00008 と同じ）"
 		text: """
@@ -143,5 +156,6 @@ decisions: [
 	"パッケージの中の Python 以外のファイルは、影に写して Rope のフォルダーの移動と一緒に動かし、iss-00008 の ResourceEvent の変換で `moves` にする（epic-00003 D-03 の「同じ移動の `moves` に足す」と同じ結果を、変換の部品を作り直さずに得る。タスク担当、2026-12-04）",
 	"`to` は移動先のパスそのもので、既存のディレクトリを指せば `DESTINATION_EXISTS`（epic-00002 D-02 の規則と、統合核の `request.to` の扱いに合わせる）",
 	"移動と改名の組み合わせは「移動してから改名」を既定にし、その途中の場所がすでにあるときだけ「改名してから移動」にする（epic-00003 D-03。タスク担当、2026-12-04）",
+	"Rope が書き換えない位置の import は、変換の手段を足さず、移動の後の影の import を ast で確かめる事後の検査（F-04）で止める。Rope の内部の範囲（どの位置の文を扱うか）に依らずに、壊れたプランを返さないため（実装担当の再現を受けた仕様の変更。選択肢は、検出して止める・変換の手段を足す、の2つで、タスク担当が前者に決めた。2026-12-04）",
 	"Rope の import の書き換えの形（`MoveModule` が移動したモジュールの相対 import を絶対 import にすること、import の文の並びが変わること）は受け入れ、fixture で固定する（epic-00003 の risks。Rope 1.16 で確かめた。タスク担当、2026-12-04）",
 ]

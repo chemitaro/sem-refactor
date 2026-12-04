@@ -19,7 +19,7 @@ design: {
 			| モジュール | この Issue で足す・変える責務 |
 			|---|---|
 			| `protocol.py` | move-file の `args`（ちょうど `{from, to}`、空でない文字列）を受け付ける。`operation_not_implemented` は move-symbol だけに残す（D-02） |
-			| `movefile.py`（新規） | Rope を import しない、move-file のパスの規則: 要求の検証、移動先の存在（epic-00002 D-02 の規則の小さな写し）、source folder とモジュール名、新しいディレクトリと `__init__.py`、手順の順、`leftover_patterns`（D-03、D-04、D-07） |
+			| `movefile.py`（新規） | Rope を import しない、move-file のパスの規則: 要求の検証、移動先の存在（epic-00002 D-02 の規則の小さな写し）、source folder とモジュール名、新しいディレクトリと `__init__.py`、手順の順、`leftover_patterns`、移動の後の import の事後の検査（D-03、D-04、D-08） |
 			| `workspace.py` | `build_plan` に、影に写す集合を広げる引数（移動するパッケージのディレクトリの下の、Python 以外の通常のファイル）と、そこでシンボリックリンクを見つけたら止める扱いを足す。今の呼び出し（rename-symbol）の振る舞いは変えない（D-06） |
 			| `engine.py` | `ProjectSession` に、フォルダーの作成、モジュール・パッケージの改名（`Rename`、offset なし）、移動（`MoveModule`）、外を指す相対 import の絶対 import への書き換え（`ImportOrganizer` の部品を filter つきで）を足す。どれも変更を影に適用し、ResourceEvent の列と警告を返す（D-05） |
 			| `operations.py` | `move_file(request, cwd)` の流れ（D-05）。rename-symbol の流れは変えない |
@@ -100,7 +100,8 @@ design: {
 			   e. D-03 の手順の順に、`MoveModule(project, resource).get_changes(<Q のフォルダー>)` と `Rename(project, resource, None).get_changes(<新しい名前>, unsure=...)` を計算し、それぞれ影に適用する（2つ目は1つ目の適用の後の影から計算する）。
 			      改名の新しい名前は、ファイルは `.py` を除いた幹、ディレクトリはその名前。`unsure` は rename-symbol と同じく、書き換えずに `UNSURE_REFERENCE` の警告にする。
 			      `Rename` がモジュールの改名で `MoveResource` 以外のリソースの変更を出しても、そのまま適用する（rename-symbol のような `MoveResource` の除外はしない）。
-			   f. 適用した変更の ResourceEvent の列（c〜e の順）と警告を返す。iss-00008 の `apply_changes` が、`ChangeSet` を走査してフォルダーの移動をファイルに展開する。
+			   f. D-08 の事後の検査を、適用の後の影に行う（誤りなら `UNSUPPORTED_TARGET` で止まる）。
+			   g. 適用した変更の ResourceEvent の列（c〜e の順）と警告を返す。iss-00008 の `apply_changes` が、`ChangeSet` を走査してフォルダーの移動をファイルに展開する。
 			5. `build_plan` が ChangePlan に変換し、BACKEND_RACE を確かめる（iss-00008 の D-04 のまま）。
 			6. 応答の `plan` は、変換の結果に、`warnings`（UNSURE_REFERENCE、D-06 の IGNORED_FILES_NOT_MOVED の順）、`conflicts`（空）、`leftover_patterns`（D-04）、`engine`（rename-symbol と同じ）を足す。
 
@@ -121,6 +122,20 @@ design: {
 			Rope は Python 以外のファイルを読まず、`ignored_resources`（iss-00008 の D-06）にも当たらないので、フォルダーの移動で一緒に動く。
 			"""
 		satisfies: ["R-03", "F-02", "F-03"]
+	}
+	"D-08": {
+		title: "移動の後の import の事後の検査（`movefile.py`）"
+		text: """
+			Rope を使わず、`ast` だけで行う（requirement F-04）。入力は、元の各 Python のファイルの相対パスと内容（影に写したもの）、ResourceEvent から分かる各ファイルの最終の場所と最終の内容、旧モジュールパスと新しいモジュールパス（D-04 と同じ作り方。新しいほうは `to` から）、source folders。
+			- モジュールパスの求め方: ファイルを含む最も深い source folder からの相対パスの `.py`・`.pyi` を除き、`__init__` を除いて `.` でつなぐ（`symbols.qualified_name` と同じ考え方）。パッケージ（`__init__`）のファイルでは、そのパッケージ自身が相対 import の基準になる。
+			- 相対の解決: level が L の `from <dots><m> import ...` は、ファイルのパッケージ（モジュールなら親、`__init__` ならそのパッケージ）から L-1 段上がり、`m` があれば足す。上がりすぎ（解決できない）は検査の対象にしない。
+			- 文の列: `ast.walk` で、モジュールのすべての階層の `Import` と `ImportFrom` を集める。構文の誤りのファイルは、この検査では飛ばす（Rope がすでに `UNSUPPORTED_SYNTAX` にしているか、関わらないファイル）。
+			- 写像: 名前 N が旧 O と同じなら新 W、`O.` で始まるなら `W.` に置き換え、それ以外は N のまま。
+			- `import_not_rewritten`: 最終の内容の各文が指すパス（`import A.B` の `A.B`、`from M import n` の `M` と `M.n`。相対の `M` は最終の場所で解決）が O と同じか `O.` で始まり、かつ W と同じでも `W.` で始まるものでもない。大文字・小文字だけの改名でも、文字列のまま比べる。
+			- `relative_import_not_rewritten`: 最終の内容の相対の各 `ImportFrom` について、最終の場所で解決した `M` が、そのファイルの元の内容・元の場所のすべての `ImportFrom`（絶対と、元の場所で解決した相対）の `M` を写像で写した集合に入っていない。新しく作った `__init__.py`（空）は対象にならない。
+			- 最初に見つかった1件（ファイルの最終の場所の順、行の順）を `details` の `path` と `line` に入れ、ほかの件数を `details.count` に入れる。
+			"""
+		satisfies: ["F-04", "R-02", "R-03"]
 	}
 	"D-07": {
 		title: "fixture と通しのテスト"

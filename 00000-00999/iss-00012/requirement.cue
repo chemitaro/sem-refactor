@@ -54,7 +54,7 @@ requirements: {
 			"""
 		acceptance: [
 			"ファイルの移動で、相対 import（`./`・`../`）、`paths` の別名（`@/*`）の import、barrel の `index.ts` の再エクスポート、移動するファイル自身の相対 import が更新され、統合核から通したプレビュー→`apply` の後のソースとファイルの配置が期待と一致し、`tsc --noEmit` が通る（TS 5.1.6・5.9.3・6.0.3）",
-			"ディレクトリの移動（`index.ts` を持ち、ディレクトリ名で import される場合を含む）で、同じく一致し、`tsc --noEmit` が通り、元のディレクトリが残らない",
+			"ディレクトリの移動（`index.ts` を持ち、ディレクトリ名で import される場合を含む）で、同じく一致し、`tsc --noEmit` が通り、元のディレクトリが残らない（空の下位ディレクトリを持たない場合。持つ場合は `EMPTY_DIRECTORY_NOT_MOVED` の警告が出て、apply の後に元の場所に空のディレクトリだけが残る。統合核の `remove_empty_directories` は移動元の親だけを消すため）",
 			"プランの `base_hashes` が、編集するファイルと移動するファイル（UTF-8 でないファイルを含む）のすべての前パスを持つ",
 		]
 	}
@@ -103,7 +103,7 @@ failures: {
 		title: "移動の要求が成り立たないとき（`from` がない・シンボリックリンク・通常のファイルでもディレクトリでもない・`node_modules` の下、`to` が `from` と同じか `from` の下、ディレクトリの下に通常でないものがある、ファイルが1つもないディレクトリ）は、tsserver を起動せずに止まる（`INVALID_REQUEST` か `UNSUPPORTED_TARGET`）"
 	}
 	"F-06": {
-		title: "包みが元の設定と同じプロジェクトにならない（`${configDir}` などで、ファイルの一覧か設定の値が違う）、tsserver の結果が対象の外や `node_modules` を編集する、新しいファイルを作るときは、続けずに止まる（`UNSUPPORTED_TARGET` か `ENGINE_ERROR`。fail-closed）"
+		title: "包みが元の設定と同じプロジェクトにならない（`${configDir}` などで、ファイルの一覧か設定の値が違う）、tsserver が文脈の設定を期待のプロジェクトとして読み込まない（名前が違う、言語サービスが無効）、tsserver の結果が対象の外や `node_modules` を編集する、新しいファイルを作るときは、続けずに止まる（`UNSUPPORTED_TARGET` か `ENGINE_ERROR`。fail-closed）"
 	}
 }
 
@@ -117,5 +117,6 @@ decisions: [
 	"rename-symbol の複数の文脈への拡張は、この Issue に入れず iss-00013 に割り当てる（統括の決定、2026-12-04、Orca の返答 msg_33a3b1c6e04d。epic-00004 の slices.iss-00013 に追記済み）。文脈の仕組みは操作に依存しない部品として作り、rename へ適用するときの注意を report.md に残す",
 	"標準の名前でない設定は、対象の外の一時ディレクトリの `tsconfig.json` で `extends` して読ませる（タスク担当、2026-12-04。`openExternalProject` は標準の名前だけを構成済みのプロジェクトにし、`--showConfig` の `paths` は基準を失うため。epic D-04 が iss-00012 に任せた確かめの結果として Epic に返す）",
 	"文脈の結果の突き合わせは、同じファイルに編集を出した文脈どうしの最終の内容で比べる。ある文脈が編集を出さないことは食い違いとみなさない（タスク担当、2026-12-04。`tsconfig.base.json` のように別名を持たない基底の設定の文脈が、別名の import を解決できずに編集を出さないだけで止まるのを避ける）",
-	"ディレクトリの移動は、その下の通常のファイル（隠しファイル、TypeScript でないファイルを含む）をすべて移動する。空の下位ディレクトリは移動せず、`EMPTY_DIRECTORY_NOT_MOVED` の警告にする（タスク担当、2026-12-04。ChangePlan はファイルだけを指すため）",
+	"ディレクトリの移動は、その下の通常のファイル（隠しファイル、TypeScript でないファイルを含む）をすべて移動する。空の下位ディレクトリは移動せず、`EMPTY_DIRECTORY_NOT_MOVED` の警告にする（タスク担当、2026-12-04。ChangePlan はファイルだけを指し、統合核は変えないため。apply の後、元の場所に空のディレクトリが残る）",
+	"包みで読む文脈では、TypeScript が最上位の設定の `files`・`include`・`exclude` に出す更新が元の設定に届かない。元の設定のファイルの本文にこれらの鍵があれば、`TSCONFIG_NOT_UPDATED` の警告（`path` は元の設定）を出す（タスク担当、2026-12-04、仕様レビュー round 1 の P2 から）",
 ]

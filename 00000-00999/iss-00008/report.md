@@ -32,3 +32,6 @@ ID: "iss-00008"
   - 同環境で S-01 の `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`（412件）、`git diff --check 7ae5784` がすべて成功。
 - S-02 `22d072237e91990ef89b5fd1016c634cbec89384`。影のコピー、ファイル単位の ResourceEvent から ChangePlan への変換、競合検出、Rope Project の作成と終了を実装。T-07〜T-08 を検証。コピー時はディレクトリ記述子を使い、祖先も含めてシンボリックリンクをたどらない。Rope のソースフォルダーが空の場合は影に対応するディレクトリを作る。テストは型付きの公開インターフェースを使い、変換の検査では操作関数を差し替える。
   - macOS / Python 3.15.2 で `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`（420件）、`git diff --check 7ae5784` がすべて成功。Rope 1.16.0 の Project 初期化で DeprecationWarning 1件。
+- S-03 `dfe5a35c57ac7a820d27273779ba7eb4aeddc39c`。AST のスコープ内でシンボルを解決し、名前の衝突、Rope に渡す文字オフセット、旧修飾名、確定できない参照の警告、構文・エンジンエラーの応答を実装。T-09〜T-11 と T-15 を検証。Rope の既定の対象に `.pyi` を追加した。モジュールを値として持つ束縛の改名で Rope が付加するファイル移動は除き、宣言と参照を更新する。
+  - CP-1 の P2 に対応。型付きの `ProjectSession.apply_changes` を通し、本物の Rope の内容変更、ファイル移動、フォルダー移動・削除を適用した。フォルダー内の相対パスの展開、CRLF の保持、統合核の ChangePlan 検証を回帰テストで確認。テストモジュールから Rope を import していない。
+  - macOS / Python 3.15.2 で `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`（459件）、`git diff --check 7ae5784` がすべて成功。Rope 1.16.0 の Project 初期化で DeprecationWarning 2件。

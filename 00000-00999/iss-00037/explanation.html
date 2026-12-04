@@ -9,51 +9,41 @@
 <!-- ▼ 説明資料の本文（Markdown）。編集するのはこのブロックだけです。 -->
 <script type="text/markdown" id="ds-source">
 ---
-title: この Scope の説明資料（題名を書き換えます）
-lead: この資料で理解できることを、初めて読む人にも分かるように1〜2文で書きます。
+title: 統合核の残りの補強と --version・BACKUP_CORRUPT の文書
+lead: apply の失敗の経路に残った弱い点と、バックエンドの一時領域の置き場所をどう直すか、何で確かめるかを説明します。
 category: 説明資料
 audience: 本日チームに加わった新メンバー
-status: 下書き
+status: 仕様
 ---
-
-<!-- spec-dock:explanation-skeleton -->
-<!-- 雛形から書き換えたら、上の印の行を消します。印が残っていると、検査は「雛形のまま」と判定します。 -->
 
 ## この資料で分かること
 
 :::summary
-- 読み終えたときに理解できていることを、1文ずつ書きます。
-- 背景、仕組み、失敗時の動き、確認方法のうち、特に伝えたい点を選びます。
-- 短い Scope なら、1〜2項目でかまいません。
+- Phase 1 の最終品質ゲートと手の確認で残った4つの弱い点と、その直し方。
+- `sem-refactor --version` と、README・Skill への `BACKUP_CORRUPT` の説明の追加。
+- 既存の安全の検査を弱めずに、どのテストで確かめるか。
 :::
 
 ## 背景と目的
 
-なぜこの Scope に取り組むのか、どの問題を解決するのかを具体的に説明します。
+iss-00027 の最終品質ゲートは合格しましたが、P2 として次の3つが残りました。置き換え直前の一時ファイルの照合を外しても気づくテストがないこと、肥大化した退避を全部読んで MemoryError になりうること、ディレクトリを作った直後の照合（lstat）が失敗すると空のディレクトリが残ること。iss-00029 では、締め切りでバックエンドを止めると、システムの TMPDIR に `sem-refactor-ts-*` が残ることが分かりました。
 
-## 全体の構成
+## 直し方
 
-構成要素の役割と関係を説明します。図は、理解を大きく助ける場合だけ入れます。
+- **退避の大きさ**: 退避を作るときに大きさを記録し、戻しで読むときは記録＋1バイトまでしか読みません。違えば `BACKUP_CORRUPT`（終了コード 6）で止まり、何も書きません。
+- **作成と控え**: 状態ディレクトリの計画・退避・作業ディレクトリを作る部品を1つにし、控えが取れなければ作ったばかりの空のディレクトリを消します。
+- **一時領域**: 統合核がバックエンドの子プロセスの `TMPDIR` を、実行ごとの作業ディレクトリ（状態ディレクトリの `tmp/` の下）に向けます。統合核がバックエンドを止めた後もこのディレクトリを消すので、システムの TMPDIR には何も残りません。
+- **退行のテスト**: 置き換え直前の照合だけが止められる書き換えを注入する4件のテストを足し、照合を外す変異で失敗することを確かめます。
 
-```plantuml id=overview
-@startuml
-title 全体の構成
-top to bottom direction
-actor "利用者" as User
-component "説明対象の仕組み" as System
-database "データ" as Data
-User -> System : 操作する
-System -> Data : 読み書きする
-System --> User : 結果を返す
-@enduml
-```
+## 対象外
+
+手の確認のやり直し（epic の R-20）は統括が行います。CLI そのものが SIGKILL で止まったときに状態ディレクトリの `tmp/` に残る作業ディレクトリの片付けは、今もある動きで、この Issue では扱いません。
 
 ## 確認方法
 
-読者が手元で確かめられる手順を書きます。
-
 ```sh
-spec-dock active show --json
+uv run pytest tests/test_apply.py tests/test_state.py tests/test_backend.py tests/test_cli.py tests/test_docs.py
+CI=1 uv run pytest tests/test_typescript_timeout.py
 ```
 </script>
 <script src="../../../design-system/ds.js"></script>

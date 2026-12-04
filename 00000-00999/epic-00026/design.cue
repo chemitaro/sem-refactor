@@ -42,6 +42,21 @@ design: {
 			"""
 		satisfies: ["R-11", "R-12", "R-13", "R-14"]
 	}
+	"D-05": {
+		title: "移動の後の空行の整形（iss-00035、iss-00036）"
+		text:  "Python は、前処理と Rope の結果に、変更したトップレベルの範囲の周りの空行だけを PEP 8 の形（定義の間は2行、末尾は改行1つ）に整える後処理を足す。変更していない部分の空行は変えない。あわせて、移動先のモジュールの docstring（と `from __future__` の import）より前に入った移動の範囲を、その後ろへ移す（docstring がモジュールの docstring でなくなる不具合。iss-00035 の再現で見つけた。2026-12-05 統括の判断）。TypeScript は、`configure` の `formatOptions` に元のファイルから推した字下げ（または `.editorconfig`）を渡し、新しいファイルの先頭の空行と元のファイルの末尾の余分な空行を落とす。どちらも ChangePlan を作るバックエンドの中で行い、統合核は変えない。"
+		satisfies: ["R-15", "R-16"]
+	}
+	"D-06": {
+		title: "残りの補強と文書（iss-00037）"
+		text:  "`--version` は argparse の `version` の動作で `importlib.metadata` の版を出す。退避の読み込みは manifest の大きさを上限に読む。TMPDIR の作業ディレクトリは、作ったプロセスの pid とロックの印を持たせ、生きていない pid のものだけを次の実行が片付ける（または作業ディレクトリを状態ディレクトリの tmp の下に作る）。README と SKILL.md に BACKUP_CORRUPT を足す。"
+		satisfies: ["R-17", "R-18", "R-19"]
+	}
+	"D-07": {
+		title: "手の確認のやり直し"
+		text:  "R-14 と同じ。統括が iss-00035〜iss-00037 のマージの後に行う。"
+		satisfies: ["R-20"]
+	}
 }
 
 compatibility: "JSON の形と終了コードは保つ。新しい誤りのコード `BACKUP_CORRUPT`、`MOVE_BREAKS_BARREL` を足し、docs の表に載せる。退避の置き方の変更は、新しい apply から使う（古い計画の退避を読む必要はない。apply は1回の要求の中で退避と戻しを済ませる）。"

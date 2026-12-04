@@ -12,9 +12,21 @@ ID: "iss-00011"
 
 ## Outcome
 
+- TypeScript バックエンドの土台（`backends/typescript/`、esbuild で `backend.mjs` に1ファイルでビルド、CI でソースとの一致と wheel への同梱を確認）と、対象の tsserver の解決・起動・対話・停止、`rename-symbol`、TypeScript の `doctor` を追加した。`move-file`・`move-symbol` は `not_implemented`（iss-00012・iss-00013）。
+- 仕様の変更は3回（tsconfig のプラグインの判定を `tsc --showConfig` の失敗で一律に止める、短縮のプロパティの補正）。どれも実装担当の実機の再現から。
+- 実装は Codex gpt-6.2-sol / medium（S-01 005dfad、S-02 216e60e、S-03 82e8db8、S-04 4fa10ef）。タスク担当が origin/main をマージ（b5b2154）。
+
 ## Verification
 
+- 合格したコミット b5b2154 で test_commands の9つがすべて終了コード0（pytest 608 件、Vitest 72 件）。最終品質ゲートと PR の CI はレビュー記録のとおり。
+
 ## Residual Risks / Follow-ups
+
+- tsserver への1つの要求は 100 秒で `ENGINE_ERROR`（no_response）。`--timeout` を延ばしても大きな対象の読み込みを待てない（仕様レビューの P2）。統合核の時間切れを要求で運ぶかを、Epic で検討する。
+- rename は標準の tsconfig の文脈1つ（`TSCONFIG_NOT_SEARCHED`）。網羅は iss-00012。
+- `tsc --showConfig` が失敗する tsconfig が根の中にあると、無関係でも rename が止まる（fail-closed の代償）。
+- R-02 の本文と includes が、短縮のプロパティの補正の例外を書いていない（仕様レビューの P3）。FQG-001（P3）：import 検査が複数行の import を照合しない。
+- 開発機の Homebrew の node が壊れている（libsimdjson）。手元では nodenv の Node.js を PATH の先頭に置いて検査した。
 
 ## レビュー記録
 
@@ -36,3 +48,4 @@ ID: "iss-00011"
   - 主レビュー（quality-gate-reviewer、Opus 5.5 / medium）：pass、P0〜P2 0、P3 1（FQG-001：backend.mjs の import 検査が複数行の import を照合しない）、7つの観点の coverage complete。
   - テストの列：9つのコマンドがすべて終了コード0（pytest 608 件、Vitest 72 件、ビルドの差分なし、wheel に backend.mjs）。最初の実行の pyright の失敗は、壊れた Homebrew の node を拾った環境の問題で、Node.js 24.21.0 を PATH の先頭に置いてやり直した。
   - closure はワークツリーの `.workbench/final-quality-gate/iss-00011-fqg1/closure.md`。
+- PR #20（https://github.com/chemitaro/sem-refactor/pull/20）の CI：run 47297407302（pull_request、head b5b2154）で ubuntu-latest・macos-latest × Python 3.11・3.14 の4ジョブがすべて success。observer は OBSERVED_CI_PASS、merge_readiness READY。GitHub は MERGEABLE・CLEAN（2026-12-04T08:29Z 観測）。

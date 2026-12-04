@@ -134,6 +134,9 @@ design: {
 			5. 衝突（F-06）: `Name` なら根の子の全項目（種類を問わない。`alias` を含む）、`Owner.member` なら Owner の `childItems` の全項目に、`text` が新しい名前のものがあれば `NAME_CONFLICT`（`details.existing: {kind, line}`）。
 			6. `rename`（`{file, line, offset, findInStrings: false, findInComments: false}`）: `info.canRename` が偽なら `UNSUPPORTED_TARGET`（`reason: "cannot_rename"`、`details.message` に `localizedErrorMessage`）。
 			   `locs` の各 `file` を `root` からの相対にし（`path.relative`。`..` で始まる・絶対パスのまま・成分に `node_modules` を含むなら `UNSUPPORTED_TARGET`（`reason: "outside_project"`、`details.path`））、各 `loc` を `{start, end, newText: (prefixText ?? "") + new_name + (suffixText ?? "")}` の編集にする。
+			   短縮のプロパティの補正（`Name` の改名だけ）: tsserver 5.1.6・5.9.3・6.0.3 は、import したクラスを値に使う短縮のプロパティ `{ Old }` の位置に、`prefixText` なし・`suffixText: ": Old"` を返し、そのままでは `{ New: Old }`（プロパティ名が変わり、値が消えた旧名を指す）になって型検査に通らない（実装担当が3つの版で再現）。
+			   トップレベルの宣言の改名は値の束縛の改名で、短縮のプロパティではプロパティ名を保ち値の側を変えるのが正しいので、次の条件をすべて満たす位置だけを `newText: Old + ": " + new_name` に補正する: 改名が `Name`、`prefixText` が空かない、`suffixText` がちょうど `": " + Old`、その位置の元の本文がちょうど `Old`。
+			   `Name` の改名で、それ以外の空でない `suffixText` が来たときは `UNSUPPORTED_TARGET`（`reason: "unexpected_rename_text"`、`details.path`、`details.line`、`details.suffix_text`）で止まる。`prefixText`（`Old: ` や `Old as ` など）はそのまま使う。`Owner.member` の改名ではプロパティ名を変えるのが目的なので、tsserver の出力を補正せずに使う（`{ newMember: member }` が正しい）。
 			7. 編集を D-06 で ChangePlan にする。`moves`、`creates`、`deletes`、`conflicts` は空。`warnings`: 探索した設定のうち標準の設定でないものごとに `{code: "TSCONFIG_NOT_SEARCHED", message: "References from <tsconfig> were not searched", path: <tsconfig>}`（D-04。並べた順）。
 			   `leftover_patterns: [旧名]`（`Owner.member` なら member。R-04）。`engine: {name: "tsserver", version}`。
 			"""

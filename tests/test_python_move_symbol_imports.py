@@ -7,10 +7,13 @@ from sem_refactor.backends.python.movesymbol import SymbolMove, validate_move_sy
 from sem_refactor.backends.python.protocol import BackendError
 
 
-def symbol_move(tmp_path: Path, destination: str = "src/pkg/b.py") -> SymbolMove:
+def symbol_move(
+    tmp_path: Path, destination: str = "src/pkg/b.py", *, existing: bool = True
+) -> SymbolMove:
     root = tmp_path / "target"
     put(root, "src/pkg/a.py", "value = 1\n")
-    put(root, destination)
+    if existing:
+        put(root, destination)
     return validate_move_symbol(root, "src/pkg/a.py", "value", destination, ("src",))
 
 
@@ -258,3 +261,13 @@ def test_check_result_warns_about_other_removed_imports_in_path_and_name_order(
             (client, "side_effect"),
         ]
     )
+
+
+def test_check_result_stops_cycle_with_new_destination(tmp_path: Path) -> None:
+    move = symbol_move(tmp_path, existing=False)
+    originals = {SOURCE: b"helper = 1\nvalue = helper\n"}
+    final = {
+        SOURCE: b"from . import b\nhelper = 1\n",
+        DESTINATION: b"from .a import helper\nvalue = helper\n",
+    }
+    assert_check_error(move, final, "circular_import", DESTINATION, 1, originals=originals)

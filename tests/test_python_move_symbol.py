@@ -113,6 +113,13 @@ def move_error(
         (
             "a.py",
             "value",
+            "regular/b.py",
+            "UNSUPPORTED_TARGET",
+            {"reason": "destination_parent_missing"},
+        ),
+        (
+            "a.py",
+            "value",
             "trap/b.py",
             "UNSUPPORTED_TARGET",
             {"reason": "destination_parent_missing"},

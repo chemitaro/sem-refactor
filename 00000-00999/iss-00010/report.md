@@ -26,6 +26,11 @@ ID: "iss-00010"
 - 仕様の変更と再レビュー（2026-12-04）：実装担当が S-01 の前に、Rope 1.16.0 で (1) 移動先の移動元からの変数の名前の import が消えず ImportError になること、(2) `value = 1; keep = 2` で keep も動くことを再現した（`.workbench/implement/iss-00010/rope-repro.py`、タスク担当も実行して確認）。実装担当の推奨の案をタスク担当が採り、移動先の該当の別名を前処理で除くこと（design D-05）と、定義の行にほかの文があれば止めること（`shared_line`、D-03）を足した。round 4 で合格（P0〜P3 0。`.workbench/spec-review/iss-00010/round-4.json`、`round-4.check.json` は exit 0。経過は `review-response.md`）。
   - 新しい固定（sha256）：requirement.cue `7160720a20031412ad54ead1544648e668bfabbf7c6ebded9a9f74c8a0cd5cbe`、design.cue `9ab5a6151639bdc97c93a51521d3c0159f825d2f639c7cd9956e0198347b6241`、plan.cue `ad8d01dae8a4d7784be798fde5d6a5739b270f2a7b41915aa81b77a7af9f32d3`（S-01 が doing の状態。status の更新を除く）。セッションの値と手順の割り当ては変わらない。最初の実装担当（ctx_27988d2b1bc1）は回答の前に終了したので、同じ値で起動し直す。
 
+- 最終品質ゲート（キャンペーン `iss-00010-fqg1`、standard、second_opinion none）：attempt 1 で合格（2026-12-04）。合格したコミット c73fadbde4f9eef0490ef99a2a2afd733dd1e762。
+  - 主レビュー（quality-gate-reviewer、Opus 5.5 / medium）：pass、P0〜P2 0、P3 1（FQG-001：前処理が書き換えた UTF-8 BOM 付きのファイルから BOM が落ちる。意味は変わらずプレビューで見える。情報のみ）、coverage complete（`attempts/01/review.check.json` exit 0）。
+  - テストの列：6コマンドがすべて終了コード0（pytest 741 件成功、59 件スキップは手元に pnpm の依存がない TypeScript のテスト。`attempts/01/tests/manifest.check.json` exit 0）。
+  - closure は worktree の `.workbench/final-quality-gate/iss-00010-fqg1/closure.md`。
+
 ## 実装記録
 
 - S-01 着手、仕様判断待ち。製品側の HEAD は開始コミット `47eb7966462951a12e0819253515c22345285db4`。基準検証の記録は `.workbench/implement/iss-00010/start.md`。

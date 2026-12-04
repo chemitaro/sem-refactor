@@ -28,6 +28,25 @@ External semantic refactoring CLI for coding agents (Claude Code, Codex, and oth
 
 Early initialization phase. See [docs/initial-design-handoff.md](docs/initial-design-handoff.md) for the agreed architectural direction and design requirements.
 
+## 開発
+
+Python 3.11 以上と uv を使います。依存関係を準備し、CLI と変更を確認します。
+
+```sh
+uv sync --locked
+uv run sem-refactor --help
+uv run ruff check
+uv run ruff format --check
+uv run pyright
+uv run pytest
+git diff --check
+```
+
+テストは `SEM_REFACTOR_STATE_DIR` をテストごとの一時ディレクトリに向けます。
+適用時はファイルを置き換える直前に内容とパスの境界を照合します。その照合後の短い間に、
+別プロセスが同じファイルに書き込んだり、途中のディレクトリを置き換えたりする競合は保証の対象外です。
+適用時のロックは助言的で、同じルートに対する sem-refactor の適用を排他します。
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

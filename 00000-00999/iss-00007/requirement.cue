@@ -54,9 +54,9 @@ requirements: {
 		acceptance: [
 			"偽のバックエンドを登録したテストで、バックエンドが受け取った要求の JSON が `{protocol: \"sem-refactor.backend/v1\", operation, root: <--root の実パス>, args, options, started_at_ns}` のキーだけを持ち、`args` が操作ごとの形（move-file `{from, to}`、move-symbol `{from, symbol, to}`、rename-symbol `{file, symbol, new_name}`、doctor `{}`）で、パスが `--root` からの相対の正規化した POSIX 表記になり、`started_at_ns` が起動の直前の時刻（テストの前後の `time.time_ns()` の間）である",
 			"言語固有の引数（`--source-root`（複数可）、`--python-venv`、`--tsconfig`（複数可））が、指定したものだけ要求の `options` に design D-02 の鍵で入り、指定がなければ `options` は `{}` になる。言語に合わない引数（python に `--tsconfig` など）は `INVALID_ARGUMENT`（終了コード2）で、バックエンドを起動しない",
-			"バックエンドの作業ディレクトリが状態ディレクトリの `tmp/` の下にあり（対象の外）、呼び出しの後に消える",
+			"バックエンドの作業ディレクトリが状態ディレクトリの `tmp/` の下にあり（対象の外）、呼び出しの後に消える（消せないときは状態ディレクトリの中に残るだけで、結果を変えない）",
 			"言語: `--language` があればそれ。なければ `.py` は python、`.ts` `.tsx` `.js` `.jsx` `.mts` `.cts` は typescript。ディレクトリ（move-file の `--from`）は、中の追跡対象のファイル（Git の worktree なら `git ls-files --cached --others --exclude-standard`、そうでなければ既知の除外を除いたもの）のうち上の拡張子を持つものが1つの言語だけを示すとき、その言語になる",
-			"拡張子が上のどれでもない、ディレクトリの中に上の拡張子のファイルがない、2つの言語が混ざるときは、バックエンドを起動せずに `LANGUAGE_AMBIGUOUS`（終了コード2）で止まり、`error.details` に判定に使ったパスと見つけた言語を示す",
+			"拡張子が上のどれでもない、ディレクトリの中に上の拡張子のファイルがない、2つの言語が混ざる、Git の worktree なのに Git でファイルの一覧が取れないときは、バックエンドを起動せずに `LANGUAGE_AMBIGUOUS`（終了コード2）で止まり、`error.details` に判定に使ったパスと見つけた言語を示す",
 		]
 	}
 	"R-02": {
@@ -79,6 +79,8 @@ requirements: {
 			"適用後の内容で探す: 編集のあるファイルは `new_content`、移動したファイルは移動先のパスで移動元の（編集を当てた）内容、作成したファイルは `content`。移動元と削除のパスは対象にならない（プランで旧パスを書き換えたファイルには、旧パスの警告が出ない）",
 			"UTF-8 で読めないファイル、1 MiB を超えるファイル、シンボリックリンク、境界の外へ解決されるパスは探さない（警告も誤りも出さない）",
 			"`leftover_patterns` が空、または空の文字列だけなら、探索をしない",
+			"対象の中のシンボリックリンクの別名（`alias` → `actual`）や、大文字・小文字だけ違う表記でプランが指すファイルも、一覧のファイルと同じファイルとして、適用後の内容で探す（iss-00006 の正規の鍵で対応させる）",
+			"Git の worktree なのに Git でファイルの一覧が取れないときは、探索をせず、警告 `LEFTOVER_SCAN_UNAVAILABLE` を1件入れる（既知の除外の歩みで代えない）",
 		]
 	}
 	"R-04": {
@@ -87,8 +89,8 @@ requirements: {
 			"`result` が `checks: [{id, language, status, message, hint}]` だけを持ち、`status` は `ok`、`warning`、`error` のどれか、`language` は共通の項目で null、言語の項目で `python`・`typescript`、`hint` は文字列か null",
 			"共通の項目: `root`（`--root` が存在するディレクトリか）、`state_dir`（状態ディレクトリが対象とその Git worktree の外にあり、書けるか）、`git_worktree`（Git の worktree か。でなければ warning）を、この順で返す",
 			"`--language` がなければ登録したすべての言語（python、typescript の順）、あれば その言語だけに `doctor` の要求を送り、応答の各項目に `language` を付けて、共通の項目の後に並べる",
-			"バックエンドが起動できない、時間切れ、契約に合わない応答、誤りの応答のときは、その言語の項目を `{id: \"backend\", status: \"error\"}` の1件にし（`message` に誤りの code、`hint` に直し方）、ほかの言語の項目は返す",
-			"`--root` が使えない、または状態ディレクトリが使えない（対象の中、書けない）ときは、バックエンドを起動せず、各言語の項目を `backend` の error 1件にする。どの場合も封筒は `ok: true`、終了コード0（引数の誤りを除く）",
+			"バックエンドが起動できない、時間切れ、契約に合わない応答、誤りの応答のときは、その言語の項目を `{id: \"backend\", status: \"error\"}` の1件にし（`message` に誤りの code、`hint` に直し方の文字列（null にしない））、ほかの言語の項目は返す",
+			"`--root` が使えない、または状態ディレクトリが使えない（対象の中、書けない）ときは、バックエンドを起動せず、各言語の項目を `backend` の error 1件にする。`--root` が使えないときは、状態ディレクトリを作らず何も書かない（`state_dir` も error）。どの場合も封筒は `ok: true`、終了コード0（引数の誤りを除く）",
 		]
 	}
 	"R-05": {
@@ -96,6 +98,7 @@ requirements: {
 		acceptance: [
 			"E1: `save_plan` と `apply` の前検証で、境界を確かめた後、ハッシュを読む前に、前パスの途中のディレクトリを `--root` の外の、同じ内容のファイルを持つディレクトリへのシンボリックリンクに置き換えると、外のファイルの内容でハッシュを一致させずに `PATH_OUTSIDE_ROOT`（`details.reason` が `outside_root` か `changed_during_apply`）で止まり、保存しない・対象に何も書かない（iss-00006 の読み方では、外のファイルの内容が同じなのでハッシュが一致して通ってしまう）",
 			"E4: `plan.json` が FIFO のとき、`apply` は待たずに（テストの時間切れの前に）`BACKEND_PROTOCOL_ERROR` で止まる。`plan.json` が、正しい内容のプランを指すシンボリックリンクのときも `BACKEND_PROTOCOL_ERROR` で止まり、対象に何も書かない",
+			"前パスの途中のディレクトリが（リンクでない）通常のファイルに置き換わっているときは、iss-00006 と同じく、保存では `BACKEND_RACE`、apply の前検証では `PLAN_STALE` になる（境界の違反にしない）",
 			"iss-00006 の既存のテスト（保存、境界、衝突、状態ディレクトリ、apply）が、要約の項目の追加に合わせた変更のほかは、そのまま通る",
 		]
 	}
@@ -115,7 +118,8 @@ failures: {
 		impact:   "壊れたプランや不完全なプランが保存され、適用される。止まらないバックエンドがエージェントを待たせ続ける"
 		recovery: """
 			終了コード4: 起動できない（コマンドがない、登録したバックエンドのモジュール・ファイルがない、実行できない）は `BACKEND_START_FAILED`、`--timeout` を超えたら子プロセスのグループごと止めて `BACKEND_TIMEOUT`、
-			標準出力が JSON 1つでない・`protocol` が違う・知らない鍵・表のバックエンドの行にない code・`ok: true` で終了の状態が0でない・プランの形の誤りは `BACKEND_PROTOCOL_ERROR`、
+			標準出力が JSON 1つでない・`protocol` が違う・知らない鍵・表のバックエンドの行にない code・`ok: true` で終了の状態が0でない・子が終わった後も子孫が標準出力か標準エラーを持ち続ける・プランの形の誤りは `BACKEND_PROTOCOL_ERROR`、
+			時間切れでは、別のセッションへ逃げた子孫が管を持っていても、統合核は待ち続けずに戻る。
 			バックエンドの `BACKEND_RACE` の応答と、統合核の再計算したハッシュの違いは `BACKEND_RACE`。どれも `error.details.backend` に言語と標準エラーの末尾（最大 4000 文字）を示す。
 			バックエンドの誤りの応答（`SYMBOL_NOT_FOUND`、`DESTINATION_EXISTS`、`UNSUPPORTED_ENGINE` など）は、同じ code と表の終了コード（3 または 4）で返す。どれも `plans/` に何も増えない。利用者は環境を直すか、`--timeout` を延ばすか、入力を直す
 			"""
@@ -128,7 +132,7 @@ failures: {
 	"F-03": {
 		title:    "プレビューと doctor の経路でも、引数のパスとプランのパスの境界（`PATH_OUTSIDE_ROOT`、`PATH_IS_SYMLINK`）と状態ディレクトリの位置（`STATE_DIR_INSIDE_TARGET`）を確かめ、違反なら止まる。引数と状態ディレクトリの違反はバックエンドを起動する前に、プランのパスの違反はバックエンドの応答の後、保存の前に止まる"
 		impact:   "対象の外のファイルをバックエンドに読ませる、対象の中にバックエンドの作業ディレクトリやプランを作る"
-		recovery: "終了コード3。引数の `--from`・`--to`・`--file` が `--root` の外（絶対パスやリンクの解決後）、`..` を含む、`.git` の下を指すときは `PATH_OUTSIDE_ROOT`。状態ディレクトリが対象の中なら `STATE_DIR_INSIDE_TARGET` で、作業ディレクトリもプランも作らない（doctor は R-04 のとおり項目の error にする）"
+		recovery: "終了コード3。引数の `--from`・`--to`・`--file` が `--root` の外（絶対パスやリンクの解決後）、`..` を含む（絶対パスの中の `..` も）、`.git` の下を指すときは `PATH_OUTSIDE_ROOT`（`--root` 自身を指すときは、相対・絶対とも `INVALID_ARGUMENT`、終了コード2）。状態ディレクトリが対象の中なら `STATE_DIR_INSIDE_TARGET` で、作業ディレクトリもプランも作らない（doctor は R-04 のとおり項目の error にする）"
 	}
 }
 

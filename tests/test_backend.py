@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import os
 import selectors
@@ -118,6 +119,12 @@ def test_backend_start_failure(
     monkeypatch.setenv("PATH", str(tmp_path))
     if command_kind in ("missing", "non_executable"):
         monkeypatch.setitem(backend.LAUNCHERS, language, lambda: [str(binary)])
+    if language == "python" and command_kind == "default":
+
+        def missing_python_backend(_name: str) -> None:
+            return None
+
+        monkeypatch.setattr(importlib.util, "find_spec", missing_python_backend)
 
     with pytest.raises(SemRefactorError) as error:
         backend.run_backend(

@@ -1,0 +1,196 @@
+import json
+import shutil
+import subprocess
+from pathlib import Path, PurePosixPath
+
+import pytest
+from test_preview import invoke
+
+FIXTURES = Path(__file__).parent / "fixtures" / "python"
+SOURCE_FILE = "src/pkg/core.py"
+
+
+def _fixture(tmp_path: Path, name: str) -> tuple[Path, Path]:
+    fixture = FIXTURES / name
+    target = tmp_path / "target"
+    shutil.copytree(fixture / "src", target / "src")
+    shutil.copyfile(fixture / "pyproject.toml", target / "pyproject.toml")
+    if (fixture / "venv_template").is_dir():
+        shutil.copytree(fixture / "venv_template", target / ".venv")
+    (target / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(target)], check=True)
+    subprocess.run(["git", "-C", str(target), "add", "--", "."], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(target),
+            "-c",
+            "user.name=Sem Refactor Test",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "Add fixture",
+        ],
+        check=True,
+    )
+    return target, fixture / "expected"
+
+
+def _files(root: Path) -> dict[str, bytes]:
+    return {
+        relative.as_posix(): path.read_bytes()
+        for path in root.rglob("*")
+        if ".git" not in (relative := path.relative_to(root)).parts and path.is_file()
+    }
+
+
+def _assert_applied(target: Path, before: dict[str, bytes], expected: Path) -> None:
+    changes = _files(expected)
+    assert changes
+    assert _files(target) == before | changes
+    result = subprocess.run(
+        ["git", "-C", str(target), "status", "--porcelain", "--ignored"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    expected_status = {f" M {path}" for path in changes}
+    if (target / ".venv").is_dir():
+        expected_status.add("!! .venv/")
+    assert set(result.stdout.splitlines()) == expected_status
+
+
+def test_function_rename_through_cli_and_apply(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target, expected = _fixture(tmp_path, "function")
+    before = _files(target)
+    status, envelope = invoke(
+        capsys,
+        "rename-symbol",
+        "--root",
+        str(target),
+        "--language",
+        "python",
+        "--file",
+        SOURCE_FILE,
+        "--symbol",
+        "compute",
+        "--to",
+        "calculate",
+        "--source-root",
+        "src",
+        "--python-venv",
+        ".venv",
+        "--json",
+    )
+    assert status == 0, envelope
+    assert _files(target) == before
+    result = envelope["result"]
+    assert result["files_changed"] == 2
+    assert any(
+        warning["code"] == "LEFTOVER_REFERENCE"
+        and warning["path"] == "src/pkg/consumer.py"
+        and warning["line"] == 9
+        and warning["pattern"] == "pkg.core.compute"
+        for warning in result["warnings"]
+    )
+    status, applied = invoke(
+        capsys, "apply", "--root", str(target), "--plan", result["plan_id"], "--json"
+    )
+    assert status == 0 and applied["ok"] is True, applied
+    _assert_applied(target, before, expected)
+
+
+def test_member_rename_through_cli_and_apply(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target, expected = _fixture(tmp_path, "member")
+    before = _files(target)
+    status, envelope = invoke(
+        capsys,
+        "rename-symbol",
+        "--root",
+        str(target),
+        "--language",
+        "python",
+        "--file",
+        SOURCE_FILE,
+        "--symbol",
+        "A.run",
+        "--to",
+        "execute",
+        "--json",
+    )
+    assert status == 0, envelope
+    assert _files(target) == before
+    result = envelope["result"]
+    assert result["files_changed"] == 1
+    assert any(
+        warning["code"] == "UNSURE_REFERENCE"
+        and warning["path"] == SOURCE_FILE
+        and warning["line"] == 21
+        for warning in result["warnings"]
+    )
+    status, applied = invoke(
+        capsys, "apply", "--root", str(target), "--plan", result["plan_id"], "--json"
+    )
+    assert status == 0 and applied["ok"] is True, applied
+    _assert_applied(target, before, expected)
+
+
+def test_target_pth_has_no_effect_on_the_plan(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target, _ = _fixture(tmp_path, "function")
+
+    def preview() -> dict[str, object]:
+        status, envelope = invoke(
+            capsys,
+            "rename-symbol",
+            "--root",
+            str(target),
+            "--language",
+            "python",
+            "--file",
+            SOURCE_FILE,
+            "--symbol",
+            "compute",
+            "--to",
+            "calculate",
+            "--json",
+        )
+        assert status == 0, envelope
+        plan_id = envelope["result"]["plan_id"]
+        stored = json.loads((tmp_path / "state" / "plans" / plan_id / "plan.json").read_bytes())
+        assert (
+            {edit["path"] for edit in stored["edits"]}
+            == set(stored["base_hashes"])
+            == {
+                SOURCE_FILE,
+                "src/pkg/consumer.py",
+            }
+        )
+        for path in stored["base_hashes"]:
+            assert not PurePosixPath(path).is_absolute()
+        return {
+            key: stored[key]
+            for key in (
+                "edits",
+                "moves",
+                "creates",
+                "deletes",
+                "base_hashes",
+                "warnings",
+                "conflicts",
+                "leftover_patterns",
+                "engine",
+            )
+        }
+
+    before = preview()
+    pth = target / ".venv/lib/python3.11/site-packages/editable.pth"
+    pth.write_text(f"{target}\n{target / 'src'}\n", encoding="utf-8")
+    assert preview() == before

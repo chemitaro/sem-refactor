@@ -1,0 +1,281 @@
+import errno
+import hashlib
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
+from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal, NotRequired, TypedDict
+
+from .environment import Environment
+from .protocol import BackendError
+
+_EXCLUDED_DIRECTORIES = frozenset(
+    {".git", ".venv", "venv", "node_modules", "__pycache__", ".tox", ".nox", "build", "dist"}
+)
+_VANISHED_OR_SYMLINK = {errno.ENOENT, errno.ENOTDIR, errno.ELOOP}
+_DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+@dataclass(frozen=True)
+class ResourceEvent:
+    kind: Literal["move", "create", "remove"]
+    path: str
+    destination: str | None = None
+
+
+class Warning(TypedDict):
+    code: str
+    message: str
+    path: NotRequired[str]
+    line: NotRequired[int]
+
+
+@dataclass(frozen=True)
+class OperationResult:
+    events: tuple[ResourceEvent, ...] = ()
+    warnings: tuple[Warning, ...] = ()
+
+
+class PlanChanges(TypedDict):
+    edits: list[dict[str, str]]
+    moves: list[dict[str, str]]
+    creates: list[dict[str, str]]
+    deletes: list[dict[str, str]]
+    base_hashes: dict[str, str]
+
+
+@dataclass(frozen=True)
+class WorkspaceResult:
+    changes: PlanChanges
+    warnings: tuple[Warning, ...]
+
+
+def _path_parts(path: str) -> list[str]:
+    parts = path.split("/")
+    if (
+        "\x00" in path
+        or "\\" in path
+        or any(part.lower() in {"", ".", "..", ".git"} for part in parts)
+    ):
+        raise ValueError(f"Invalid relative path: {path!r}")
+    path.encode("utf-8")
+    return parts
+
+
+@contextmanager
+def _parent(root: Path, path: str) -> Generator[tuple[int, str]]:
+    # Open relative to the preceding directory so a symlink cannot redirect a read.
+    *parents, name = _path_parts(path)
+    directory = os.open(root, _DIRECTORY_FLAGS)
+    try:
+        for part in parents:
+            child = os.open(part, _DIRECTORY_FLAGS, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        yield directory, name
+    finally:
+        os.close(directory)
+
+
+def source_lstat(root: Path, path: str) -> os.stat_result:
+    with _parent(root, path) as (directory, name):
+        return os.lstat(name, dir_fd=directory)
+
+
+def _read_source(root: Path, path: str) -> bytes | None:
+    try:
+        with _parent(root, path) as (directory, name):
+            if not stat.S_ISREG(os.lstat(name, dir_fd=directory).st_mode):
+                return None
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            with os.fdopen(os.open(name, flags, dir_fd=directory), "rb") as file:
+                if stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                    return file.read()
+    except OSError as error:
+        if error.errno not in _VANISHED_OR_SYMLINK:
+            raise
+    return None
+
+
+def _git_paths(root: Path) -> Iterator[str]:
+    try:
+        result = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "--",
+                ".",
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=15,
+            check=True,
+            env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise BackendError(
+            "UNSUPPORTED_ENGINE",
+            "Git could not list target files",
+            {"reason": "git_listing_unavailable"},
+        ) from error
+    for path in result.stdout.split(b"\0"):
+        if path:
+            yield os.fsdecode(path)
+
+
+def _walk_paths(root: Path) -> Iterator[str]:
+    for directory, children, files in os.walk(root, followlinks=False):
+        children[:] = [name for name in children if name not in _EXCLUDED_DIRECTORIES]
+        for name in files:
+            yield (Path(directory) / name).relative_to(root).as_posix()
+
+
+def _source_paths(root: Path) -> Iterator[str]:
+    def has_git_marker(directory: Path) -> bool:
+        marker = directory / ".git"
+        return marker.is_dir() or marker.is_file()
+
+    with_git = any(has_git_marker(parent) for parent in (root, *root.parents))
+    paths = _git_paths(root) if with_git else _walk_paths(root)
+    for path in sorted(set(paths)):
+        if Path(path).suffix not in {".py", ".pyi"}:
+            continue
+        try:
+            _path_parts(path)
+        except ValueError:
+            continue
+        yield path
+
+
+def _hash(data: bytes) -> str:
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def _copy_sources(root: Path, shadow: Path) -> dict[str, str]:
+    hashes: dict[str, str] = {}
+    for path in _source_paths(root):
+        data = _read_source(root, path)
+        if data is None:
+            continue
+        destination = shadow / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+        hashes[path] = _hash(data)
+    return hashes
+
+
+def _final_paths(
+    originals: dict[str, str], events: tuple[ResourceEvent, ...]
+) -> dict[str, str | None]:
+    current: dict[str, str | None] = {path: path for path in originals}
+    for event in events:
+        _path_parts(event.path)
+        if event.kind == "create":
+            if event.path in current:
+                raise ValueError(f"Created file already exists in shadow: {event.path}")
+            current[event.path] = None
+        elif event.kind == "remove":
+            del current[event.path]
+        else:
+            destination = event.destination
+            if destination is None:
+                raise ValueError("Move event has no destination")
+            _path_parts(destination)
+            original = current.pop(event.path)
+            if destination in current:
+                raise ValueError(f"Move destination already exists in shadow: {destination}")
+            current[destination] = original
+    return current
+
+
+def _decode(path: str, data: bytes) -> str:
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise BackendError(
+            "UNSUPPORTED_TARGET", "Plan content must be UTF-8", {"path": path}
+        ) from error
+
+
+def _changes(
+    shadow: Path, originals: dict[str, str], events: tuple[ResourceEvent, ...]
+) -> PlanChanges:
+    current = _final_paths(originals, events)
+    surviving: dict[str, str] = {
+        original: path for path, original in current.items() if original is not None
+    }
+    edits: list[dict[str, str]] = []
+    moves: list[dict[str, str]] = []
+    deletes: list[dict[str, str]] = []
+    base_hashes: dict[str, str] = {}
+    for original, digest in originals.items():
+        path = surviving.get(original)
+        if path is None:
+            deletes.append({"path": original})
+            base_hashes[original] = digest
+            continue
+        data = (shadow / path).read_bytes()
+        if path != original:
+            moves.append({"from": original, "to": path})
+            base_hashes[original] = digest
+        if _hash(data) != digest:
+            edits.append({"path": original, "new_content": _decode(original, data)})
+            base_hashes[original] = digest
+    creates = [
+        {"path": path, "content": _decode(path, (shadow / path).read_bytes())}
+        for path in sorted(current)
+        if current[path] is None
+    ]
+    return PlanChanges(
+        edits=edits, moves=moves, creates=creates, deletes=deletes, base_hashes=base_hashes
+    )
+
+
+def _check_race(root: Path, paths: dict[str, str], started_at_ns: int) -> None:
+    changed: list[str] = []
+    for path in paths:
+        try:
+            info = source_lstat(root, path)
+        except OSError as error:
+            if error.errno not in _VANISHED_OR_SYMLINK:
+                raise
+            changed.append(path)
+        else:
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or max(info.st_mtime_ns, info.st_ctime_ns) >= started_at_ns
+            ):
+                changed.append(path)
+    if changed:
+        raise BackendError(
+            "BACKEND_RACE", "Source files changed during planning", {"paths": changed}
+        )
+
+
+def build_plan(
+    root: Path,
+    cwd: Path,
+    started_at_ns: int,
+    environment: Environment,
+    operation: Callable[[Path, Environment], OperationResult],
+) -> WorkspaceResult:
+    shadow = Path(tempfile.mkdtemp(prefix="shadow-", dir=cwd))
+    try:
+        originals = _copy_sources(root, shadow)
+        result = operation(shadow, environment)
+        changes = _changes(shadow, originals, result.events)
+        _check_race(root, changes["base_hashes"], started_at_ns)
+        return WorkspaceResult(changes, result.warnings)
+    finally:
+        shutil.rmtree(shadow)

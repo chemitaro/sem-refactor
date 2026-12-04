@@ -9,7 +9,7 @@ goal: "TypeScript の move-symbol の結果を対象のプロジェクトの書�
 // テストは一時ディレクトリの中だけで対象と状態ディレクトリ（SEM_REFACTOR_STATE_DIR）を作る。CLI を子プロセスで起動するテストを足すときは、iss-00015 の e2e と同じく許可した環境変数だけを渡し、出力に環境変数の値を出さない。
 steps: {
 	"S-01": {title: "書式の推定と受け渡し（D-01、D-02、D-03、D-05）: 新しい backends/typescript/src/format.ts の inferFormatOptions と .editorconfig の読み取り、TsServer.start と runInContexts の formatOptions、movesymbol.ts からの受け渡し、新しい fixture（tests/fixtures/typescript/format/）、既存の期待のファイル expected/move-symbol-*（字下げと {} の部分だけ）の更新。確かめ: T-01、T-02、T-03、T-06。完了: test_commands が通り、backend.mjs がビルドと一致する。区切りのレビューなし", realizes: ["R-01", "R-02", "F-01", "F-02"], status: "done", session: "impl"}
-	"S-02": {title: "空行の整え（D-04、D-05）: format.ts の normalizeCreatedFile と normalizeSourceEnding、movesymbol.ts からの呼び出し（BOM、conflicts、残る参照の検証に渡す内容）、既存の期待のファイル（空行の部分）の更新。確かめ: T-04、T-05、T-06。完了: test_commands が通り、backend.mjs がビルドと一致する。区切りのレビューなし", realizes: ["R-03", "R-04", "F-01"], status: "todo", after: ["S-01"], session: "impl"}
+	"S-02": {title: "空行の整え（D-04、D-05）: format.ts の normalizeCreatedFile と normalizeSourceEnding、movesymbol.ts からの呼び出し（BOM、conflicts、残る参照の検証に渡す内容）、既存の期待のファイル（空行の部分）の更新。確かめ: T-04、T-05、T-06。完了: test_commands が通り、backend.mjs がビルドと一致する。区切りのレビューなし", realizes: ["R-03", "R-04", "F-01"], status: "done", after: ["S-01"], session: "impl"}
 }
 
 tests: {

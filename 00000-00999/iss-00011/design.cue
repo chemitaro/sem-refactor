@@ -63,7 +63,7 @@ design: {
 			- 要求の形（epic-00002 D-03）: 鍵はちょうど `protocol`、`operation`、`root`、`args`、`options`、`started_at_ns`。`protocol` は `"sem-refactor.backend/v1"`、`operation` は `move-file`、`move-symbol`、`rename-symbol`、`doctor` のどれか、
 			  `root` は絶対パスの文字列で、`fs.realpathSync(root) === root` かつディレクトリ。`args` は操作ごとの鍵ちょうど（rename-symbol `{file, symbol, new_name}` は空でない文字列、doctor `{}`、move-file `{from, to}`、move-symbol `{from, symbol, to}`）。
 			  `options` はオブジェクトで、鍵は `tsconfigs`（空でない文字列のリスト）だけを許す。違えば `INVALID_REQUEST`（`details.field`）。
-			- `started_at_ns`: `JSON.parse` の数は 2^53 を超えると精度を失うので、元の文字列から、最上位のオブジェクトの鍵 `"started_at_ns"` に続く10進の整数の字句（正規表現 `"started_at_ns"\\s*:\\s*(\\d+)` がちょうど1回一致すること、かつ `JSON.parse` の値が数であること）を `BigInt` で読む。満たさなければ `INVALID_REQUEST`。
+			- `started_at_ns`: `JSON.parse` の数は 2^53 を超えると精度を失うので、元の文字列から、最上位のオブジェクトの鍵 `"started_at_ns"` に続く10進の整数の字句（正規表現 `"started_at_ns"\\s*:\\s*(\\d+)\\s*[,}]` がちょうど1回一致すること、かつ `JSON.parse` の値が `Number.isInteger` で 0 以上であること。小数・指数・負は一致しない）を `BigInt` で読む。満たさなければ `INVALID_REQUEST`。
 			- move-file と move-symbol は、要求の検証を通った後に `UNSUPPORTED_TARGET`（`details.reason: "not_implemented"`）を返す（iss-00012、iss-00013 が置き換える）。
 			- 応答: 成功 `{protocol, ok: true, plan}`（doctor は `{protocol, ok: true, checks}`）、失敗 `{protocol, ok: false, error: {code, message, details}}`。鍵はこれだけ。
 			  `BackendError(code, message, details)` の code は epic D-09 のバックエンドの行（`SYMBOL_NOT_FOUND`、`SYMBOL_AMBIGUOUS`、`DESTINATION_EXISTS`、`NAME_CONFLICT`、`UNSUPPORTED_SYNTAX`、`UNSUPPORTED_TARGET`、`INVALID_REQUEST`、`UNSUPPORTED_ENGINE`、`ENGINE_ERROR`、`BACKEND_RACE`）の型に限る。
@@ -94,7 +94,8 @@ design: {
 			- 応答を返さない要求は `open` と `exit` だけ（protocol の型で応答の型がない）。それ以外（`configure`、`projectInfo`、`navtree`、`rename`）は応答を待つ。
 			- 応答の `success` が偽: `message` が `Unrecognized JSON command` で始まれば `UNSUPPORTED_ENGINE`（`reason: "unsupported_command"`、`details.command`）、それ以外は `ENGINE_ERROR`（`details.command`、`details.message`）。
 			- 子が終わった（`exit`）・標準出力が閉じた・`spawn` が失敗したときは、待っている要求をすべて `ENGINE_ERROR`（`reason: "exited"`、`details.exit_code`、`details.signal`、`details.stderr_tail`）で失敗させる。
-			- 書き込みの要求（`saveto`、`reload` など）は型で使えないようにし、送らない。応答の時間切れは持たない（requirement の decisions）。
+			- 書き込みの要求（`saveto`、`reload` など）は型で使えないようにし、送らない。
+			- 応答を待つ要求は、送ってから既定 100 秒（`TsServer` の生成の引数で変えられ、vitest が短くする。本番の入口は既定を使い、環境変数では変えない）応答がなければ `ENGINE_ERROR`（`reason: "no_response"`、`details.command`）。
 			停止（`stop()`。何度呼んでもよい）: `exit` を送り、子の `exit` を最大 2 秒待ち、終わらなければ `SIGKILL` を送り、`exit` を待つ。子が自分で作った子孫はない（自動の型の取得を止めているため）。
 			"""
 		satisfies: ["R-01", "F-01", "F-03"]
@@ -106,9 +107,11 @@ design: {
 			  `options.tsconfigs` の各値は、`root` からの相対（または `root` の中の絶対パス）に正規化し、`..` を含む・`root` の外・通常のファイルでないものは `INVALID_REQUEST`（`details.tsconfig`）。指定はリストの先頭に足す（重複を除く）。
 			- 標準の設定 `defaultConfigFor(root, file)`: `file` のディレクトリから `root` まで（`root` を含む）上へたどり、各ディレクトリで `tsconfig.json`、次に `jsconfig.json` を見て、最初に通常のファイルとして在るもの。なければ `UNSUPPORTED_TARGET`（`reason: "no_tsconfig"`）。
 			  `options.tsconfigs` が与えられ、その中に標準の設定がないときは `UNSUPPORTED_TARGET`（`reason: "tsconfig_context_not_supported"`、`details.tsconfigs`。複数・標準の名前でない文脈は iss-00012）。
-			- プラグイン `findPluginDeclarations(engine, root, configs) -> [{tsconfig, plugins: [name]}]`: `createRequire` で `packageDir/lib/typescript.js` を読み込み（D-03 の境界の確認を通したパッケージ）、各設定（探索の全部）について
-			  `ts.readConfigFile(path, ts.sys.readFile)` と `ts.parseJsonConfigFileContent(config, <ts.sys の useCaseSensitiveFileNames・readDirectory・fileExists・readFile だけの host>, dirname(path), undefined, path)` を行い、`options.plugins` が空でない設定を集める。
-			  `projectReferences` の各 `path`（ディレクトリなら `tsconfig.json` を足す）も、まだ見ていなければ同じく調べる（`root` の外を指す参照も読むだけで調べる）。読めない設定は飛ばす（tsserver も読めない）。
+			- プラグイン `findPluginDeclarations(engine, root, configs) -> [{tsconfig, plugins: [name], verified: bool}]`: バックエンドのプロセスには typescript を読み込まない。各設定（探索の全部）について、
+			  `spawn(process.execPath, [packageDir/lib/tsc.js, "--showConfig", "-p", <設定の絶対パス>], {cwd: root, env: D-03 と同じ})` を動かし（標準出力をためる。1つあたり 60 秒で止め、止めたら失敗とみなす）、
+			  終了の状態0で標準出力が JSON なら、`compilerOptions.plugins` が空でないとき `{verified: true}` で集め、`references` の各 `path`（設定のディレクトリからの相対。ディレクトリなら `tsconfig.json` を足す）も、まだ見ていなければ同じく調べる（`root` の外を指す参照も読むだけで調べる）。
+			  失敗（0でない終了、JSON でない。入力のない設定の TS18003 など）したときは、その設定の本文（UTF-8）に `"plugins"` の文字列があれば `{plugins: [], verified: false}` で集める（fail-closed）。本文も読めない設定は飛ばす（tsserver も読めない）。
+			  `tsc.js --showConfig` はプラグインを読み込まず、何も書かない（typescript 6.0.3 で確かめた。テスト T-05 で印のファイルがないことを確かめる）。
 			  1件でもあれば、rename-symbol は tsserver を起動せずに `UNSUPPORTED_TARGET`（`reason: "language_service_plugins"`、`details.configs`）。doctor は warning にする（D-07）。
 			- tsserver の `projectInfo` の `configFileName` は、`root` を足した標準の設定の絶対パスと比べ（大文字・小文字を区別しないファイルシステムでは畳んで比べる）、違えば `ENGINE_ERROR`（`reason: "unexpected_project"`、`details.expected`、`details.actual`。epic D-04 の fail-closed）。
 			"""
@@ -117,7 +120,7 @@ design: {
 	"D-05": {
 		title: "rename-symbol（rename.ts）"
 		text: """
-			1. 引数: `args.file` は `root` からの相対（統合核が正規化済み）で、`root` の中の通常のファイル（シンボリックリンクでない）。違えば `INVALID_REQUEST`。
+			1. 引数: `args.file` は `root` からの相対（統合核が正規化済み）で、`fs.lstatSync` が通常のファイル（シンボリックリンクでない）。ない・シンボリックリンク・通常でないなら `INVALID_REQUEST`（`details.field: "file"`）。tsserver が返したほかのファイルの読み取りの誤りは D-06 の `UNSUPPORTED_TARGET`。
 			   `args.symbol` は `Name` か `Owner.member`（`.` で分けて1つか2つの空でない部分。ほかは `INVALID_REQUEST`）。
 			   `args.new_name` は識別子: `/^[\\p{ID_Start}$_][\\p{ID_Continue}$\\u200C\\u200D]*$/u` に合い、ECMAScript の予約語（`break`〜`yield`、`await`、`enum`、`implements`、`interface`、`let`、`package`、`private`、`protected`、`public`、`static`、`null`、`true`、`false`）でなく、旧名と違う。違えば `INVALID_REQUEST`（F-06）。
 			2. エンジンを解決し（D-03）、標準の設定を決め（D-04）、プラグインを調べる（D-04）。ここまでは tsserver を起動しない。
@@ -155,7 +158,7 @@ design: {
 			`checks` は次の順の4項目（各 `{id, status, message, hint?}`。`hint` は error と warning のときだけ）。tsserver は起動せず、対象に書かない。
 			1. `node`: 主版が 20 以上なら ok（`message: "Node.js v<版>"`）、未満なら error（`hint: "Install Node.js 20 or later."`）。
 			2. `tsserver`: D-03 の解決が通れば ok（`message: "<root からの相対の tsserver.js> (TypeScript <版>)"`。境界が Git の最上位で root の外なら最上位からの相対）。
-			   `UNSUPPORTED_ENGINE` なら error（`message` に reason と見つかった版・場所、`hint`: not_found・outside_root は「Install typescript 5.1–6.x in the target project (e.g. `npm install -D typescript@6`).」、version・tsserver_missing は「Use typescript >=5.1 <7 (TypeScript 7 native builds do not ship lib/tsserver.js).」）。
+			   `UNSUPPORTED_ENGINE` なら error（`message` に reason と見つかった版・場所、`hint`: not_found・outside_root は「Install typescript 5.1–6.x in the target project (e.g. `npm install -D typescript@6`).」、version・tsserver_missing は「Use typescript >=5.1 <7 (TypeScript 7 native builds do not ship lib/tsserver.js).」、node_version は「Install Node.js 20 or later.」）。
 			3. `tsconfig`: 探索（D-04）の一覧が空でなければ ok（`message` に一覧を `, ` でつないだもの）、空なら warning（`hint: "Add a tsconfig.json or jsconfig.json to the target project."`）。
 			4. `tsconfig_plugins`: `tsserver` が ok のときだけ D-04 で調べ、宣言がなければ ok、あれば warning（`message` に設定とプラグインの名前、`hint: "Commands stop on projects whose tsconfig declares compilerOptions.plugins."`）。`tsserver` が error なら warning（`message: "skipped: tsserver is not available"`）。調べる途中の例外も warning。
 			Node.js の版の誤りでも、ほかの項目は続ける（doctor は常に `ok: true`）。

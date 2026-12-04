@@ -109,7 +109,7 @@ failures: {
 	}
 	"F-03": {
 		title: "tsserver が落ちた、誤りを返したときは、tsserver を終わらせ、部分的なプランを返さない（`ENGINE_ERROR`、epic F-04）"
-		text:  "応答しない場合は、統合核の `--timeout` がプロセスのグループを止めて `BACKEND_TIMEOUT` になる（decisions）。"
+		text:  "応答しない（1つの要求に 100 秒応答がない）ときも `ENGINE_ERROR`（`reason: \"no_response\"`）。統合核の `--timeout` が先に切れたときは、統合核がプロセスのグループを止めて `BACKEND_TIMEOUT` になる（decisions）。"
 	}
 	"F-04": {
 		title: "計算の途中で、前パスのファイルの `st_mtime_ns` か `st_ctime_ns` が `started_at_ns` 以後になったときは止まる（`BACKEND_RACE`、epic F-06）"
@@ -127,7 +127,7 @@ failures: {
 
 constraints: [
 	"開発の依存は `backends/typescript/package.json` だけに置く。対象の fixture と利用者の環境には入らない（init-00001 R-01）",
-	"protocol の型は、開発の依存の typescript（6.0.3）の `ts.server.protocol` から型だけを使う。`backend.mjs` は実行時に開発の typescript を含まない",
+	"protocol の型は、開発の依存の typescript（6.0.3）の `ts.server.protocol` から型だけを使う。バックエンドのプロセスは実行時に typescript（開発の依存も対象のものも）を読み込まない。対象の typescript は、境界と版を確かめた上で、子プロセス（`tsserver.js` と `tsc.js --showConfig`）としてだけ動かす（epic-00004 の constraints）",
 	"バックエンドは対象のファイルに書かず、対象の中にファイルを作らず、tsserver に書き込みの要求（`saveto` など）を送らず、tsserver にログ・トレースの引数（`--logFile`、`--traceDirectory`）を渡さない（epic-00002 D-03）",
 	"公開 OSS: 秘密、個人の情報、機械固有の絶対パスをコミットしない。テストは一時ディレクトリの中だけで対象と状態ディレクトリ（`SEM_REFACTOR_STATE_DIR`）を作る",
 	"開発機によっては Homebrew の `node` が壊れているので、手順とテストは `PATH` の先頭にある動く Node.js（20 以上）を使い、特定の機械のパスを書かない",
@@ -137,7 +137,7 @@ constraints: [
 decisions: [
 	"rename-symbol は、操作の対象のファイルの標準の設定（ファイルのディレクトリから `root` まで上へたどって、各ディレクトリで `tsconfig.json`、次に `jsconfig.json` を見て最初に見つかったもの）の文脈1つで計算する。複数の文脈の網羅と F-08 は iss-00012（epic の slices の範囲）。ほかに見つかった設定は、プランの警告 `TSCONFIG_NOT_SEARCHED` で示す（タスク担当、2026-12-04、epic-00004 plan.cue の slices の解釈）",
 	"TS の版の行列は、CI のジョブを増やさず、pytest のパラメータで 5.1.6、5.9.3、6.0.3 を回す。版は `backends/typescript/package.json` の開発の依存の別名（`npm:typescript@<版>`）で固定し、テストはそれを fixture の `node_modules/typescript` にシンボリックリンクでなく写す（タスク担当、2026-12-04、epic D-06 の「写す版の用意の方法は iss-00011 で決める」）",
-	"tsserver が応答しないときは統合核の `BACKEND_TIMEOUT` に任せ、バックエンドは独自の時間切れを持たない（F-03。部分的なプランを返さない、tsserver を終わらせる、の意味は統合核のグループの停止で保たれる。タスク担当、2026-12-04）",
+	"tsserver の無応答（epic F-04）は、バックエンドが要求ごとに 100 秒（統合核の `--timeout` の既定 120 秒より短い）待って `ENGINE_ERROR`（`no_response`）にする。要求は統合核の時間切れを運ばないので、利用者が `--timeout` を 100 秒以下にしたときは統合核の `BACKEND_TIMEOUT` が先に働く（どちらも tsserver を終わらせ、部分的なプランを返さない。タスク担当、2026-12-04）",
 	"プラグインを読み込ませない tsserver の起動の方法はない、と判断した: typescript 6.0.3 の `Project.enablePluginsWithOptions` は `options.plugins` があれば、ホストが `require` を持つ限り（Node.js のサーバーは常に持つ）、`--pluginProbeLocations` と実行中の tsserver の `../../..`（対象の `node_modules`）から読み込み、公開の起動の引数（`--globalPlugins`、`--pluginProbeLocations`、`--allowLocalPluginLoads`、`--serverMode`）に、意味の解析を保ったまま止めるものがない。そこで宣言があれば止まる（F-05。タスク担当、2026-12-04、typescript 6.0.3 の `lib/typescript.js` と `lib/_tsserver.js` を読んだ結果）",
-	"tsconfig の `plugins` の判定は、`extends` を正しくたどるため、対象と同じ typescript のパッケージの `lib/typescript.js`（tsserver と同じ境界の確認を通したもの）をバックエンドのプロセスに読み込み、`readConfigFile` と `parseJsonConfigFileContent` で行う。対象の tsserver を動かすのと同じ信頼の範囲（対象のエンジン）で、対象のソースのコードは実行しない（タスク担当、2026-12-04）",
+	"tsconfig の `plugins` の判定は、`extends` を正しくたどるため、対象の typescript の `lib/tsc.js`（tsserver と同じ境界と版の確認を通したもの）を `--showConfig -p <設定>` で子プロセスとして動かし、出力の JSON の `compilerOptions.plugins` と `references` で行う。`--showConfig` はプラグインを読み込まず、何も書かない（typescript 6.0.3 で確かめた）。入力のない設定（TS18003）などで失敗したときは、その設定の本文に `\"plugins\"` の文字列があれば宣言ありとみなす（fail-closed。タスク担当、2026-12-04）",
 ]

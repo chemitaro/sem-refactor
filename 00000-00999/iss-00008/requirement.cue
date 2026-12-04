@@ -114,8 +114,8 @@ failures: {
 		text: """
 			`SYMBOL_NOT_FOUND` の `details.candidates` には、探した場所（モジュールのスコープ、またはクラスの本体）の定義の名前を、ソースの順に最大 50 件入れる。
 			`ClassName.member` の `ClassName` に当たるクラスの文がモジュールのスコープに2つ以上あれば `SYMBOL_AMBIGUOUS`（`details.candidates` に各定義の `line`）。
-			同じスコープの同じ名前の複数の束縛（再代入、`@property` と setter など）は1つのシンボルとして扱う。
-			名前が import の束縛だけなら `UNSUPPORTED_TARGET`（定義の場所での改名を促す）。`args.symbol` が `Name` か `A.b` の形でなければ `INVALID_REQUEST`。
+			同じスコープの同じ名前の複数の束縛（再代入など）は1つのシンボルとして扱う。
+			名前が import の束縛だけなら `UNSUPPORTED_TARGET`（定義の場所での改名を促す）。プロパティ（`@property`、`@<名前>.setter`・`.getter`・`.deleter` で装飾した定義がある名前）も `UNSUPPORTED_TARGET`（Rope 1.16 が setter の装飾子を改名せず、壊れたプランになるため）。`args.symbol` が `Name` か `A.b` の形でなければ `INVALID_REQUEST`。
 			"""
 	}
 	"F-02": {
@@ -140,7 +140,9 @@ failures: {
 			`INVALID_REQUEST`: JSON でない、`protocol` が違う、未知の操作、`args` や `options` の鍵の過不足・型の誤り、`root` が絶対パスの既存のディレクトリでない、
 			`started_at_ns` が整数でない、`args.file` がない、`source_roots` が root の外か存在しないディレクトリ、`python_venv` が存在しないディレクトリ、
 			作業ディレクトリ（起動したときの作業ディレクトリ）の実パスが root の中にある、move-file・move-symbol（この Issue では未実装）。
-			`UNSUPPORTED_TARGET`: `args.file` が `*.py`・`*.pyi` の通常のファイルでない（シンボリックリンクを含む）、編集の結果が UTF-8 で表せない。
+			ただし doctor では、`options` の値の誤り（`source_roots`、`python_venv`）を `INVALID_REQUEST` にせず、その項目を `error` にしてほかの項目を返す（R-05、design.cue D-08）。
+			`UNSUPPORTED_TARGET`: `args.file` が `*.py`・`*.pyi` の通常のファイルでない（シンボリックリンクを含む）、写す集合（Git で無視されたもの、既知の除外の下のもの）に入らない、編集の結果が UTF-8 で表せない。
+			`UNSUPPORTED_ENGINE`: root が Git の worktree の中（root か祖先に `.git` がある）なのに、`git` の一覧が取れない。
 			"""
 	}
 }
@@ -154,6 +156,8 @@ constraints: [
 
 decisions: [
 	"同じスコープの同じ名前の束縛は1つのシンボルとし、最初の定義の位置で改名する（Rope が同じスコープの束縛をまとめて改名することを、Rope 1.16 で確かめた。タスク担当、2026-12-04）",
+	"プロパティの改名は、この Issue では UNSUPPORTED_TARGET で断る（Rope 1.16 が `@x.setter` の `x` を改名しないことを確かめた。壊れたプランを返さないため。タスク担当、2026-12-04、仕様レビュー round 1 の P2 を受けて）",
+	"Git の worktree の中で一覧が取れないときは、歩く一覧に切り替えず UNSUPPORTED_ENGINE で止まる（無視されたファイルを書き換えないため。統合核の ListingUnavailable と同じ考え方）",
 	"Rope が確かでない参照は書き換えず、`UNSURE_REFERENCE` の警告にする（Rope 1.16 では、注釈だけで型が決まる `a.run()` が unsure になることを確かめた。タスク担当、2026-12-04）",
 	"move-file と move-symbol は、iss-00009・iss-00010 までは `INVALID_REQUEST`（`operation_not_implemented`）を返す（D-09 の表で最も近い code。タスク担当、2026-12-04）",
 	"バックエンドの終了の状態は、成功の応答で 0、誤りの応答で 1（統合核は誤りの応答の終了の状態を見ない）",

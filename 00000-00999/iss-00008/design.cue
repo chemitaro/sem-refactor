@@ -25,14 +25,14 @@ design: {
 			| `environment.py` | source folders、`.venv`、site-packages、対象の Python の版、Rope の版の確かめ（D-03） |
 			| `workspace.py` | 影の作業コピー、ChangePlan への変換、BACKEND_RACE の検出（D-04） |
 			| `symbols.py` | `ast` によるシンボルの解決、offset への変換、新しい名前の衝突の検査、モジュールの修飾名（D-05） |
-			| `engine.py` | Rope を import する唯一のモジュール。Project の開き方、Rename の計算、Rope の例外の写し（D-06） |
+			| `engine.py` | Rope を import する唯一のモジュール。Project の開き方、Rename の計算、変更の影への適用と Change の木の走査、Rope の例外の写し（D-06） |
 			| `operations.py` | rename-symbol の流れ（D-07） |
 			| `doctor.py` | doctor の項目（D-08） |
 
-			- import してよいのは標準ライブラリ、`rope`（`engine.py` だけ）、`sem_refactor.backends` の下だけ。`sem_refactor/__init__.py` は import の副作用がないことを確かめる（今は版の定数だけ）。
+			- import してよいのは標準ライブラリ、`rope`（`engine.py` だけ）、`sem_refactor.backends` の下だけ。`engine.py` は、`protocol.py`・`doctor.py`・`environment.py` からモジュールの先頭で import されず、`operations.py` が版の確かめ（D-03）の後に関数の中で import する（Rope がない環境でも、入口が応答を書けるように）。`sem_refactor/__init__.py` は import の副作用がないことを確かめる（今は版の定数だけ）。
 			- `pyproject.toml` の `dependencies` に `rope>=1.15,<2` を足し、`uv.lock` を更新する。`engine.py` の先頭だけ、pyright の `reportUnknown*` 系と `reportMissingTypeStubs` を `# pyright:` のコメントで緩める（ほかのモジュールは strict のまま。`engine.py` は型の付いた関数と dataclass だけを外に出す）。
 			- fixture の Python のファイルは対象のコードなので、ruff と pyright の対象から外す（`pyproject.toml` の `[tool.ruff] extend-exclude` と `[tool.pyright] exclude` に `tests/fixtures`）。pytest が集めないように、fixture のファイル名に `test_` を付けず、`[tool.pytest.ini_options]` の `norecursedirs` に `fixtures` を足す。
-			- 統合核は `backend.py` を変えない（起動の登録は済み）。`tests/test_backend.py` の `("python", "default", "not_installed")` の場合は、`importlib.util.find_spec` を差し替えて見つからない状態を作る形に直す。
+			- 統合核は `backend.py` を変えない（起動の登録は済み）。`tests/test_backend.py` の `("python", "default", "not_installed")` の場合は、`importlib.util.find_spec` を差し替えて見つからない状態を作る形に直す。`tests/test_development.py` の `dependencies == []` の検査は、`rope>=1.15,<2` だけであることの検査に直す。
 			"""
 		satisfies: ["R-01"]
 	}
@@ -67,7 +67,7 @@ design: {
 			- 対象の Python の版: `.venv/pyvenv.cfg` の `version_info`、なければ `version` の先頭の `major.minor`。`.venv` がなければ root の `pyproject.toml` の `project.requires-python` を `tomllib` で読み、
 			  `>=`、`~=`、`==` の下限の `major.minor` を取る（読めない・形が違えば「不明」で、止めない）。
 			- 版の確かめ（F-03）: 対象の版が CLI の `sys.version_info[:2]` より新しければ `UNSUPPORTED_ENGINE`（`details` に `target_python`、`cli_python`、`source`）。
-			  Rope が import できない、または `rope.VERSION` が `>=1.15,<2` でなければ `UNSUPPORTED_ENGINE`（`details.rope`）。rename-symbol は、影を作る前にこの2つを確かめる。
+			  Rope は import せずに、`importlib.util.find_spec("rope")` と `importlib.metadata.version("rope")` で確かめ、見つからない、または版が `>=1.15,<2` でなければ `UNSUPPORTED_ENGINE`（`details.rope`）。rename-symbol は、影を作る前にこの2つを確かめる。ChangePlan の `engine.version` も `importlib.metadata.version("rope")` の値。
 			"""
 		satisfies: ["R-02", "R-05", "F-03", "F-06"]
 	}
@@ -76,12 +76,14 @@ design: {
 		text: """
 			epic-00003 D-01 の手順を、次の形で実装する。
 
-			1. 写す集合: root が Git の worktree の中（`git -C <root> rev-parse --show-toplevel` が成功）なら、`git -C <root> ls-files -z --cached --others --exclude-standard -- .` の各行（root からの相対）。
-			   そうでなければ root の下を歩き、`.git`、`.venv`、`venv`、`node_modules`、`__pycache__`、`.tox`、`.nox`、`build`、`dist` の名前のディレクトリに入らない。
+			1. 写す集合: root が Git の worktree の中（root か祖先に `.git` のディレクトリかファイルがある。統合核の `boundary.git_worktree_tops` と同じ目印）なら、`git -C <root> ls-files -z --cached --others --exclude-standard -- .` の各行（root からの相対）。
+			   この場合に `git` がない、または終了の状態が0でなければ、歩く一覧に切り替えず `UNSUPPORTED_ENGINE`（`details.reason` は `git_listing_unavailable`）。
+			   目印がなければ root の下を歩き、`.git`、`.venv`、`venv`、`node_modules`、`__pycache__`、`.tox`、`.nox`、`build`、`dist` の名前のディレクトリに入らない。
 			   どちらも、拡張子が `.py` か `.pyi` で、`lstat` が通常のファイルであるものだけ（シンボリックリンクと、消えたファイルは飛ばす）。
 			   `git` は `subprocess.run(..., capture_output=True, timeout=...)` で、標準入力を閉じ、`GIT_*` の環境変数を消して呼ぶ（統合核の `listing.py` と同じ考え方。コードは共有しない）。
 			2. 影: `tempfile.mkdtemp(prefix="shadow-", dir=<作業ディレクトリ>)`。各ファイルを `open(..., "rb")` で読み、同じ相対パスに書く。読んだバイト列の `sha256:<hex>` を元の記録として持つ。
-			3. Rope の Project を影で開き（D-06）、操作の変更を計算して、影に `project.do(changes)` で適用する。適用した Change の木（`ChangeSet` を再帰でたどる）から、移動（`MoveResource`。フォルダーなら、移動の前の影のその下のファイルに展開する）、作成（`CreateFile`。`CreateFolder` は無視する）、削除（`RemoveResource`。フォルダーなら下のファイルに展開）を順に記録し、元の各ファイルの今の場所と、新しく作ったファイルを追う。
+			3. Rope の Project を影で開き（D-06）、操作の変更を計算して、影に適用する。適用と Change の木の走査は `engine.py` が行い（Rope の型は `engine.py` の外に出さない）、`workspace.py` には型の付いた記録の列 `ResourceEvent(kind: "move" | "create" | "remove", path, destination)`（ファイルの単位。フォルダーの移動・削除は、適用の前の影のその下のファイルに展開済み。`CreateFolder` は記録しない）を返す。
+			   `workspace.py` はこの列を順にたどり、元の各ファイルの今の場所と、新しく作ったファイルを追う。
 			4. 変換: 元の各ファイル P について、削除されていれば `deletes`、場所が変わっていれば `moves` の `{from: P, to: 今の場所}`、影の最終のバイト列が元と違えば `edits` の `{path: P, new_content}`。
 			   新しく作られて最後まで残ったファイルは `creates` の `{path: 最終の場所, content}`。`base_hashes` は `edits`、`moves.from`、`deletes` のすべての P の元の記録。
 			   `new_content` と `content` は、影の最終のバイト列の UTF-8 の復号（改行はそのまま。Rope は CRLF を保つ）。復号できなければ `UNSUPPORTED_TARGET`（`details.path`）。
@@ -89,7 +91,7 @@ design: {
 			5. BACKEND_RACE: 変換の後、応答の前に、すべての前パスについて元の root の `os.lstat` を取り、通常のファイルでない、消えた、または `st_mtime_ns` か `st_ctime_ns` が `started_at_ns` 以上なら `BACKEND_RACE`（`details.paths`）。
 			6. 影は `finally` で `shutil.rmtree` する（成功・失敗とも、応答の前）。
 
-			この部品は、操作を「影の Project を受け取って Change を返す関数」として受け取る形にし、iss-00009・iss-00010 が同じ変換を使えるようにする。
+			この部品は、操作を「影の場所と環境を受け取り、`engine.py` を使って計算・適用し、`ResourceEvent` の列と警告を返す関数」として受け取る形にし、iss-00009・iss-00010 が同じ変換を使えるようにする。テストは、この関数を差し替えて、影のファイルを直接動かし、記録の列を返す形でも変換を確かめられる。
 			"""
 		satisfies: ["R-02", "R-03", "F-06"]
 	}
@@ -101,7 +103,7 @@ design: {
 			- スコープの文: モジュール（またはクラス）の本体の文と、その中の `if`、`try`（`except`、`else`、`finally`）、`with`、`for`、`while`、`match` の本体の文を再帰でたどる。関数・クラス・ラムダ・内包の中には入らない。
 			- 束縛: 定義の束縛は `def`、`async def`、`class`、`type`（3.12 以上）の名前と、`=`、注釈つきの代入、累算代入、`for`、`with ... as` の対象の `Name`（タプル・リスト・スターの中を含む）。import の束縛は `import` と `from ... import` の名前（`as` の名前、または最初の部分）。
 			- 解決: `Name` はモジュールのスコープの定義の束縛から、`ClassName.member` はモジュールのスコープの `class ClassName` の文（0 なら `SYMBOL_NOT_FOUND`、2 以上なら `SYMBOL_AMBIGUOUS`）の本体の定義の束縛から探す。
-			  定義の束縛が1つ以上あれば、ソースの順で最初のものを選ぶ。なく、import の束縛があれば `UNSUPPORTED_TARGET`。どちらもなければ `SYMBOL_NOT_FOUND`（`details.candidates` はそのスコープの定義の名前、重複なし、最大 50 件）。
+			  定義の束縛が1つ以上あれば、ソースの順で最初のものを選ぶ。ただし、その名前の `def` のどれかが `property`（`@property`、`@functools.cached_property` などの名前が `property` で終わる装飾子）か `@<名前>.setter`・`.getter`・`.deleter` で装飾されていれば `UNSUPPORTED_TARGET`（`details.reason` は `property`）。定義の束縛がなく、import の束縛があれば `UNSUPPORTED_TARGET`。どちらもなければ `SYMBOL_NOT_FOUND`（`details.candidates` はそのスコープの定義の名前、重複なし、最大 50 件）。
 			- 位置: `def`・`class` は文の始まりから `tokenize` で最初の `NAME` の名前のトークンを探し、`Name` はそのノードの位置を使う（行と UTF-8 のバイトの列）。
 			  Rope の offset は、Rope が読む文字列（`resource.read()`。改行は `\\n` に正規化される）での文字の位置なので、その行の先頭の位置に、行の UTF-8 のバイト列の先頭 `col` バイトを復号した文字数を足して求める。
 			- 新しい名前（F-05）: `str.isidentifier()` で、`keyword.iskeyword` でなく、今の名前と違うこと（違えば `INVALID_REQUEST`、`details.field` は `new_name`）。
@@ -115,6 +117,8 @@ design: {
 		text: """
 			- Project: `rope.base.project.Project(<影>, ropefolder=None, source_folders=<D-03 の列。"." は "" にする>, python_path=<site-packages の列>, ignored_resources=["*.pyc", "*~", ".ropeproject", ".git", "__pycache__", ".venv", "venv", "node_modules"], perform_doa=False, save_objectdb=False, automatic_soa=False, soa_followed_calls=0, validate_objectdb=False, save_history=False)`。
 			  `libutils.analyze_module` などの解析を自分では呼ばない。使い終わったら `project.close()`。
+			- 遅い import: このモジュールは、版の確かめの後に `operations.py` の関数の中から import される（D-01）。
+			- 適用: `project.do(changes)` で影に適用し、D-04 の `ResourceEvent` の列を返す（`ChangeSet` を再帰でたどり、`MoveResource`、`CreateFile`、`RemoveResource` を判別する）。
 			- 改名: `Rename(project, resource, offset).get_changes(new_name, unsure=<記録して False を返す関数>)`（`docs`、`in_hierarchy` は既定の False）。`unsure` が受けた各出現の `resource.path` と `offset` から、`UNSURE_REFERENCE` の警告（`message`、`path`、`line`）を作る（同じ出現は1回）。
 			- 例外の写し: `rope.base.exceptions.ModuleSyntaxError` は `UNSUPPORTED_SYNTAX`（`details.path` と、分かれば `line`）。それ以外の Rope の例外（`RefactoringError` を含む）と予期しない例外は `ENGINE_ERROR`（`details.exception`、`details.message`）。部分的な結果は捨てる。
 			- `ignored_resources` と `.pyc` の禁止（`-B`）により、影の外にも対象にも書かない。`python_path` の site-packages は Rope が読むだけで、Project のリソースにならないので、Rope の変更の対象にならない。
@@ -125,7 +129,7 @@ design: {
 		title: "rename-symbol の流れ（`operations.py`）"
 		text: """
 			1. D-03 の環境の解決と版の確かめ（F-03）。`args.file` が root の下の `*.py`・`*.pyi` の通常のファイルでなければ `UNSUPPORTED_TARGET`、存在しなければ `INVALID_REQUEST`（`details.reason` は `file_not_found`）。
-			2. D-04 の影を作る。D-05 で、シンボルを解決し、新しい名前を確かめ、offset を求める。
+			2. D-04 の影を作る。`args.file` が写す集合に入っていなければ（Git で無視された、既知の除外の下）`UNSUPPORTED_TARGET`（`details.reason` は `not_in_listing`）。D-05 で、シンボルを解決し、新しい名前を確かめ、offset を求める。
 			3. D-06 で改名を計算し、影に適用し、D-04 で ChangePlan に変換する。
 			4. `warnings` に `UNSURE_REFERENCE` を、`leftover_patterns` に D-05 の旧修飾名（`<モジュール>.<Name>` または `<モジュール>.<ClassName>.<member>`）を入れる。
 			5. D-04 の手順5（BACKEND_RACE）の後に、成功の応答を返す。
@@ -167,7 +171,7 @@ design: {
 compatibility: "契約（`sem-refactor.backend/v1`、`sem-refactor.changeplan/v1`）は変えない。`rope` を実行時の依存に足すので、`uv tool install` の利用者の環境に Rope が入る。"
 
 risks: [
-	"Rope 1.16 は `@x.setter` の装飾子の `x` を改名しない（`def x` は改名される）。プロパティの改名は、利用者がプレビューで確かめ、型検査で見つける（README と Skill に書くのは iss-00014 以降）",
+	"Rope 1.16 は `@x.setter` の装飾子の `x` を改名しない（`def x` は改名される）。そのためプロパティの改名は D-05 で断る。プロパティを外から使う側（`obj.x = 1`）の改名を含めた対応は Phase 2",
 	"`in_hierarchy` が既定の False なので、サブクラスで上書きしたメソッドは改名されない。Phase 2 で選べるようにする",
 	"注釈だけで型が決まる呼び出しは Rope が確かでないとするので、書き換えずに `UNSURE_REFERENCE` で示す。数が多いと警告が多くなる（要約は上限 20 件）",
 	"影の作業コピーは、大きなリポジトリで写す時間がかかる（epic-00003 の risks のとおり）",

@@ -137,3 +137,48 @@ def move_file(request: Request, cwd: Path) -> dict[str, object]:
         "leftover_patterns": move.leftover_patterns(),
         "engine": {"name": "rope", "version": environment.rope_version},
     }
+
+
+def move_symbol(request: Request, cwd: Path) -> dict[str, object]:
+    from .movesymbol import validate_move_symbol
+
+    environment = resolve_environment(request.root, request.options)
+    move = validate_move_symbol(
+        request.root,
+        request.args["from"],
+        request.args["symbol"],
+        request.args["to"],
+        environment.source_folders,
+    )
+
+    def operate(shadow: Path, env: Environment) -> OperationResult:
+        from .engine import open_project
+
+        originals = {
+            file.relative_to(shadow).as_posix(): file.read_bytes()
+            for file in sorted(shadow.rglob("*"))
+            if file.is_file() and file.suffix in {".py", ".pyi"}
+        }
+        move.check_listing(shadow, originals)
+        move.check_star_imports(originals)
+        events: list[ResourceEvent] = []
+        with open_project(shadow, env) as project:
+            if not move.destination_exists:
+                parent = PurePosixPath(move.destination).parent
+                if not (shadow / parent).is_dir():
+                    project.create_folder(parent.as_posix())
+                events.extend(project.create_file(move.destination))
+            offset = move.location.offset(project.read_source(move.source))
+            events.extend(project.move_global(move.source, offset, move.destination))
+        return OperationResult(tuple(events), ())
+
+    result = build_plan(request.root, cwd, request.started_at_ns, environment, operate)
+    return {
+        **result.changes,
+        "warnings": list(result.warnings),
+        "conflicts": [],
+        "leftover_patterns": [
+            qualified_name(move.source, environment.source_folders, request.args["symbol"])
+        ],
+        "engine": {"name": "rope", "version": environment.rope_version},
+    }

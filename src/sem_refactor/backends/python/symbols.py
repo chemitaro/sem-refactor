@@ -14,7 +14,7 @@ _Function = ast.FunctionDef | ast.AsyncFunctionDef
 _Declaration = _Function | ast.ClassDef
 
 
-def _character_column(line: str, utf8_column: int) -> int:
+def character_column(line: str, utf8_column: int) -> int:
     return len(line.encode("utf-8")[:utf8_column].decode("utf-8"))
 
 
@@ -27,7 +27,7 @@ class SymbolLocation:
     def offset(self, source: str) -> int:
         lines = source.split("\n")
         line = self.line
-        column = _character_column(lines[line - 1], self.utf8_column)
+        column = character_column(lines[line - 1], self.utf8_column)
         if self.declaration is not None:
             tokens = tokenize.generate_tokens(io.StringIO(source).readline)
             for token in tokens:
@@ -41,9 +41,10 @@ class SymbolLocation:
 
 
 @dataclass(frozen=True)
-class _Binding:
+class Binding:
     name: str
     node: _Declaration | ast.Name | ast.alias
+    statement: ast.stmt
 
     def location(self) -> SymbolLocation:
         declaration: Literal["def", "class"] | None = None
@@ -54,13 +55,13 @@ class _Binding:
         return SymbolLocation(self.node.lineno, self.node.col_offset, declaration)
 
 
-def _statements(nodes: Iterable[ast.AST]) -> Iterator[ast.stmt]:
+def statements(nodes: Iterable[ast.AST]) -> Iterator[ast.stmt]:
     for node in nodes:
         if isinstance(node, ast.stmt):
             yield node
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             continue
-        yield from _statements(
+        yield from statements(
             child
             for child in ast.iter_child_nodes(node)
             if isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case))
@@ -92,27 +93,27 @@ def _targets(statement: ast.stmt) -> Iterable[ast.expr]:
     return ()
 
 
-def _bindings(body: list[ast.stmt]) -> list[_Binding]:
-    bindings: list[_Binding] = []
-    for statement in _statements(body):
+def bindings(body: list[ast.stmt]) -> list[Binding]:
+    bindings: list[Binding] = []
+    for statement in statements(body):
         if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            bindings.append(_Binding(statement.name, statement))
+            bindings.append(Binding(statement.name, statement, statement))
         elif isinstance(statement, (ast.Import, ast.ImportFrom)):
             bindings.extend(
-                _Binding(alias.asname or alias.name.split(".")[0], alias)
+                Binding(alias.asname or alias.name.split(".")[0], alias, statement)
                 for alias in statement.names
                 if alias.name != "*"
             )
         else:
             bindings.extend(
-                _Binding(name.id, name)
+                Binding(name.id, name, statement)
                 for target in _targets(statement)
                 for name in _target_names(target)
             )
     return sorted(bindings, key=lambda item: (item.node.lineno, item.node.col_offset))
 
 
-def _missing(symbol: str, scope: list[_Binding]) -> BackendError:
+def _missing(symbol: str, scope: list[Binding]) -> BackendError:
     candidates = list(
         dict.fromkeys(binding.name for binding in scope if not isinstance(binding.node, ast.alias))
     )[:50]
@@ -121,7 +122,7 @@ def _missing(symbol: str, scope: list[_Binding]) -> BackendError:
     )
 
 
-def _class_scope(symbol: str, owner: str, scope: list[_Binding]) -> list[_Binding]:
+def _class_scope(symbol: str, owner: str, scope: list[Binding]) -> list[Binding]:
     classes = [
         binding.node
         for binding in scope
@@ -138,7 +139,7 @@ def _class_scope(symbol: str, owner: str, scope: list[_Binding]) -> list[_Bindin
         )
     if not classes:
         raise _missing(symbol, scope)
-    return _bindings(classes[0].body)
+    return bindings(classes[0].body)
 
 
 def _property_decorator(decorator: ast.expr) -> bool:
@@ -172,7 +173,7 @@ def resolve_symbol(source: bytes, path: str, symbol: str, new_name: str) -> Symb
             details["line"] = error.lineno
         raise BackendError("UNSUPPORTED_SYNTAX", error.msg, details) from error
 
-    scope = _bindings(module.body)
+    scope = bindings(module.body)
     if len(identifiers) == 2:
         scope = _class_scope(symbol, identifiers[0], scope)
     matches = [binding for binding in scope if binding.name == current]

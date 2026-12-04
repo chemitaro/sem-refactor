@@ -49,20 +49,20 @@ class MoveTarget:
         parent = self.steps[-1].parent
         if parent == self.destination_folder:
             _unsupported(parent.as_posix(), "destination_not_in_package", "Expected a package")
-        for directory in _package_chain(parent, self.destination_folder):
-            if directory not in self.new_directories and not _has_initializer(shadow, directory):
+        for directory in package_chain(parent, self.destination_folder):
+            if directory not in self.new_directories and not has_initializer(shadow, directory):
                 _unsupported(
                     directory.as_posix(), "destination_not_in_package", "Expected a package"
                 )
-        for directory in _package_chain(self.source.parent, self.source_folder):
-            if not _has_initializer(shadow, directory):
+        for directory in package_chain(self.source.parent, self.source_folder):
+            if not has_initializer(shadow, directory):
                 _unsupported(directory.as_posix(), "source_not_in_package", "Expected a package")
 
         folders = [self.destination_folder]
         if self.source.parent != self.source_folder:
             folders.append(self.source_folder)
         for folder in folders:
-            if _has_initializer(shadow, folder):
+            if has_initializer(shadow, folder):
                 _unsupported(
                     folder.as_posix(),
                     "source_folder_is_package",
@@ -70,14 +70,14 @@ class MoveTarget:
                 )
 
 
-def _package_chain(parent: PurePosixPath, folder: PurePosixPath) -> tuple[PurePosixPath, ...]:
+def package_chain(parent: PurePosixPath, folder: PurePosixPath) -> tuple[PurePosixPath, ...]:
     relative = parent.relative_to(folder)
     return tuple(
         folder.joinpath(*relative.parts[:depth]) for depth in range(1, len(relative.parts) + 1)
     )
 
 
-def _has_initializer(shadow: Path, directory: PurePosixPath) -> bool:
+def has_initializer(shadow: Path, directory: PurePosixPath) -> bool:
     return (shadow / directory / "__init__.py").is_file()
 
 
@@ -122,7 +122,7 @@ def _source_is_package(root: Path, source: str, source_folders: tuple[str, ...])
     _unsupported(source, "not_a_module", "Expected a Python module or package")
 
 
-def _containing_folder(path: PurePosixPath, folders: tuple[str, ...]) -> PurePosixPath:
+def containing_folder(path: PurePosixPath, folders: tuple[str, ...]) -> PurePosixPath:
     for folder in sorted(map(PurePosixPath, folders), key=lambda item: -len(item.parts)):
         if path != folder and path.is_relative_to(folder):
             return folder
@@ -223,8 +223,8 @@ def validate_move(
             "Destination is inside the source package",
             {"reason": "destination_inside_source"},
         )
-    old_folder = _containing_folder(old, source_folders)
-    new_folder = _containing_folder(new, source_folders)
+    old_folder = containing_folder(old, source_folders)
+    new_folder = containing_folder(new, source_folders)
     if new.name == "__init__.py":
         _unsupported(destination, "init_module", "Cannot move to __init__.py")
     parts = new.relative_to(new_folder).parts
@@ -273,7 +273,7 @@ def _imports(content: bytes) -> list[ast.Import | ast.ImportFrom] | None:
     )
 
 
-def _file_package(path: str, folders: tuple[str, ...]) -> tuple[str, ...]:
+def file_package(path: str, folders: tuple[str, ...]) -> tuple[str, ...]:
     file = PurePosixPath(path)
     folder = max(
         (folder for folder in map(PurePosixPath, folders) if file.is_relative_to(folder)),
@@ -284,7 +284,7 @@ def _file_package(path: str, folders: tuple[str, ...]) -> tuple[str, ...]:
     return () if folder is None else file.parent.relative_to(folder).parts
 
 
-def _from_module(node: ast.ImportFrom, package: tuple[str, ...]) -> str | None:
+def from_module(node: ast.ImportFrom, package: tuple[str, ...]) -> str | None:
     if node.level == 0:
         return node.module
     if node.level > len(package):
@@ -305,13 +305,13 @@ def _import_issues(
     if original is None or final is None:
         return
 
-    original_package = _file_package(change.original_path, source_folders)
-    final_package = _file_package(change.path, source_folders)
+    original_package = file_package(change.original_path, source_folders)
+    final_package = file_package(change.path, source_folders)
     expected: set[str] = set()
     already_unresolved: set[tuple[int, str | None]] = set()
     for node in original:
         if isinstance(node, ast.ImportFrom):
-            module = _from_module(node, original_package)
+            module = from_module(node, original_package)
             if module is None:
                 already_unresolved.add((node.level, node.module))
             else:
@@ -321,7 +321,7 @@ def _import_issues(
         if isinstance(node, ast.Import):
             names = [alias.name for alias in node.names]
         else:
-            module = _from_module(node, final_package)
+            module = from_module(node, final_package)
             names = (
                 []
                 if module is None

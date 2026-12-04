@@ -42,7 +42,9 @@ uv run pytest
 git diff --check
 ```
 
-テストは `SEM_REFACTOR_STATE_DIR` をテストごとの一時ディレクトリに向けます。
+Skill の正本は `skills/semantic-refactoring/` にあります。
+`uv run sem-refactor install-skill --target <一時ディレクトリ> --dry-run` で、導入時の変更予定を確認できます。
+テストは `HOME` と `SEM_REFACTOR_STATE_DIR` をテストごとの一時ディレクトリに向けます。
 バックエンドのプロトコルテストでは、テスト用の子プロセスで JSON の要求と応答、プレビューの保存、`doctor` の診断を確認します。
 Python の結合テストは `tests/fixtures/python/` の対象コードを一時 Git リポジトリに複製します。本物の Python バックエンドでプレビューから `apply` まで実行し、期待するバイト列と Git の状態を検証します。`uv run pytest tests/test_python_integration.py` で実行できます。
 

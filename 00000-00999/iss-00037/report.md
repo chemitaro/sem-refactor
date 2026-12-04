@@ -21,6 +21,8 @@ ID: "iss-00037"
 
 - S-03 `0ed26a22d106177ca0505f358ab2219b115fcec9`。Red: 計画・退避・作業ディレクトリで識別情報取得を失敗させると、3件とも空ディレクトリが残った。Green: `uv run pytest -q tests/test_state.py tests/test_apply.py tests/test_backend.py tests/test_preview.py` は既存の SIGINT・後片付けを含む288件成功、1件スキップ。3経路とも終了コード4と対象の不変を確認。ruff、pyright と指定9コマンドすべて成功。Python 1004件成功、3件スキップ、README E2E 1件成功。ログは `.workbench/implement/iss-00037/s-03.log`。
 
+- S-04 `a00d3094898f59fe582b8acff6d8403c0ed53b69`。Red: `uv run pytest -q --tb=short tests/test_apply.py::test_replace_checks_temporary_immediately_before_replace` を各変異に実行し、毎回、終了コード1、2件失敗、2件成功。`recheck_parent` は一時ファイルを確保する前にも呼ばれるため、一時ファイルが存在する呼び出しでのみ注入した。変異別の失敗は、edit の直前照合を `verify_temporary` に差し替えた場合が `mtime-edit` と `size-edit`、restore_replaced の同じ差し替えが `mtime-restore_replaced` と `size-restore_replaced`、`st_size` を外した場合が `size-edit` と `size-restore_replaced`、`st_mtime_ns` を外した場合が `mtime-edit` と `mtime-restore_replaced`。変異ログは `.workbench/implement/iss-00037/mutation-*.log`。Green: 各変異を戻し、`src/sem_refactor/apply.py` に差分がないことを確認した上で `uv run pytest -q tests/test_apply.py` は新規4件を含む113件成功、1件スキップ。指定9コマンドすべて成功。Python 1008件成功、3件スキップ、README E2E 1件成功。ログは `.workbench/implement/iss-00037/s-04.log`。
+
 ## Residual Risks / Follow-ups
 
 ## レビュー記録

@@ -79,8 +79,9 @@ design: {
 			2. （`PLAN_CONFLICT`）後パスは、名前の畳み（D-04）で互いに異なる。さらに、ある後パスが、別の後パスの途中のディレクトリと（畳んだ名前で）一致しない（ファイルとディレクトリの衝突。epic の条件2の意味の具体化）。
 			   例外: 同じファイルの大文字・小文字だけの改名（`moves[].from` と `to` が畳んだ名前で等しい）は、その移動元を後パスに数えないので衝突しない。
 			3. （`PLAN_CONFLICT`）新しく生じる後パス（`moves[].to`、`creates[].path`）が、移動も削除もされない前パスと畳んだ名前で一致せず、ファイルシステム上で「存在」しない（D-04 の規則）。
-			4. （`PLAN_CONFLICT`）`conflicts` が空。空でなければ、その中身を `details.conflicts` にそのまま入れる。
-			`PLAN_CONFLICT` の `details.conflicts` は `[{path, reason}]`（`reason` は `duplicate_destination`、`destination_is_directory_of_other`、`destination_exists`、`backend_conflict` など）。
+			4. （`PLAN_CONFLICT`）`conflicts` が空。
+			`PLAN_CONFLICT` の `details.conflicts` は `[{path, reason}]` の形にそろえる（`path` は文字列か null、`reason` は `duplicate_destination`、`destination_is_directory_of_other`、`destination_exists`、`request_destination_exists`、`backend_conflict`）。
+			条件4では、バックエンドの `conflicts` の各要素を `{path: <要素の path が文字列ならそれ、でなければ null>, reason: "backend_conflict", backend: <要素そのまま>}` にして入れる。
 			条件3は、移動の入れ替え（`a→b` と `b→a`）や連鎖（`a→b` と `b→c`）も、先が存在するので拒否する（fail-closed。epic の規則の帰結）。
 			"""
 		satisfies: ["R-04", "F-03"]
@@ -97,9 +98,11 @@ design: {
 			- 先のパスが `os.lstat` で何か（ファイル、ディレクトリ、リンク）を指せば存在する。ただし `move_source` があり、それと `os.path.samestat` で同じなら、大文字・小文字だけの改名として存在しない。
 			- 途中のディレクトリの位置に、ディレクトリでないもの（ファイル、シンボリックリンクを解決してもディレクトリでないもの）があれば存在する。途中が普通にディレクトリであることは、存在に当たらない（epic の「途中のディレクトリに同じ名前のもの」を、先を作れなくするもの、と読む解釈）。
 			- 大文字・小文字の畳みは、ファイルシステム自身の名前の解決に任せる（区別しないファイルシステムでは `lstat` が畳んだ名前で見つける）。
+			- ディレクトリの名前の大文字・小文字だけの変更は MVP で扱わない（ファイルごとの移動ではディレクトリの名前が変わらず、黙って違う結果になるため）。
+			  新しく生じる後パスの途中のディレクトリがファイルシステム上にあり、その実際の名前（親の `os.listdir` で畳んだ名前が一致する項目）が、後パスの成分と文字列として違うときは、条件3の衝突（`reason: case_only_directory_rename`）にする。
 			- 部品は標準ライブラリだけを使い、言語のバックエンドからも import してよい（epic D-03 の許す「小さな部品」）。
 
-			境界（boundary.py。`check_paths(root_real, git_top, paths, *, pre_paths)`）。すべての前パスと後パス、と `request.to`（move-file のとき）について:
+			境界（boundary.py。`check_paths(root_real, git_top, paths, *, pre_paths)`）。すべての前パスと後パス、と move-file の `request.args.from`・`request.args.to`（D-05）について:
 			1. 字句（`PATH_OUTSIDE_ROOT`、`details.reason`）: 空でない `str`、`/` で始まらない（`absolute`）、成分に `..` がない（`parent_reference`）、`.`・空の成分（`//`、末尾の `/`）・`\\`・NUL がない（`not_normalized`）、
 			   どの成分も、畳んだ名前で `.git` でない（`git_directory`。大文字・小文字は常に区別せずに比べる）。
 			2. リンク（`PATH_IS_SYMLINK`）: 前パスそのものが `os.lstat` でシンボリックリンク。後パスにシンボリックリンクがあるときは「存在」に当たるので、D-03 の条件3が拒否する。
@@ -121,8 +124,11 @@ design: {
 
 			`save_plan(*, root, plan, language, operation, request, env=None, now=None) -> SavedPlan(plan_id, path)`:
 			1. `root_real`、`git_top`、状態ディレクトリの検査（F-06）。
-			2. `language` は `python`／`typescript`、`operation` は `move-file`／`move-symbol`／`rename-symbol`、`request` は JSON のオブジェクト（違えば `BACKEND_PROTOCOL_ERROR`）。`parse_change_plan`（D-03 の形）。
-			3. 条件1（D-03）、境界（D-04）、`base_hashes` の再計算（違えば `BACKEND_RACE`、`details.paths`）、条件2〜4（D-03）。
+			2. `language` は `python`／`typescript`、`operation` は `move-file`／`move-symbol`／`rename-symbol`。`parse_change_plan`（D-03 の形）。
+			   `request` は、統合核がバックエンドに送った要求（epic D-03 の `sem-refactor.backend/v1` の要求の JSON）そのもので、少なくとも `operation`（`operation` の引数と等しい）と `args`（オブジェクト）を持つ。
+			   `operation` が `move-file` なら `args.from` と `args.to` が文字列であること。epic D-05・D-06 の「`request.to`」は、この `request.args.to` を指す（epic D-03 の要求の `args: {from, to}` に合わせた、意味を変えない解釈）。違反は `BACKEND_PROTOCOL_ERROR`。
+			3. 条件1（D-03）、境界（D-04。move-file の `args.from`・`args.to` を含む）、`base_hashes` の再計算（違えば `BACKEND_RACE`、`details.paths`）、条件2〜4（D-03）、
+			   move-file の先の検査: `args.to` が「存在」しないこと（`destination_exists(root, args.to, move_source=args.from)`。ファイルの大文字・小文字だけの改名は、移動元と同じなので存在しない）。存在すれば `PLAN_CONFLICT`（`reason: request_destination_exists`）。
 			4. `plan_id` = UTC の `YYYYMMDDTHHMMSSZ` + `-` + `secrets.token_hex(4)`。`plans/<plan_id>` を `mkdir(exist_ok=False)` で作り、ぶつかれば乱数を引き直す。
 			5. `plan.json` を、同じディレクトリの一時ファイルに書いて `os.replace`。中身は D-03 の各項目（正規化した形）に、`schema: "sem-refactor.changeplan/v1"`、`plan_id`、`created_at`（UTC の ISO 8601、`Z`）、`root`（`root_real`）、`language`、`operation`、`request`、`status: "ready"`、
 			   `summary: {files_changed: len(edits), files_moved: len(moves), files_created: len(creates), files_deleted: len(deletes)}` を足す（iss-00007 が要約の残りを足す）。
@@ -143,22 +149,22 @@ design: {
 			1. `root_real`、`git_top`、状態ディレクトリの検査（F-06）と作成。
 			2. `locks/<sha256(root_real の文字列の UTF-8) の16進>.lock` を開き、`fcntl.flock(LOCK_EX | LOCK_NB)`。取れなければ `APPLY_LOCKED`。ロックは関数の終わり（成功・失敗とも）に外す。
 			3. `load_plan`（D-05）。`status` が `applied` なら `PLAN_ALREADY_APPLIED`。`root` が `root_real` と違えば `INVALID_ARGUMENT`（`details.plan_root`、`details.root`）。
-			4. 条件1、境界（D-04）、`base_hashes` と今のファイルの一致（違うファイルをすべて集めて `PLAN_STALE`、`details.paths`）、条件2〜4（`PLAN_CONFLICT`）、`operation` が `move-file` なら `request.to` が「存在」しないこと（`PLAN_CONFLICT`）。
+			4. 条件1、境界（D-04）、`base_hashes` と今のファイルの一致（違うファイルをすべて集めて `PLAN_STALE`、`details.paths`）、条件2〜4（`PLAN_CONFLICT`）、move-file の先の検査（D-05 の手順3と同じ。`request` の形の誤りは `BACKEND_PROTOCOL_ERROR`）。
 			5. 退避: `plans/<plan_id>/backup/<UTC の時刻>-<乱数>/files/<前パス>` に、前パスの今のバイト列を書き（ハッシュが `base_hashes` と同じことを確かめる）、`manifest.json` にパスとモード（`st_mode & 0o7777`）を書く。退避に失敗したら `STATE_DIR_UNWRITABLE` で、対象に何も書かない。
 
 			書き込み（並びは決まった順: 編集だけ（パスの順）→ 移動（`from` の順）→ 作成（パスの順）→ 削除（パスの順）→ 空になったディレクトリ → `applied` の記録）。各操作は日誌（journal）に、戻すための記録を足してから次へ進む:
 			- 照合: 前パスに触る直前に、`O_NOFOLLOW` で読んだハッシュを `base_hashes` と比べる。違えば `PLAN_STALE` を起こして戻しへ。
 			- 編集だけ: 同じディレクトリに `.<名前>.sem-refactor-<乱数>.tmp` を `O_CREAT | O_EXCL | O_NOFOLLOW` で作り、新しい内容を書いて `fsync`、元のモードを `chmod`、照合、`os.replace`。日誌: `replaced(path)`。
-			- 移動: 先の親ディレクトリを、ないところから1つずつ `mkdir` し（日誌: `created_dir`）、照合し、先を `O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW` と元のモードで作って内容（編集があれば `new_content`、なければ元のバイト列）を書き（日誌: `created_file(to)`）、元を `unlink`（日誌: `unlinked(from)`）。
-			  先がすでにある（`FileExistsError`）なら `PLAN_CONFLICT`。大文字・小文字だけの改名（`from` と `to` が畳んだ名前で等しい）は、照合の後、元を同じディレクトリの一時名へ `os.rename`（日誌: `renamed(from, tmp)`）してから、先を排他的に作り、一時名を `unlink` する。
-			- 作成: 親を同じく作り、先を排他的に作る（モードは `0o666` と umask）。`FileExistsError` は `PLAN_CONFLICT`。日誌: `created_file`。
+			- 移動: 先の親ディレクトリを、ないところから1つずつ `mkdir` し（日誌: `created_dir`）、照合し、先を `O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW` で作り（日誌: `created_file(to)`）、内容（編集があれば `new_content`、なければ元のバイト列）を書いて `fsync`、元のモードを `os.fchmod` で付け直し（umask で削られた実行ビットなどを戻す）、元を `unlink`（日誌: `unlinked(from)`）。
+			  先がすでにある（`FileExistsError`）なら `PLAN_CONFLICT`。大文字・小文字だけの改名（`from` と `to` が畳んだ名前で等しい）は、照合の後、元を同じディレクトリの一時名へ `os.rename`（日誌: `renamed(from, tmp)`）してから、先を同じく排他的に作って書き、モードを付け直し（日誌: `created_file(to)`）、一時名を `unlink` する（日誌: `removed_tmp(tmp, from)`）。
+			- 作成: 親を同じく作り、先を排他的に作る（モードは `0o666` と umask。元がないので付け直さない）。`FileExistsError` は `PLAN_CONFLICT`。日誌: `created_file`。
 			- 削除: 照合してから `unlink`。日誌: `unlinked`。
 			- 空になったディレクトリ: 移動元と削除のパスの親ディレクトリを深い順に見て、`--root` 自身より下で、シンボリックリンクでなく、空なら `rmdir`（日誌: `removed_dir`）し、その親も同じく見る。空でなければそこで止める。
 			- 記録: `mark_applied`（D-05）。失敗したら、それも書き込みの失敗として戻す。
 			- Git の index は触らない。対象の中に作る一時ファイルは、成功・失敗とも消す。
 
 			戻し（書き込みの途中で例外、`KeyboardInterrupt` を含む）: 日誌を逆順にたどる。
-			`replaced` は退避の内容とモードで同じ一時ファイルと `os.replace` の手順で戻す。`created_file` は `unlink`。`created_dir` は `rmdir`。`unlinked` は退避から `O_EXCL` で作り直してモードを戻す。`renamed` は一時名を元の名前へ `os.rename`。`removed_dir` は `mkdir`。
+			`replaced` は退避の内容とモードで同じ一時ファイルと `os.replace` の手順で戻す。`created_file` は `unlink`。`created_dir` は `rmdir`。`unlinked` は退避から `O_EXCL` で作り直してモードを戻す。`removed_tmp(tmp, from)` は `from` の退避から一時名 `tmp` を `O_EXCL` で作り直してモードを戻す（続く `renamed` の戻しが一時名を元の名前へ戻す）。`renamed` は一時名を元の名前へ `os.rename`。`removed_dir` は `mkdir`。
 			1つの戻しが失敗しても続け、失敗したパスを集める。全部戻せたら、原因が `PLAN_STALE`・`PLAN_CONFLICT` ならその code（終了コード3）、ほかは `APPLY_FAILED_ROLLED_BACK`（5、`details.cause` に原因の code か例外の型名と message、`details.backup_dir`）。
 			戻せないものがあれば `APPLY_FAILED_PARTIAL`（6、`details.unrestored`、`details.backup_dir`、`details.cause`）。どちらも `status` は `ready` のまま。
 

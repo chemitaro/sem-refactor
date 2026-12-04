@@ -37,6 +37,7 @@ excludes: [
 	"`diff.patch` の生成、プレビューの要約の `warnings` の切り詰めと `diff_path`、旧パスの残りの検出（iss-00007。この Issue の保存は `plan.json` だけを書く）",
 	"Rope、tsserver による実際のプランの計算（epic-00003、epic-00004）と、`install-skill`（epic-00005）",
 	"空のディレクトリの移動・作成（epic の excludes のとおり、プランはファイルだけを運ぶ）",
+	"ディレクトリの名前の大文字・小文字だけの変更（`pkg/` → `Pkg/`）。プランに含まれれば `PLAN_CONFLICT` で止める（design D-04）",
 	"PyPI への公開",
 ]
 
@@ -88,6 +89,7 @@ requirements: {
 			"保存の前後で、対象の `--root` の下のファイルの内容と一覧（隠しファイルを含む）が変わらない",
 			"形の誤り（必須の項目がない、型が違う、知らない項目、`sha256:` と64桁の小文字の16進でないハッシュ、知らない `language`・`operation`）と、epic D-02 の条件1（同じリストの重複、編集して削除、移動して削除）の違反、`base_hashes` のキーが前パスの集合と一致しないものは、`BACKEND_PROTOCOL_ERROR`（終了コード4）で保存しない",
 			"`base_hashes` が今のファイルと違う（ファイルがない、普通のファイルでないを含む）ときは `BACKEND_RACE`（終了コード4）で保存しない",
+			"`request` が `operation` と `args` を持たない、move-file の `args.from`・`args.to` が文字列でないときは `BACKEND_PROTOCOL_ERROR`（終了コード4）で保存しない",
 		]
 	}
 }
@@ -104,7 +106,7 @@ failures: {
 		recovery: "終了コード3、`PATH_OUTSIDE_ROOT`（`error.details.reason` に理由）か `PATH_IS_SYMLINK` と、そのパス。何も書かない。利用者は正しい `--root` でプランを作り直す"
 	}
 	"F-03": {
-		title:    "移動・作成の先がすでにある、操作どうしが同じパス（大文字・小文字を区別しないファイルシステムでは畳んだ名前）で衝突する、`conflicts` が空でないプランは保存しない。`apply` の時点で先が現れていても、何も書かずに、または戻して止まる"
+		title:    "移動・作成の先、または move-file の移動先（`request.args.to`。ディレクトリの移動を含む）がすでにある、操作どうしが同じパス（大文字・小文字を区別しないファイルシステムでは畳んだ名前）で衝突する、`conflicts` が空でないプランは保存しない。`apply` の時点で先が現れていても、何も書かずに、または戻して止まる"
 		impact:   "既存のファイルや、検証の後に現れたファイルを上書きする"
 		recovery: "終了コード3、`PLAN_CONFLICT`。`error.details.conflicts` に衝突（パスと理由）を示す。移動・作成は先を排他的に作る（`O_CREAT | O_EXCL`）ので、検証の後に現れた先も上書きしない"
 	}

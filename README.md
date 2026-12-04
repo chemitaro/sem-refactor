@@ -1,32 +1,329 @@
 # sem-refactor
 
-External semantic refactoring CLI for coding agents (Claude Code, Codex, and other CLI-based agents).
+`sem-refactor` is an externally installed CLI for renaming symbols and moving files
+or symbols in Python and TypeScript projects. It uses Rope for Python and the target
+project's tsserver for TypeScript to compute import and reference updates.
 
-`sem-refactor` delegates mechanical structural refactoring—moving files, moving classes/symbols across files, and renaming symbols with automatic import/reference updates—to mature language-native engines without polluting target product repositories.
+The CLI saves a plan and unified diff outside the target. Its language backends
+compute edits, and the shared CLI checks and applies them on request. The bundled
+Agent Skill gives coding agents the same preview and apply workflow.
 
-## Core Design Principles
+## Requirements
 
-- **Zero target-repository pollution**: Installed externally as an agent-side tool. Never adds dependencies, lockfile entries, `.ropeproject/`, or plan caches to target repositories.
-- **CLI + Agent Skill first**: Deterministic CLI commands with structured JSON output and a thin companion Agent Skill (no MCP server required).
-- **Preview-first & fail-closed**: Refactoring commands generate a validated `ChangePlan` by default (`--dry-run` behavior) and store it externally. Files are modified only on explicit `apply`, after verifying file hashes and worktree boundaries.
-- **Unified safe core + decoupled read-only backends**:
-  - **Shared core (Python CLI)**: Argument parsing, language dispatch, plan storage, hash & boundary validation, safe file application, and concise JSON summaries.
-  - **Python backend (`backends/python/`)**: Powered by [Rope](https://github.com/python-rope/rope), resolving the target project's `.venv` and `source_folders` externally.
-  - **TypeScript backend (`backends/typescript/`)**: Pure TypeScript/Node adapter using official `tsserver` protocol types, dynamically loading the target project's `typescript/lib/tsserver.js` (with optional TS 6 compatibility strategy for TS 7 transition).
-  - Backends compute and return a `ChangePlan` JSON only; they never write directly to target files.
+- Python 3.11 or later, uv, Git, and `jq` for the commands below.
+- For the TypeScript example, Node.js 20 or later and npm.
 
-## Planned Commands (MVP)
+## Install
 
-- `sem-refactor doctor --root <dir> --json`
-- `sem-refactor move-file --root <dir> --from <src> --to <dst>`
-- `sem-refactor move-symbol --root <dir> --from <src> --symbol <name> --to <dst>`
-- `sem-refactor rename-symbol --root <dir> --file <src> --symbol <name> --to <new-name>`
-- `sem-refactor apply --root <dir> --plan <plan-id>`
-- Built-in installer to install/update the companion Agent Skill into `.agents/skills/`
+Run this from a shell with uv's tool bin directory on `PATH`. Use
+`uv tool update-shell` and open a new shell if the installed command is missing.
 
-## Status
+<!-- e2e:install -->
+```sh
+uv tool install git+https://github.com/chemitaro/sem-refactor
+sem-refactor --help
+```
 
-Early initialization phase. See [docs/initial-design-handoff.md](docs/initial-design-handoff.md) for the agreed architectural direction and design requirements.
+## Agent Skill
+
+Install the bundled Skill in `~/.agents/skills/semantic-refactoring` and link it
+into Claude Code's user skills directory. If the Claude Code path already
+contains a Skill directory, review its contents before replacing it with a link.
+
+<!-- e2e:skill -->
+```sh
+sem-refactor install-skill
+mkdir -p ~/.claude/skills
+ln -sfn ~/.agents/skills/semantic-refactoring ~/.claude/skills/semantic-refactoring
+```
+
+## Quick start
+
+The examples create two new projects under `~/sem-refactor-demo`. Run them in
+order for each language and use a fresh path if you already have files there.
+Each refactoring command previews a plan. Review the counts, `warnings`, and the
+unified diff at `diff_path` before passing the `plan_id` to `apply`. For example,
+a preview's `result` can look like this.
+
+```json
+{
+  "plan_id": "20261009T120000Z-9287fca6",
+  "operation": "rename-symbol",
+  "language": "python",
+  "files_changed": 2,
+  "files_moved": 0,
+  "files_created": 0,
+  "files_deleted": 0,
+  "warnings": [],
+  "warnings_truncated": 0,
+  "diff_path": "/tmp/sem-refactor-state/plans/20261009T120000Z-9287fca6/diff.patch"
+}
+```
+
+The examples pair each preview with its apply command so you can run them
+sequentially. For your own project, run and inspect each preview before applying.
+The target stays unchanged until `apply`. The CLI never stages or commits files.
+
+### Python
+
+<!-- e2e:python-setup -->
+```sh
+mkdir -p ~/sem-refactor-demo/python && cd ~/sem-refactor-demo/python
+git init -q
+mkdir -p shop
+cat > shop/__init__.py <<'EOF'
+"""Demo shop package."""
+EOF
+cat > shop/models.py <<'EOF'
+class Basket:
+    def __init__(self, item: str) -> None:
+        self.item = item
+EOF
+cat > shop/pricing.py <<'EOF'
+def describe(item: str) -> str:
+    return f"Item: {item}"
+EOF
+cat > shop/labels.py <<'EOF'
+SUFFIX = "!"
+EOF
+cat > app.py <<'EOF'
+from shop.labels import SUFFIX
+from shop.models import Basket
+from shop.pricing import describe
+
+print(describe(Basket("tea").item) + SUFFIX)
+EOF
+```
+
+<!-- e2e:python-doctor -->
+```sh
+sem-refactor doctor --root ~/sem-refactor-demo/python
+```
+
+Check the common and Python diagnostics. Then rename `Basket` to `Cart`, move
+its module into `shop.inventory`, and move `describe` into `shop.labels`.
+
+<!-- e2e:python-refactor -->
+```sh
+cd ~/sem-refactor-demo/python
+plan=$(sem-refactor rename-symbol --root . --file shop/models.py --symbol Basket --to Cart | jq -r .result.plan_id)
+sem-refactor apply --root . --plan "$plan"
+plan=$(sem-refactor move-file --root . --from shop/models.py --to shop/inventory/models.py | jq -r .result.plan_id)
+sem-refactor apply --root . --plan "$plan"
+plan=$(sem-refactor move-symbol --root . --from shop/pricing.py --symbol describe --to shop/labels.py | jq -r .result.plan_id)
+sem-refactor apply --root . --plan "$plan"
+```
+
+Compile the demo and check that the imports and execution still produce `Item: tea!`.
+
+<!-- e2e:python-verify -->
+```sh
+cd ~/sem-refactor-demo/python
+python3 -m compileall -q .
+output=$(python3 app.py)
+printf '%s\n' "$output"
+test "$output" = 'Item: tea!'
+```
+
+### TypeScript
+
+<!-- e2e:typescript-setup -->
+```sh
+mkdir -p ~/sem-refactor-demo/typescript && cd ~/sem-refactor-demo/typescript
+git init -q
+mkdir -p src
+cat > .gitignore <<'EOF'
+node_modules/
+EOF
+cat > tsconfig.json <<'EOF'
+{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true
+  },
+  "include": ["src"]
+}
+EOF
+cat > src/cart.ts <<'EOF'
+export class Basket {
+  constructor(public readonly item: string) {}
+}
+EOF
+cat > src/pricing.ts <<'EOF'
+export function describe(item: string): string {
+  return `Item: ${item}`;
+}
+EOF
+cat > src/labels.ts <<'EOF'
+export const suffix = "!";
+EOF
+cat > src/app.ts <<'EOF'
+import { Basket } from "./cart";
+import { suffix } from "./labels";
+import { describe } from "./pricing";
+
+export const message = describe(new Basket("tea").item) + suffix;
+EOF
+npm install --no-save --no-package-lock typescript@5.9.3
+```
+
+<!-- e2e:typescript-doctor -->
+```sh
+sem-refactor doctor --root ~/sem-refactor-demo/typescript
+```
+
+Check the common and TypeScript diagnostics. Then rename `Basket` to `Cart`,
+move its file into `src/inventory`, and move `describe` into `src/labels.ts`.
+
+<!-- e2e:typescript-refactor -->
+```sh
+cd ~/sem-refactor-demo/typescript
+plan=$(sem-refactor rename-symbol --root . --file src/cart.ts --symbol Basket --to Cart | jq -r .result.plan_id)
+sem-refactor apply --root . --plan "$plan"
+plan=$(sem-refactor move-file --root . --from src/cart.ts --to src/inventory/cart.ts | jq -r .result.plan_id)
+sem-refactor apply --root . --plan "$plan"
+plan=$(sem-refactor move-symbol --root . --from src/pricing.ts --symbol describe --to src/labels.ts | jq -r .result.plan_id)
+sem-refactor apply --root . --plan "$plan"
+```
+
+Check the resulting project with the same TypeScript installation.
+
+<!-- e2e:typescript-verify -->
+```sh
+cd ~/sem-refactor-demo/typescript
+./node_modules/.bin/tsc --noEmit -p .
+```
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `doctor` | Diagnose the target root, state directory, and language backends. |
+| `rename-symbol` | Preview a symbol rename and reference updates. |
+| `move-file` | Preview a file or directory move and import updates. |
+| `move-symbol` | Preview moving one symbol to another module. |
+| `apply` | Apply a saved plan after validating it against the target. |
+| `install-skill` | Install or update the bundled Agent Skill. |
+
+See the [CLI reference](docs/reference.md) for options and output fields.
+
+## Safety guarantees
+
+- Previews put plans and diffs in an external state directory. Installing or
+  running the tool adds no refactoring dependencies, lockfile changes,
+  `.ropeproject/`, or plan caches to the target.
+- Apply checks content hashes, paths, and worktree boundaries before writing.
+  It applies the whole plan or rolls back completed writes on failure. If
+  rollback itself fails, the CLI reports `APPLY_FAILED_PARTIAL` and identifies
+  affected paths.
+
+## Supported scope and known limitations
+
+### General
+
+- Static analysis may miss dynamic imports, string references such as test
+  mocks and entry points, and runtime or framework conventions. Inspect the
+  diff, search for old names, and run the target's own tests.
+- The apply lock is an advisory lock shared by sem-refactor applies to the same
+  root. A different process can still write a file or replace an ancestor
+  directory in the short interval after the final check.
+- The leftover scan matches text. A new name starting with the old name can
+  produce a `LEFTOVER_REFERENCE` warning even when the rewrite is correct.
+- With `install-skill --force`, keep the state directory and Skill destination
+  disjoint. Case aliases on a case-insensitive filesystem can evade the overlap
+  check.
+
+### Python
+
+- The CLI bundles Rope (1.15 or later, below 2). By default it searches the
+  target root and an existing `src/`. Repeat `--source-root` to choose directories
+  inside the target. Rope reads `site-packages` from the target's `.venv` or from
+  the environment you pass with `--python-venv`.
+- File moves support `.py` modules and regular packages. Moving a
+  namespace package, a standalone `.pyi`, `__init__.py` itself, or a module into the
+  source folder's top level is unsupported. Moving `a.py` leaves a matching
+  `a.pyi` in place. A new destination subpackage can get an empty `__init__.py`.
+  Existing package directories below the source folder must have one.
+- A file move is refused with `UNSUPPORTED_TARGET` if the engine detects old
+  imports or relative imports that would resolve differently after moving.
+  Imports inside functions are among the positions Rope can leave untouched.
+- Rename skips method overrides in subclasses and refuses property renames with
+  `UNSUPPORTED_TARGET`. References inferred only from annotations stay unchanged
+  and may generate `UNSURE_REFERENCE`. A source file containing NUL can yield
+  `ENGINE_ERROR` on Python 3.11.
+- Symbol moves cover top-level classes, functions, including async functions,
+  and assignments to a single name. Source and destination must be ordinary
+  `.py` modules in an existing directory under the applicable source folder.
+  The most deeply nested configured source folder applies to each module and
+  must not itself contain `__init__.py`. Class members, conditional definitions,
+  `__init__.py`, and `.pyi` files are unsupported.
+- Symbol moves can rewrite named imports, including aliases, relative imports,
+  nested imports, re-exports, and multi-name imports. Star imports from the
+  source, relevant `__all__` or `global` declarations, shared definition lines,
+  and imports that cannot be split without losing a comment can prevent the
+  move. The engine also refuses incomplete moves, newly introduced cycles,
+  destination name conflicts, and removal of imports that other files use.
+  Check for name collisions in consuming modules. `IMPORT_REMOVED` flags other
+  imports removed by Rope.
+- Rope 1.16 can return `ENGINE_ERROR` for a declaration whose spelling differs
+  from its NFKC form. Python symbol moves may strip a UTF-8 BOM from files
+  rewritten during import preprocessing.
+
+### TypeScript
+
+- Use Node.js 20 or later and the target project's `typescript` from 5.1 up to
+  but excluding 7. Native TypeScript 7 builds do not provide the required
+  `typescript/lib/tsserver.js`. `move-symbol` needs TypeScript 5.5 or later.
+  Versions 5.1 through 5.4 return `UNSUPPORTED_ENGINE` for this operation.
+- The three operations compute edits across discovered tsconfig contexts.
+  Repeat `--tsconfig` to select specific configurations. Conflicting edits
+  cause `PLAN_CONFLICT`. Project references can load several projects in one
+  tsserver context, so selecting only the parent does not check its edits
+  independently against those of each referenced project.
+- Invalid or uninspectable tsconfig files can stop a preview, including when
+  `tsc --showConfig` fails for an unrelated config. A project with many configs
+  may take longer because each context starts a server. A single tsserver
+  request times out after 100 seconds even if the CLI's `--timeout` is larger.
+  Import checks on renames have limited coverage for multiline imports.
+- When moving a directory, empty subdirectories can remain at the old path
+  with an `EMPTY_DIRECTORY_NOT_MOVED` warning.
+- Symbol moves cover a single top-level declaration into an existing or new
+  file. `export default` and statements declaring several names are unsupported.
+  A matching declaration or import at the destination can cause
+  `DESTINATION_EXISTS`. A direct re-export that tsserver cannot update can cause
+  `UNSUPPORTED_TARGET` (`reference_not_updated`). A separate import and local
+  export can make that reference visible to the engine.
+- Symbol moves accept tsserver's changes, which can add exports to remaining
+  declarations and introduce circular imports. This operation does not run a
+  leftover text scan for the moved name. References through an `export *`
+  barrel can break even when the preview succeeds. Verify each affected
+  configuration with the type checker and tests.
+
+## Troubleshooting
+
+Run `doctor` and read `result.checks`. For each relevant check with
+`status: "error"`, follow its `hint`. An unavailable backend may report
+`BACKEND_START_FAILED`. The JSON envelope's `ok` describes whether the command
+ran, so read the individual diagnostics as well.
+
+| Exit | Meaning |
+| --- | --- |
+| 2 | Fix the command arguments or plan ID. |
+| 3 | The command refused an unsafe or unsupported request. |
+| 4 | A backend, engine, or state-directory operation failed. |
+| 5 | Apply failed and rolled back. |
+| 6 | Apply failed and could not fully roll back. |
+
+| Code | What to do |
+| --- | --- |
+| `UNSUPPORTED_ENGINE` | Follow the diagnostics and use a supported engine version. |
+| `UNSUPPORTED_TARGET` | Review the reason in `error.details`, then change the request or make the refactor manually and verify it. |
+| `PLAN_STALE` | Preview again against the current files. |
+| `STATE_DIR_INSIDE_TARGET` | Set `SEM_REFACTOR_STATE_DIR` to a directory outside the target and its Git worktree. |
+| `BACKEND_TIMEOUT` | Check the target and retry with a larger `--timeout` if the CLI deadline is too short. |
+| `APPLY_FAILED_PARTIAL` | Stop, inspect `error.details` and `git status`, and recover the affected files before retrying. |
+
+See the [error code table](docs/reference.md#error-codes) for the full list.
 
 ## 開発
 
@@ -64,39 +361,10 @@ Skill の正本は `skills/semantic-refactoring/` にあります。
 バックエンドのプロトコルテストでは、テスト用の子プロセスで JSON の要求と応答、プレビューの保存、`doctor` の診断を確認します。
 Python の結合テストは `tests/fixtures/python/` の対象コードを一時 Git リポジトリに複製します。本物の Python バックエンドでプレビューから `apply` まで実行し、期待するバイト列と Git の状態を検証します。`uv run pytest tests/test_python_integration.py` で実行できます。
 
-Python バックエンドは CLI の環境に入る `rope>=1.15,<2` を使います。`--source-root` は対象ルート内のソースディレクトリを指定するオプションで、複数回指定できます。省略時は対象ルートと、存在する場合は `src/` を使います。
-`--python-venv` は依存の参照に使う仮想環境を指定するオプションです。省略時は対象ルート内の `.venv` を探します。Rope はその環境の `site-packages` を読み取ります。
-
-`move-file --language python` は、`.py` モジュールと `__init__.py` を持つパッケージを移動・改名します。`--to` には移動後のパスそのものを指定します。名前空間パッケージ、単独の `.pyi`、`__init__.py` 自体の移動・改名は対象外です。
-
-移動先の source folder より下に新しいディレクトリが必要な場合は、そこに空の `__init__.py` を作成します。source folder の直下への移動や、移動元・移動先の親までの途中に `__init__.py` がない既存のディレクトリがある移動は、`UNSUPPORTED_TARGET` で止まります。同じディレクトリ内での改名は対象です。
-
-Rope が書き換えられず旧名が残る import や、移動で参照先が変わる相対 import を検出すると、プランを生成せずに `UNSUPPORTED_TARGET` を返します。診断には最終パスと行番号が含まれます。
-
-`move-symbol --language python` は、モジュール直下のクラス、関数（`async def` を含む）、値を持つ単一の名前への代入を1つ移動します。`--symbol` に名前を、`--from` と `--to` にモジュールの `.py` パスを指定します。移動先は既存のモジュールか、すでに存在するディレクトリ内の新しいモジュールです。`__init__.py` と `.pyi` は移動元・移動先に指定できません。
-
-各モジュールには、それを含む最も深い source folder が使われます。親ディレクトリはその source folder 自体か、そこから `__init__.py` を持つパッケージが連なる場所である必要があります。source folder 自体に `__init__.py` がある場合は対象外です。
-
-名前を指定した import は、相対パス、別名、関数や `try` の中、再エクスポート、複数の名前を含む文にも対応します。分割でほかの文に影響する場合や、書き換えで文中のコメントが失われる場合は `UNSUPPORTED_TARGET` を返します。移動元からのスター import、移動元で名前を列挙する `__all__` や `global`、ほかの文と同じ行の定義も操作を停止します。
-宣言名のソース上の綴りが NFKC 正規形と異なる場合、Rope 1.16.0 では `ENGINE_ERROR` になることがあります。
-
-計算後に旧位置の import や属性参照が残る場合、移動が不完全な場合、新たに循環 import や移動先の名前の衝突が発生した場合、他ファイルが使う import が消えた場合は `UNSUPPORTED_TARGET` を返します。Rope がほかの未使用 import を消した場合は `IMPORT_REMOVED` をプレビューに表示します。
-
-TypeScript の `rename-symbol`、`move-file`、`move-symbol` は、探索したすべての tsconfig の文脈で計算します。`--tsconfig` で計算する設定を選べます。文脈間で編集結果が食い違うと `PLAN_CONFLICT` で止まります。
-
-`move-symbol --language typescript` は、トップレベルの宣言1つを既存または新規のファイルへ移します。`export default` と、1つの文で複数の名前を宣言する場合は対象外です。対象の TypeScript は 5.5 以上が必要です。5.1〜5.4 では `UNSUPPORTED_ENGINE` を返します。
-
-移動先に同じ名前の宣言や import があると `DESTINATION_EXISTS` で止まります。該当する import は削除してから移してください。移す名前の直接の再エクスポート（`export { x } from "..."`）が書き換わらないときは、移動元以外の barrel からの再エクスポートも含めて `UNSUPPORTED_TARGET`（`reference_not_updated`）で止まります。import と `from` のない export の2文に書き換えてから移してください。
-
-TypeScript の `move-symbol` の `leftover_patterns` は空です。移動元に残る宣言への `export` の追加や、移動先から移動元への循環 import は tsserver の結果をそのまま使います。`export *` の barrel を通した import が移動で壊れても、プレビューは成功する場合があります。適用後に型検査とテストで確かめてください。
-
-手元の対象を診断するときは `uv run sem-refactor doctor --root <dir>` を実行します。
-共通の診断に続いて言語ごとの結果が返り、未インストールのバックエンドは `BACKEND_START_FAILED` と表示されます。診断結果は出力の `result.checks` の各項目で確認できます。
-
-適用時はファイルを置き換える直前に内容とパスの境界を照合します。その照合後の短い間に、
-別プロセスが同じファイルに書き込んだり、途中のディレクトリを置き換えたりする競合は保証の対象外です。
-適用時のロックは助言的で、同じルートに対する sem-refactor の適用を排他します。
+README の外部インストールと両言語のデモは
+`SEM_REFACTOR_E2E=1 uv run pytest tests/e2e -v` で検証します。
+依存パッケージの取得にネットワーク接続が必要です。インストールにはコミット済みの `HEAD` を使います。
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

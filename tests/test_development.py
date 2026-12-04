@@ -29,8 +29,24 @@ def test_development_workflow() -> None:
         "uv run pyright",
         "uv run pytest",
         "git diff --check",
+        "actions/setup-node@",
+        "node-version: 24",
+        "pnpm/action-setup@",
+        "package_json_file: backends/typescript/package.json",
+        "pnpm install --frozen-lockfile",
+        "pnpm run check",
+        "pnpm run build",
+        "git diff --exit-code -- src/sem_refactor/backends/typescript/backend.mjs",
+        "uv build --wheel",
     ):
         assert expected in ci
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "\n## 開発\n" in readme
+    for expected in (
+        "Node.js 20",
+        "pnpm install --frozen-lockfile",
+        "pnpm run check",
+        "pnpm run build",
+    ):
+        assert expected in readme
     assert subprocess.run(["sem-refactor", "--help"], capture_output=True).returncode == 0

@@ -42,6 +42,22 @@ uv run pytest
 git diff --check
 ```
 
+TypeScript バックエンドの開発とテストには Node.js 20 以上と pnpm を使います。
+pnpm と依存パッケージの版は `backends/typescript/package.json` とロックファイルで固定しています。
+
+```sh
+cd backends/typescript
+pnpm install --frozen-lockfile
+pnpm run check
+pnpm run build
+cd ../..
+git diff --exit-code -- src/sem_refactor/backends/typescript/backend.mjs
+CI=1 uv run pytest
+```
+
+バックエンドのソースを変えた場合は、再ビルドして生成された `backend.mjs` もコミットします。
+`CI=1` を指定すると Node.js やテスト用の TypeScript が不足している場合にテストが失敗します。
+
 Skill の正本は `skills/semantic-refactoring/` にあります。
 `uv run sem-refactor install-skill --target <一時ディレクトリ> --dry-run` で、導入時の変更予定を確認できます。
 テストは `HOME` と `SEM_REFACTOR_STATE_DIR` をテストごとの一時ディレクトリに向けます。

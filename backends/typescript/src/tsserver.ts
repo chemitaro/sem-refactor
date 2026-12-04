@@ -225,10 +225,12 @@ export class TsServer {
     engine: Engine,
     root: string,
     requestTimeoutMs?: number,
+    formatOptions?: server.protocol.FormatCodeSettings,
   ): Promise<TsServer> {
     const server = new TsServer(engine, root, requestTimeoutMs);
     try {
       await server.request("configure", {
+        ...(formatOptions === undefined ? {} : { formatOptions }),
         preferences: {
           providePrefixAndSuffixTextForRename: true,
           allowTextChangesInNewFiles: true,

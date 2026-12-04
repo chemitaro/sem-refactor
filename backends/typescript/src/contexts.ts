@@ -546,10 +546,16 @@ export async function runInContexts(
     session: TsServer,
     context: Context,
   ) => Promise<readonly server.protocol.FileCodeEdits[]>,
+  formatOptions?: server.protocol.FormatCodeSettings,
 ): Promise<ContextEdits[]> {
   const results: ContextEdits[] = [];
   for (const context of contexts) {
-    const session = await TsServer.start(engine, root);
+    const session = await TsServer.start(
+      engine,
+      root,
+      undefined,
+      formatOptions,
+    );
     try {
       await openContext(session, context);
       const files = await compute(session, context);

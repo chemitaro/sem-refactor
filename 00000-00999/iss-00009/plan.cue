@@ -7,7 +7,7 @@ goal: "Python のバックエンドが move-file（モジュールとパッケ�
 // 各手順は TDD（tdd スキル）で、先にテストを書いて失敗を見てから実装する。各手順の終わりに、その時点の test_commands を通してコミットする。
 // 開始のコミットは ab48c55（main、iss-00008 のマージ）。
 steps: {
-	"S-01": {title: "move-file の要求の受け付け（D-02）、パスとモジュール名の規則・存在・手順の順（D-03）、leftover_patterns（D-04）、モジュール（.py）の改名・移動・組み合わせと __init__.py の作成（D-05 のファイルの部分、D-01 の engine.py・operations.py の追加）。iss-00008 の T-01 の move-file の operation_not_implemented の場合を move-symbol だけに直す。確かめ: T-01〜T-05。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "R-02", "R-04", "F-01", "F-02", "F-03"], status: "todo", session: "impl"}
+	"S-01": {title: "move-file の要求の受け付け（D-02）、パスとモジュール名の規則・存在・手順の順（D-03）、leftover_patterns（D-04）、モジュール（.py）の改名・移動・組み合わせと __init__.py の作成（D-05 のファイルの部分、D-01 の engine.py・operations.py の追加）。iss-00008 の T-01 の move-file の operation_not_implemented の場合を move-symbol だけに直す。確かめ: T-01〜T-05。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "R-02", "R-04", "F-01", "F-02", "F-03"], status: "done", session: "impl"}
 	"S-02": {title: "パッケージ（ディレクトリ）の改名・移動・組み合わせ（D-05 のディレクトリの部分。外を指す相対 import の絶対 import への書き換え）、影に写す集合を広げる引数と symlink_in_package、IGNORED_FILES_NOT_MOVED（D-06）。確かめ: T-06〜T-08。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-03", "F-02", "F-03"], status: "todo", after: ["S-01"], session: "impl"}
 	"S-03": {title: "fixture（tests/fixtures/python/move_module、move_package）と統合核の CLI からの通しのテスト（D-07）、README の開発の節の追記（Python の move-file の対象と制限: `to` は移動先のパスそのもの、名前空間パッケージと .pyi は対象外、新しいディレクトリへの __init__.py の作成）。確かめ: T-09〜T-11。完了: test_commands が通り、全受け入れの条件にテストがある", realizes: ["R-02", "R-03", "R-04", "R-05"], status: "todo", after: ["S-02"], session: "impl"}
 }

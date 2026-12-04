@@ -25,6 +25,7 @@ ID: "iss-00014"
 ## Verification
 
 - 最終品質ゲート（キャンペーン `iss-00014-fqg1`、start 7ae5784、standard、second_opinion none）は attempt 1 で合格。合格したコミットは 708edda089b3ae39064cc0c7b051804f76b80d0d。closure は worktree の `.workbench/final-quality-gate/iss-00014-fqg1/closure.md`。主レビュー（quality-gate-reviewer、Opus 5.5 / medium）は pass、coverage complete、P0〜P2 0、P3 1（FQG-001）。
+- PR #18（https://github.com/chemitaro/sem-refactor/pull/18）の CI：run 47289907587（pull_request、head 708edda）で ubuntu-latest・macos-latest × Python 3.11・3.14 の4ジョブがすべて success。GitHub は MERGEABLE・CLEAN（2026-12-04T07:32Z 観測）。
 - 708edda で test_commands の6つが終了コード0（pytest 445 件成功）。テストは HOME、SEM_REFACTOR_STATE_DIR、導入先を一時ディレクトリにだけ置く。
 
 ## Residual Risks / Follow-ups

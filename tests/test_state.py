@@ -357,6 +357,41 @@ def test_save_accepts_file_case_rename_and_refuses_directory_case_rename(tmp_pat
     [
         ({"extra": True}, "BACKEND_PROTOCOL_ERROR", None),
         (
+            {
+                "edits": [{"path": "existing", "new_content": ""}],
+                "deletes": [{"path": "existing"}],
+            },
+            "BACKEND_PROTOCOL_ERROR",
+            None,
+        ),
+        (
+            {
+                "moves": [{"from": "existing", "to": "new"}],
+                "deletes": [{"path": "existing"}],
+            },
+            "BACKEND_PROTOCOL_ERROR",
+            None,
+        ),
+        (
+            {
+                "deletes": [{"path": "actual/x"}, {"path": "alias/x"}],
+                "base_hashes": {
+                    "actual/x": "sha256:" + hashlib.sha256(b"").hexdigest(),
+                    "alias/x": "sha256:" + hashlib.sha256(b"").hexdigest(),
+                },
+            },
+            "BACKEND_PROTOCOL_ERROR",
+            None,
+        ),
+        (
+            {
+                "deletes": [{"path": "existing"}],
+                "base_hashes": {"new": "sha256:" + hashlib.sha256(b"").hexdigest()},
+            },
+            "BACKEND_PROTOCOL_ERROR",
+            None,
+        ),
+        (
             {"creates": [{"path": "new", "content": ""}, {"path": "new", "content": ""}]},
             "BACKEND_PROTOCOL_ERROR",
             None,
@@ -391,6 +426,7 @@ def test_save_does_not_store_malformed_or_conflicting_plans(
     root = tmp_path / "root"
     root.mkdir()
     (root / "actual").mkdir()
+    (root / "actual/x").touch()
     (root / "alias").symlink_to("actual", target_is_directory=True)
     (root / "existing").touch()
     first = save(root, payload())
@@ -403,3 +439,65 @@ def test_save_does_not_store_malformed_or_conflicting_plans(
         (conflict,) = cast(list[dict[str, object]], error.value.details["conflicts"])
         assert conflict["reason"] == reason
     assert list(plans_dir.iterdir()) == [first.path.parent]
+
+
+def test_save_refuses_hardlink_destination(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "a.py").touch()
+    (root / "b.py").hardlink_to(root / "a.py")
+    plan = payload(
+        moves=[{"from": "a.py", "to": "b.py"}],
+        base_hashes={"a.py": "sha256:" + hashlib.sha256(b"").hexdigest()},
+    )
+    with pytest.raises(SemRefactorError) as error:
+        save(root, plan)
+    assert error.value.code == "PLAN_CONFLICT"
+    assert error.value.details == {"conflicts": [{"path": "b.py", "reason": "destination_exists"}]}
+    assert not Path(os.environ["SEM_REFACTOR_STATE_DIR"]).exists()
+
+
+def test_save_detects_case_collisions_and_accepts_existing_parent_alias(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "pkg").mkdir()
+    (root / "a.py").touch()
+    if not (root / "PKG").is_dir():
+        pytest.skip("Filesystem distinguishes case")
+    saved = save(
+        root,
+        payload(
+            moves=[{"from": "a.py", "to": "PKG/b.py"}],
+            base_hashes={"a.py": "sha256:" + hashlib.sha256(b"").hexdigest()},
+        ),
+    )
+    plans_dir = saved.path.parent.parent
+    conflicting = payload(
+        creates=[{"path": "pkg/new.py", "content": ""}, {"path": "PKG/NEW.py", "content": ""}]
+    )
+    with pytest.raises(SemRefactorError) as error:
+        save(root, conflicting)
+    assert error.value.code == "PLAN_CONFLICT"
+    assert error.value.details == {
+        "conflicts": [{"path": "PKG/NEW.py", "reason": "duplicate_destination"}]
+    }
+    assert list(plans_dir.iterdir()) == [saved.path.parent]
+
+
+@pytest.mark.parametrize("next_destination", ["a.py", "c.py"], ids=["swap", "chain"])
+def test_save_rejects_moves_into_another_move_source(tmp_path: Path, next_destination: str) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "a.py").touch()
+    (root / "b.py").touch()
+    current_hash = "sha256:" + hashlib.sha256(b"").hexdigest()
+    first = save(root, payload())
+    moves = payload(
+        moves=[{"from": "a.py", "to": "b.py"}, {"from": "b.py", "to": next_destination}],
+        base_hashes={"a.py": current_hash, "b.py": current_hash},
+    )
+    with pytest.raises(SemRefactorError) as error:
+        save(root, moves)
+    assert error.value.code == "PLAN_CONFLICT"
+    assert error.value.details == {"conflicts": [{"path": "b.py", "reason": "destination_exists"}]}
+    assert list(first.path.parent.parent.iterdir()) == [first.path.parent]

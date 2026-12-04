@@ -78,7 +78,12 @@ def destination_exists(root: Path, rel: str, *, move_source: str | None = None) 
             return not stat.S_ISDIR(parent_stat.st_mode)
         return False
 
-    if move_source is not None:
+    if (
+        move_source is not None
+        and rel != move_source
+        and is_case_insensitive(root)
+        and fold_name(rel, case_insensitive=True) == fold_name(move_source, case_insensitive=True)
+    ):
         try:
             return not os.path.samestat(target_stat, (root / move_source).lstat())
         except (FileNotFoundError, NotADirectoryError):

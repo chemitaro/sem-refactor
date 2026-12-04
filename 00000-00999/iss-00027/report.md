@@ -28,6 +28,15 @@ ID: "iss-00027"
 - `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 20faa5c` はすべて終了コード0。全体は900件通過、e2e 1件スキップ、既存の Rope 警告2件。
 - 判断。パターンの端ごとに ASCII 識別子規則を適用し、スラッシュを含むパターンは既存の部分一致を維持。仕様の逸脱なし。
 
+### S-03 退避の形式と読み戻し
+
+- コミット `a921d4647e30dc5a7ae531a8720f3115f152e831`。
+- T-05 は修正前の manifest に `sha256`・`file` がなく失敗。修正後に計画順の連番と内容を確認した。T-06 は大文字小文字を区別しない手元の macOS の対象ファイルシステムでスキップを確認した。大文字小文字を区別する環境の実行は Linux CI に残る。
+- T-07 の書き換え・欠落・同じ内容へのリンクは、戻しの事前検査の実装前に3件失敗し、実装後は事前に停止した。退避読み込みの `O_NOFOLLOW` を一時的に外すとリンクのケースが終了コード5になって失敗し、フラグを戻した。戻し開始後に発生した内容変更と対象内へのリンクへの差し替えも、残りの書き込みを止めることを確認した。
+- T-08 は前向きの移動と誤りの表の追加に対して修正前に失敗を確認した。修正後に `APPLY_FAILED_ROLLED_BACK` の原因が `BACKUP_CORRUPT` になることを確認し、CLI と参照文書の誤りの表を一致させた。
+- `uv run pytest tests/test_apply.py tests/test_docs.py tests/test_errors.py` は102件通過、T-06 1件スキップ。`uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 20faa5c` はすべて終了コード0。全体は907件通過、T-06 と e2e の2件スキップ、既存の Rope 警告2件。
+- 判断。退避の境界検査で読み込みを拒んだ場合も、戻しの必要な退避を利用できないため F-01 に従って停止する。既存の検査は使い続け、既存テストの変更は退避パスの3か所と誤りの表への追加に限った。
+
 ## Residual Risks / Follow-ups
 
 ## レビュー記録

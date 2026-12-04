@@ -12,7 +12,18 @@ ID: "iss-00030"
 
 ## Outcome
 
+- 状態: S-01〜S-03 完了、最終品質ゲート合格。PR とその CI は下の Verification に追記する。ブランチ `chemitaro/iss-00030`、開始のコミット 20faa5c。
+- S-01（cc8eed7）: `install-skill --force` の入れ子の検査を `_paths_overlap`（`relative_within` と、区別しないファイルシステムでの NFC・casefold の成分の比較）に替え、大文字小文字・Unicode の正規化の別名の入れ子も `STATE_DIR_INSIDE_TARGET`（3）で拒む。判定の `OSError` は details の `reason: overlap_unknown` 付きで同じ誤りで止める。
+- S-02（5be2de3）: README の Agent Skill の節に `### If the Claude Code path already exists`（`ls -ld` の確かめ、`mv` の退避、`ln -sfn` の作り直し）を足した。e2e の10個の囲みは変えていない。
+- S-03（aa2ce75）: `test_backend_pipe_and_child_lifetime` の時間制限を起動から切り離し（成功・プロトコル誤り 8 秒、時間切れ 5 秒で偽のバックエンドは 20 秒待つ）、偽の子の寿命を 30 秒にして子の終了を heartbeat の flock の解放で確かめる。ctime の rename・move・symbol のテストは共通の `change_keeping_mtime`（ctime が開始の時刻に届くまで上限 1 秒で繰り返す）にした。本体は変えていない。
+- c9f6d30: origin/main（9ae0eb3、iss-00028）を取り込んだマージ。
+- 実装担当: Codex gpt-6.2-sol / medium（Orca dispatch ctx_b390be467b6b）。計画どおり、逸脱なし。
+
 ## Verification
+
+- 最終品質ゲート（キャンペーン `iss-00030-fqg1`、開始 20faa5c、standard、second_opinion none、quality-gate-reviewer Opus 5.5 / medium、5観点）: attempt 01（aa2ce75）合格の後、PR の前に main が進んだため取り込み、attempt 02（c9f6d30）で合格。P0〜P3 0、coverage complete。test_commands 7件すべて終了コード 0（pytest 924 passed、2 skipped、e2e 1 passed）。closure は worktree の `.workbench/final-quality-gate/iss-00030-fqg1/closure.md`。record_paths は空で、記録だけのコミットはない。
+- 揺れの再現（直す前）: OrbStack の Linux aarch64 コンテナ（`--cpus 0.5`、CPU を使い続ける6プロセス）で、`test_backend_pipe_and_child_lifetime` の4ケースが3試行とも失敗（成功とプロトコル誤りのケースが `BACKEND_TIMEOUT`）。ctime はコンテナで再現せず（5回成功、OverlayFS・tmpfs で ctime が `time_ns()` より前になったのは 0/1000）。同じ Linux の `CLOCK_REALTIME_COARSE` は 1000/1000 回で後れ（中央値 約 −1.39 ms）、CI の run 47330140293（ubuntu × Python 3.14・3.11）で同じ型のテストが `BACKEND_RACE` を受けず失敗した記録と iss-00013 の報告を、R-03 の受け入れのとおり再現の証拠とした。修正後は同じ負荷の条件で3試行とも成功。
+- 30 回の繰り返し（直した後、対象の4つの node id = 8ケースを反復ごとに別の pytest プロセスで）: macOS 27.2.1 arm64（Python 3.15.2、Node 24.14.0）で 30/30 成功（240ケース）。OrbStack Linux aarch64（Python 3.11.18、Node 24.23.0、pnpm 10.34.5、作業ツリーは読み取りでマウント、HOME と状態はコンテナの一時領域）で 30/30 成功（240ケース）。台本とログは worktree の `.workbench/impl/iss-00030/`（`repeat-macos.log`、`repeat-linux.log`、`summary.md`）。CI は x86_64 の ubuntu なので、PR の CI の6つのジョブの合格も合わせて確かめる。
 
 ## Residual Risks / Follow-ups
 

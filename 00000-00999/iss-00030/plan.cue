@@ -7,9 +7,9 @@ goal: "`install-skill --force` の別名の入れ子の拒否、README の既存
 // 各手順は TDD（tdd スキル）で、先に失敗を再現するテスト（S-03 は揺れの再現の記録）を見てから直す。各手順の終わりに test_commands を通してコミットする。
 // 開始のコミットは 20faa5c（main、iss-00015 のマージ）。
 steps: {
-	"S-01": {title: "入れ子の判定（D-01）。先に D-04 の R-01 のテスト（別名の下・別名の祖先・初めての導入・--dry-run、判定の単体のテストの両方の向き、区別する FS での成功）を書いて失敗を見てから `_paths_overlap` を入れる。確かめ: T-01、T-02、T-05。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "F-01", "F-02"], status: "todo", session: "impl"}
-	"S-02": {title: "README の Agent Skill の節（D-02）。先に tests/test_docs.py の検査（D-04）を書いて失敗を見てから README を直す。確かめ: T-03。完了: test_commands と README の e2e が通る。区切りのレビューなし", realizes: ["R-02"], status: "todo", after: ["S-01"], session: "impl"}
-	"S-03": {title: "揺れるテスト（D-03）。先に Linux のコンテナと負荷で揺れを再現して記録し、テストの側の待ち方を直し、macOS と Linux のコンテナで 30 回ずつ繰り返して記録する。確かめ: T-04、T-05。完了: test_commands が通り、繰り返しの記録がある。区切りのレビューなし", realizes: ["R-03", "F-01"], status: "todo", after: ["S-02"], session: "impl"}
+	"S-01": {title: "入れ子の判定（D-01）。先に D-04 の R-01 のテスト（別名の下・別名の祖先・初めての導入・--dry-run、判定の単体のテストの両方の向き、区別する FS での成功）を書いて失敗を見てから `_paths_overlap` を入れる。確かめ: T-01、T-02、T-05。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "F-01", "F-02"], status: "done", session: "impl"}
+	"S-02": {title: "README の Agent Skill の節（D-02）。先に tests/test_docs.py の検査（D-04）を書いて失敗を見てから README を直す。確かめ: T-03。完了: test_commands と README の e2e が通る。区切りのレビューなし", realizes: ["R-02"], status: "done", after: ["S-01"], session: "impl"}
+	"S-03": {title: "揺れるテスト（D-03）。先に Linux のコンテナと負荷で揺れを再現して記録し、テストの側の待ち方を直し、macOS と Linux のコンテナで 30 回ずつ繰り返して記録する。確かめ: T-04、T-05。完了: test_commands が通り、繰り返しの記録がある。区切りのレビューなし", realizes: ["R-03", "F-01"], status: "done", after: ["S-02"], session: "impl"}
 }
 
 tests: {

@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 import secrets
+import shutil
 import stat
 from collections.abc import Generator
 from contextlib import ExitStack, contextmanager, suppress
@@ -15,7 +16,14 @@ from . import state
 from .boundary import git_worktree_tops, outside, resolve_root
 from .changeplan import ChangePlan, Move, path_conflict
 from .errors import SemRefactorError
-from .fileops import DIRECTORY_FLAGS, FileOps, defer_interrupt, hash_bytes
+from .fileops import (
+    DIRECTORY_FLAGS,
+    FileOps,
+    InterruptGate,
+    defer_interrupt,
+    hash_bytes,
+    interrupt_gate,
+)
 from .fsrules import canonical_key, fold_name, is_case_insensitive
 
 
@@ -95,48 +103,64 @@ def _rollback_backup_error(
     )
 
 
-def _backup(ops: FileOps, loaded: state.LoadedPlan) -> Backup:
+def _backup(ops: FileOps, loaded: state.LoadedPlan, gate: InterruptGate) -> Backup:
     parent = loaded.path.parent / "backup"
-    state.make_state_directory(parent, ops.root, ops.git_tops)
-    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    while True:
-        attempt = parent / (timestamp + "-" + secrets.token_hex(4))
-        try:
-            state.make_state_directory(attempt, ops.root, ops.git_tops, exist_ok=False)
-        except FileExistsError:
-            continue
-        break
+    attempt: Path | None = None
+    try:
+        state.make_state_directory(parent, ops.root, ops.git_tops)
+        timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        while True:
+            candidate = parent / (timestamp + "-" + secrets.token_hex(4))
+            try:
+                with defer_interrupt():
+                    state.make_state_directory(candidate, ops.root, ops.git_tops, exist_ok=False)
+                    attempt = candidate
+            except FileExistsError:
+                continue
+            break
 
-    files_dir = attempt / "files"
-    state.make_state_directory(files_dir, ops.root, ops.git_tops)
-    files: dict[str, BackupFile] = {}
-    for index, path in enumerate(loaded.plan.pre_paths):
-        expected_hash = loaded.plan.base_hashes[path]
-        try:
-            with ops.open_parent(path) as (parent_fd, leaf):
-                file = ops.read_file(parent_fd, leaf, path)
-        except FileNotFoundError as exc:
-            raise _stale(path) from exc
-        if file is None or hash_bytes(file[0]) != expected_hash:
-            raise _stale(path)
-        content, mode = file
-        destination = files_dir / str(index)
-        _write_backup(ops, destination, content)
-        files[path] = BackupFile(destination, mode, expected_hash)
+        files_dir = attempt / "files"
+        state.make_state_directory(files_dir, ops.root, ops.git_tops)
+        files: dict[str, BackupFile] = {}
+        for index, path in enumerate(loaded.plan.pre_paths):
+            gate.checkpoint()
+            expected_hash = loaded.plan.base_hashes[path]
+            try:
+                with ops.open_parent(path) as (parent_fd, leaf):
+                    file = ops.read_file(parent_fd, leaf, path)
+            except FileNotFoundError as exc:
+                raise _stale(path) from exc
+            if file is None or hash_bytes(file[0]) != expected_hash:
+                raise _stale(path)
+            content, mode = file
+            destination = files_dir / str(index)
+            _write_backup(ops, destination, content)
+            files[path] = BackupFile(destination, mode, expected_hash)
 
-    manifest = {
-        "files": [
-            {
-                "path": path,
-                "mode": file.mode,
-                "sha256": file.hash,
-                "file": file.path.relative_to(attempt).as_posix(),
-            }
-            for path, file in files.items()
-        ]
-    }
-    _write_backup(ops, attempt / "manifest.json", json.dumps(manifest).encode("utf-8"))
-    return Backup(attempt, files)
+        manifest = {
+            "files": [
+                {
+                    "path": path,
+                    "mode": file.mode,
+                    "sha256": file.hash,
+                    "file": file.path.relative_to(attempt).as_posix(),
+                }
+                for path, file in files.items()
+            ]
+        }
+        gate.checkpoint()
+        _write_backup(ops, attempt / "manifest.json", json.dumps(manifest).encode("utf-8"))
+        gate.checkpoint()
+        return Backup(attempt, files)
+    except BaseException:
+        if attempt is not None:
+            with suppress(OSError, SemRefactorError):
+                state.check_state_dir(attempt, ops.root, ops.git_tops)
+                shutil.rmtree(attempt)
+        with suppress(OSError, SemRefactorError):
+            state.check_state_dir(parent, ops.root, ops.git_tops)
+            parent.rmdir()
+        raise
 
 
 def _write_backup(ops: FileOps, path: Path, content: bytes) -> None:
@@ -225,24 +249,30 @@ class Transaction:
             "directories_removed": [],
         }
 
-    def run(self) -> ApplyResult:
+    def run(self, gate: InterruptGate) -> ApplyResult:
+        gate.checkpoint()
         edits = {edit.path: edit.new_content.encode("utf-8") for edit in self.plan.edits}
         moved = {move.source for move in self.plan.moves}
         for path in sorted(edits.keys() - moved):
+            gate.checkpoint()
             self.edit(path, edits[path])
             self.result["edited"].append(path)
         self.reserve_request_directory()
         for move in sorted(self.plan.moves, key=lambda item: item.source):
+            gate.checkpoint()
             self.move(move, edits.get(move.source))
             self.result["moved"].append({"from": move.source, "to": move.destination})
         for create in sorted(self.plan.creates, key=lambda item: item.path):
+            gate.checkpoint()
             self.verify_request_directory()
             with self.ops.open_parent(create.path, on_create=self.record_directory) as (fd, leaf):
                 self.create_file(fd, leaf, create.path, create.content.encode("utf-8"), None)
             self.result["created"].append(create.path)
         for path in sorted(self.plan.deletes):
+            gate.checkpoint()
             self.delete(path)
             self.result["deleted"].append(path)
+        gate.checkpoint()
         self.remove_empty_directories(moved | set(self.plan.deletes))
         self.verify_request_directory()
         return self.result
@@ -743,22 +773,24 @@ def apply_plan(
             root_fd=root_fd,
         )
         ops = file_ops(root_real, git_tops, root_fd)
-        backup = _backup(ops, loaded)
-        request_directory = _request_directory(root_real, loaded.plan, loaded.request_paths)
-        transaction = Transaction(ops, loaded.plan, backup, plan_id, request_directory)
-        applied = False
-        try:
-            result = transaction.run()
-            with defer_interrupt():
-                state.mark_applied(loaded, root=root_real, git_tops=git_tops)
-                applied = True
-        except (Exception, KeyboardInterrupt) as exc:
-            if applied:
-                return transaction.result
-            error = transaction.rollback(exc)
-            if error is exc:
-                raise
-            raise error from exc
-        return result
+        with interrupt_gate() as gate:
+            backup = _backup(ops, loaded, gate)
+            request_directory = _request_directory(root_real, loaded.plan, loaded.request_paths)
+            transaction = Transaction(ops, loaded.plan, backup, plan_id, request_directory)
+            applied = False
+            try:
+                result = transaction.run(gate)
+                gate.checkpoint()
+                with defer_interrupt():
+                    state.mark_applied(loaded, root=root_real, git_tops=git_tops)
+                    applied = True
+            except (Exception, KeyboardInterrupt) as exc:
+                if applied:
+                    return transaction.result
+                error = transaction.rollback(exc)
+                if error is exc:
+                    raise
+                raise error from exc
+            return result
     finally:
         os.close(root_fd)

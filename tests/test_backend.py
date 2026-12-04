@@ -14,7 +14,7 @@ from typing import Never
 import pytest
 from fake_backend import command_for
 
-from sem_refactor import backend, cli
+from sem_refactor import backend, cli, state
 from sem_refactor.errors import SemRefactorError
 
 PROTOCOL = "sem-refactor.backend/v1"
@@ -89,6 +89,43 @@ def test_backend_receives_request_and_runs_outside_target(
     cwd = Path(seen["cwd"])
     assert cwd.parent == state_dir.resolve() / "tmp"
     assert not cwd.exists()
+    assert list(root.iterdir()) == []
+
+
+def test_backend_cleans_work_directory_after_sigint_during_creation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = (tmp_path / "target").resolve()
+    root.mkdir()
+    state_dir = tmp_path / "state"
+    temporary = state_dir.resolve() / "tmp"
+    make_state_directory = state.make_state_directory
+
+    def mkdir_then_interrupt(
+        path: Path, root: Path, git_tops: tuple[Path, ...], *, exist_ok: bool = True
+    ) -> None:
+        make_state_directory(path, root, git_tops, exist_ok=exist_ok)
+        if path.parent == temporary:
+            signal.raise_signal(signal.SIGINT)
+
+    def unexpected_launch() -> Never:
+        pytest.fail("backend was launched after SIGINT")
+
+    monkeypatch.setattr(state, "make_state_directory", mkdir_then_interrupt)
+    monkeypatch.setitem(backend.LAUNCHERS, "python", unexpected_launch)
+    with pytest.raises(KeyboardInterrupt):
+        backend.run_backend(
+            language="python",
+            operation="doctor",
+            root_real=root,
+            git_tops=(),
+            args={},
+            options={},
+            state_dir=state_dir,
+            timeout=5,
+        )
+
+    assert list(temporary.iterdir()) == []
     assert list(root.iterdir()) == []
 
 

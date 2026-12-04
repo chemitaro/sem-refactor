@@ -2,6 +2,7 @@ import errno
 import hashlib
 import json
 import os
+import signal
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -452,6 +453,36 @@ def test_preview_rejects_request_root_mismatch_after_backend(
         "returncode": 0,
     }
     assert not (tmp_path / "state" / "plans").exists()
+
+
+def test_save_plan_cleans_directory_after_sigint_during_creation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "target"
+    root.mkdir()
+    plans = (tmp_path / "state" / "plans").resolve()
+    mkdir = Path.mkdir
+
+    def mkdir_then_interrupt(
+        path: Path, mode: int = 0o777, parents: bool = False, exist_ok: bool = False
+    ) -> None:
+        mkdir(path, mode=mode, parents=parents, exist_ok=exist_ok)
+        if path.parent == plans:
+            signal.raise_signal(signal.SIGINT)
+
+    monkeypatch.setattr(Path, "mkdir", mkdir_then_interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        state.save_plan(
+            root=root,
+            plan=payload(),
+            language="python",
+            operation="rename-symbol",
+            request={"operation": "rename-symbol", "args": {}},
+            preview=True,
+        )
+
+    assert list(plans.iterdir()) == []
+    assert list(root.iterdir()) == []
 
 
 @pytest.mark.parametrize("interrupt_after_publish", [False, True])

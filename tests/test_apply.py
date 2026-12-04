@@ -1,3 +1,4 @@
+import errno
 import fcntl
 import hashlib
 import json
@@ -987,6 +988,194 @@ def test_rollback_refuses_a_parent_retargeted_outside(
     assert details(envelope)["unrestored"] == [{"path": "nested/edit.py", "reason": "outside_root"}]
     assert tree(outside) == {"edit.py": b"edited"}
     assert (root / "original-nested/edit.py").read_bytes() == b"edited"
+
+
+@pytest.mark.parametrize("operation", ["edit", "create", "delete"])
+def test_sigint_finishes_the_in_progress_apply_operation_before_rollback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    operation: str,
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    write(root, "edit.py", b"original edit")
+    write(root, "delete.py", b"original delete")
+    before = tree(root)
+    saved = save(
+        root,
+        edits=[{"path": "edit.py", "new_content": "updated"}],
+        creates=[{"path": "create.py", "content": "created"}],
+        deletes=[{"path": "delete.py"}],
+        base_hashes=base_hashes(root, "edit.py", "delete.py"),
+    )
+    write_all = FileOps.write_all
+    open_exclusive = FileOps.open_exclusive
+    unlink = FileOps.unlink
+    resumed = False
+    create_written = False
+
+    def interrupt_operation() -> None:
+        nonlocal resumed
+        signal.raise_signal(signal.SIGINT)
+        resumed = True
+
+    def write_then_interrupt(ops: FileOps, fd: int, content: bytes) -> None:
+        nonlocal create_written
+        write_all(ops, fd, content)
+        if operation == "edit" and content == b"updated":
+            interrupt_operation()
+        if content == b"created":
+            create_written = True
+
+    def open_then_interrupt(ops: FileOps, fd: int, leaf: str, mode: int) -> int:
+        opened = open_exclusive(ops, fd, leaf, mode)
+        if leaf == "create.py":
+            interrupt_operation()
+        return opened
+
+    def unlink_then_interrupt(ops: FileOps, fd: int, leaf: str) -> None:
+        unlink(ops, fd, leaf)
+        if leaf == "delete.py":
+            interrupt_operation()
+
+    monkeypatch.setattr(FileOps, "write_all", write_then_interrupt)
+    if operation == "create":
+        monkeypatch.setattr(FileOps, "open_exclusive", open_then_interrupt)
+    if operation == "delete":
+        monkeypatch.setattr(FileOps, "unlink", unlink_then_interrupt)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+
+    assert status == 5, envelope
+    assert error_code(envelope) == "APPLY_FAILED_ROLLED_BACK"
+    assert cast(dict[str, object], details(envelope)["cause"])["code"] == "KeyboardInterrupt"
+    assert resumed
+    if operation == "create":
+        assert create_written
+    assert tree(root) == before
+    assert json.loads(saved.path.read_bytes())["status"] == "ready"
+
+
+def test_sigint_during_rollback_keeps_restoring_other_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    write(root, "a.py", b"original a")
+    write(root, "b.py", b"original b")
+    before = tree(root)
+    saved = save(
+        root,
+        edits=[
+            {"path": "a.py", "new_content": "updated a"},
+            {"path": "b.py", "new_content": "updated b"},
+        ],
+        creates=[{"path": "create.py", "content": "created"}],
+        base_hashes=base_hashes(root, "a.py", "b.py"),
+    )
+    replace = FileOps.replace
+    unlink = FileOps.unlink
+    restoring = False
+    interruptions: list[str] = []
+
+    def fail_mark(*_args: object, **_kwargs: object) -> None:
+        nonlocal restoring
+        restoring = True
+        raise OSError("failed to record status")
+
+    def replace_then_interrupt(ops: FileOps, fd: int, source: str, target: str) -> None:
+        replace(ops, fd, source, target)
+        if restoring and target == "b.py":
+            interruptions.append(target)
+            signal.raise_signal(signal.SIGINT)
+
+    def unlink_then_interrupt(ops: FileOps, fd: int, leaf: str) -> None:
+        unlink(ops, fd, leaf)
+        if restoring and leaf == "create.py":
+            interruptions.append(leaf)
+            signal.raise_signal(signal.SIGINT)
+
+    monkeypatch.setattr(state, "mark_applied", fail_mark)
+    monkeypatch.setattr(FileOps, "replace", replace_then_interrupt)
+    monkeypatch.setattr(FileOps, "unlink", unlink_then_interrupt)
+    previous_handler = signal.getsignal(signal.SIGINT)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+
+    assert status == 5, envelope
+    assert error_code(envelope) == "APPLY_FAILED_ROLLED_BACK"
+    assert details(envelope)["cause"] == {"code": "OSError", "message": "failed to record status"}
+    assert interruptions == ["create.py", "b.py"]
+    assert tree(root) == before
+    assert json.loads(saved.path.read_bytes())["status"] == "ready"
+    assert signal.getsignal(signal.SIGINT) is previous_handler
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["backup_mkdir_sigint", "backup_write_sigint", "manifest_write_sigint", "backup_write_error"],
+)
+def test_failed_backup_does_not_leave_an_incomplete_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: str,
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    write(root, "a.py", b"original a")
+    write(root, "b.py", b"original b")
+    before = tree(root)
+    saved = save(
+        root,
+        edits=[
+            {"path": "a.py", "new_content": "updated a"},
+            {"path": "b.py", "new_content": "updated b"},
+        ],
+        base_hashes=base_hashes(root, "a.py", "b.py"),
+    )
+    backup_root = saved.path.parent / "backup"
+    make_state_directory = state.make_state_directory
+    write_backup = apply._write_backup  # pyright: ignore[reportPrivateUsage]
+    writes = 0
+
+    def mkdir_then_interrupt(
+        path: Path, root: Path, git_tops: tuple[Path, ...], *, exist_ok: bool = True
+    ) -> None:
+        make_state_directory(path, root, git_tops, exist_ok=exist_ok)
+        if path.parent == backup_root:
+            signal.raise_signal(signal.SIGINT)
+
+    def inject_write_failure(ops: FileOps, path: Path, content: bytes) -> None:
+        nonlocal writes
+        writes += 1
+        if failure == "manifest_write_sigint":
+            if path.name == "manifest.json":
+                signal.raise_signal(signal.SIGINT)
+        elif writes == 2:
+            if failure == "backup_write_error":
+                raise state.state_unwritable(path, OSError(errno.EIO, "injected write failure"))
+            signal.raise_signal(signal.SIGINT)
+        write_backup(ops, path, content)
+
+    if failure == "backup_mkdir_sigint":
+        monkeypatch.setattr(state, "make_state_directory", mkdir_then_interrupt)
+    else:
+        monkeypatch.setattr(apply, "_write_backup", inject_write_failure)
+    status = cli.main(["apply", "--root", str(root), "--plan", saved.plan_id])
+    stdout, stderr = capsys.readouterr()
+    envelope = cast(dict[str, object], json.loads(stdout))
+
+    if failure == "backup_write_error":
+        assert stderr == ""
+        assert status == 4, envelope
+        assert error_code(envelope) == "STATE_DIR_UNWRITABLE"
+    else:
+        assert status == 1, envelope
+        assert error_code(envelope) == "INTERNAL_ERROR"
+        assert details(envelope)["exception"] == "KeyboardInterrupt"
+    assert tree(root) == before
+    assert not backup_root.exists()
+    assert json.loads(saved.path.read_bytes())["status"] == "ready"
 
 
 def test_sigint_after_replace_is_rolled_back(

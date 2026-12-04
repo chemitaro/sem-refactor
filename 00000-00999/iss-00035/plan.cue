@@ -7,9 +7,9 @@ goal: "Python の move-symbol の後の空行（R-01）と、移動先の docstr
 // 各手順は TDD（tdd スキル）で、先にテストを書いて失敗を見てから実装する。各手順の終わりに test_commands（e2e を除く）を通してコミットする。
 // 開始のコミットは 0c2e6b1（main、PR #34 のマージ）。ブランチは chemitaro/iss-00035。
 steps: {
-	"S-01": {title: "整形の純粋な関数 layout.tidy_module の空行の規則（D-01）。振る舞い: 継ぎ目の空行・先頭・末尾が R-01 の形になり、変更していない間と文の中は変わらない。確かめ: T-01〜T-03（uv run pytest tests/test_python_layout.py）。完了: test_commands（e2e を除く）が通りコミット。区切りのレビューなし", realizes: ["R-01", "F-01"], status: "todo", session: "impl"}
-	"S-02": {title: "移動先の見出しの並べ替え（D-02）。振る舞い: docstring・from __future__ より前に入ったまとまりが後ろへ移る。確かめ: T-04（uv run pytest tests/test_python_layout.py）。完了: test_commands（e2e を除く）が通りコミット。区切りのレビューなし", realizes: ["R-02", "F-01"], status: "todo", after: ["S-01"], session: "impl"}
-	"S-03": {title: "move_symbol への接続、R-14 の fixture、既存の期待の空行の直し（D-03、D-04）。振る舞い: バックエンドと CLI の move-symbol の結果が R-01・R-02 の形になる。確かめ: T-05〜T-08（uv run pytest tests/test_python_move_symbol_layout.py tests/test_python_integration.py tests/test_python_move_symbol.py tests/test_python_source_encoding.py）。完了: test_commands が全部通りコミット。区切りのレビューなし（最終品質ゲートで見る）", realizes: ["R-01", "R-02", "F-02"], status: "todo", after: ["S-02"], session: "impl"}
+	"S-01": {title: "整形の純粋な関数 layout.tidy_module の空行の規則（D-01）。振る舞い: 継ぎ目の空行・先頭・末尾が R-01 の形になり、変更していない間と文の中は変わらない。確かめ: T-01〜T-03（uv run pytest tests/test_python_layout.py）。完了: test_commands（e2e を除く）が通りコミット。区切りのレビューなし", realizes: ["R-01", "F-01"], status: "done", session: "impl"}
+	"S-02": {title: "移動先の見出しの並べ替え（D-02）。振る舞い: docstring・from __future__ より前に入ったまとまりが後ろへ移る。確かめ: T-04（uv run pytest tests/test_python_layout.py）。完了: test_commands（e2e を除く）が通りコミット。区切りのレビューなし", realizes: ["R-02", "F-01"], status: "done", after: ["S-01"], session: "impl"}
+	"S-03": {title: "move_symbol への接続、R-14 の fixture、既存の期待の空行の直し（D-03、D-04）。振る舞い: バックエンドと CLI の move-symbol の結果が R-01・R-02 の形になる。確かめ: T-05〜T-08（uv run pytest tests/test_python_move_symbol_layout.py tests/test_python_integration.py tests/test_python_move_symbol.py tests/test_python_source_encoding.py）。完了: test_commands が全部通りコミット。区切りのレビューなし（最終品質ゲートで見る）", realizes: ["R-01", "R-02", "F-02"], status: "done", after: ["S-02"], session: "impl"}
 }
 
 tests: {

@@ -60,7 +60,6 @@ def test_invalid_json_reaches_core_as_invalid_request(target: Path) -> None:
     [
         ({"protocol": "wrong"}, None, {"field": "protocol"}),
         ({"operation": "unknown"}, None, {"field": "operation"}),
-        ({"operation": "move-file"}, None, {"reason": "operation_not_implemented"}),
         ({"operation": "move-symbol"}, None, {"reason": "operation_not_implemented"}),
         ({"extra": True}, None, {"field": "request"}),
         ({}, "protocol", {"field": "request"}),

@@ -21,6 +21,7 @@ ID: "iss-00035"
 - 最終品質ゲート iss-00035-fqg1（standard、second_opinion none）：attempt 02 で合格（2026-12-05）。合格のコミット 58d931a。closure は worktree の `.workbench/final-quality-gate/iss-00035-fqg1/closure.md`。
   - attempt 01（e0a09a8）：主レビュー pass（P0/P1 0）、テストは e2e が失敗。README の e2e の期待 `tests/fixtures/e2e/python/shop/labels.py` が修正の前の空行のままだった（実装担当の e2e の合格は、committed HEAD を導入する e2e を S-03 のコミット前に走らせたもの）。空行だけを直した。
   - attempt 02（58d931a）：主レビュー pass（quality-gate-reviewer、Opus 5.5 / medium。P0/P1 0、P2 1、P3 1、coverage_complete）。テストは全部 0：uv sync --locked、ruff check、ruff format --check、pyright、pytest（896 passed、153 skipped）、e2e（1 passed）、git diff --check 0c2e6b1。
+- PR #38 の CI（run 47390043497）：6つのジョブ（checks の Linux/macOS × Python 3.11/3.14、e2e の Linux/macOS）が success。head 58d931a、MERGEABLE・CLEAN（2026-12-04T17:52:31Z UTC の観測）。
 - 既存の fixture の期待（`tests/fixtures/python/move_symbol/expected_*` の5つ、e2e の labels.py）の書き換えは空行だけ（`diff -rB` で差なし。実装担当の作業ログ）。既存のテストは消さず緩めていない。
 
 ## 逸脱と判断

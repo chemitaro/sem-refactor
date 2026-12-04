@@ -27,14 +27,37 @@ sem-refactor --help
 ## Agent Skill
 
 Install the bundled Skill in `~/.agents/skills/semantic-refactoring` and link it
-into Claude Code's user skills directory. If the Claude Code path already
-contains a Skill directory, review its contents before replacing it with a link.
+into Claude Code's user skills directory. If the Claude Code path already exists,
+inspect it using the steps below before creating the link.
 
 <!-- e2e:skill -->
 ```sh
 sem-refactor install-skill
 mkdir -p ~/.claude/skills
 ln -sfn ~/.agents/skills/semantic-refactoring ~/.claude/skills/semantic-refactoring
+```
+
+### If the Claude Code path already exists
+
+When the destination is an existing directory, `ln -sfn` creates a link inside
+that directory. Inspect the destination first.
+
+```sh
+ls -ld ~/.claude/skills/semantic-refactoring
+```
+
+For a symlink, check the destination after `->`. Keep the link if it already
+points to `~/.agents/skills/semantic-refactoring`. For a directory, review its
+contents.
+
+To replace a different link or a directory, move it to a backup path before
+creating the link. Replace `YYYYMMDD` with the date and choose a different backup
+name if that path already exists.
+
+```sh
+mv ~/.claude/skills/semantic-refactoring ~/.claude/skills/semantic-refactoring.bak-YYYYMMDD
+ln -sfn ~/.agents/skills/semantic-refactoring ~/.claude/skills/semantic-refactoring
+ls -ld ~/.claude/skills/semantic-refactoring
 ```
 
 ## Quick start
@@ -249,8 +272,8 @@ See the [CLI reference](docs/reference.md) for options and output fields.
   Imports inside functions are among the positions Rope can leave untouched.
 - Rename skips method overrides in subclasses and refuses property renames with
   `UNSUPPORTED_TARGET`. References inferred only from annotations stay unchanged
-  and may generate `UNSURE_REFERENCE`. A source file containing NUL can yield
-  `ENGINE_ERROR` on Python 3.11.
+  and may generate `UNSURE_REFERENCE`. A Python source file containing NUL bytes
+  is refused with `UNSUPPORTED_SYNTAX` when the operation needs to parse it.
 - Symbol moves cover top-level classes, functions, including async functions,
   and assignments to a single name. Source and destination must be ordinary
   `.py` modules in an existing directory under the applicable source folder.
@@ -266,8 +289,8 @@ See the [CLI reference](docs/reference.md) for options and output fields.
   Check for name collisions in consuming modules. `IMPORT_REMOVED` flags other
   imports removed by Rope.
 - Rope 1.16 can return `ENGINE_ERROR` for a declaration whose spelling differs
-  from its NFKC form. Python symbol moves may strip a UTF-8 BOM from files
-  rewritten during import preprocessing.
+  from its NFKC form. A UTF-8 BOM at the start of a Python file is kept in
+  rewritten content.
 
 ### TypeScript
 

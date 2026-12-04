@@ -5,6 +5,7 @@ import re
 import shutil
 import stat
 import subprocess
+import time
 from pathlib import Path
 from typing import Never
 
@@ -66,6 +67,21 @@ def install_typescript(root: Path, source: Path) -> Path:
     return shutil.copytree(
         source, root / "node_modules/typescript", copy_function=_link_or_copy, symlinks=False
     )
+
+
+def change_keeping_mtime(path: Path, started_ns: int, suffix: bytes) -> None:
+    before = path.stat()
+    changed = path.read_bytes() + suffix
+    # A coarse filesystem clock can lag the time_ns() used to start the request.
+    deadline = time.monotonic() + 1
+    while True:
+        path.write_bytes(changed)
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        ctime_ns = path.stat().st_ctime_ns
+        if ctime_ns >= started_ns:
+            return
+        assert time.monotonic() < deadline, f"ctime {ctime_ns} did not reach {started_ns}"
+        time.sleep(0.001)
 
 
 def tree_snapshot(root: Path) -> dict[str, tuple[int, str | None]]:

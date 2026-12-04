@@ -73,6 +73,21 @@ SCOPE_TERMS = (
 )
 
 
+def test_readme_describes_python_nul_and_bom_behavior() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    limitations = readme.split("\n## Supported scope and known limitations\n", 1)[1]
+    python_scope = limitations.split("\n### Python\n", 1)[1].split("\n### TypeScript\n", 1)[0]
+    scope = " ".join(python_scope.split())
+    assert "`ENGINE_ERROR` on Python 3.11" not in scope
+    assert "strip a UTF-8 BOM" not in scope
+    nul_behavior = (
+        "A Python source file containing NUL bytes is refused with "
+        "`UNSUPPORTED_SYNTAX` when the operation needs to parse it."
+    )
+    assert nul_behavior in scope
+    assert "A UTF-8 BOM at the start of a Python file is kept in rewritten content." in scope
+
+
 def test_readme_quick_start() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     blocks = extract_blocks(readme)
@@ -107,6 +122,23 @@ def test_readme_supported_scope() -> None:
     scope = tail.partition("\n## ")[0]
     for term in SCOPE_TERMS:
         assert term in scope
+
+
+def test_readme_agent_skill_explains_how_to_preserve_an_existing_installation() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    _, heading, tail = readme.partition("\n## Agent Skill\n")
+    assert heading
+    section = tail.partition("\n## ")[0]
+    blocks = extract_blocks(readme)
+    assert tuple(blocks) == BLOCK_NAMES
+    assert blocks["skill"] == (
+        "sem-refactor install-skill\n"
+        "mkdir -p ~/.claude/skills\n"
+        "ln -sfn ~/.agents/skills/semantic-refactoring ~/.claude/skills/semantic-refactoring"
+    )
+    assert "ls -ld ~/.claude/skills/semantic-refactoring" in section
+    assert "mv " in section
+    assert "ln -sfn" in section
 
 
 def test_docs_have_no_machine_specific_paths() -> None:

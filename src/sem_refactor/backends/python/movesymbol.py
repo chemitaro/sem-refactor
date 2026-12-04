@@ -15,6 +15,7 @@ from typing import NoReturn
 
 from .movefile import containing_folder, file_package, from_module, has_initializer, package_chain
 from .protocol import BackendError
+from .source import parse_module, try_parse_module
 from .symbols import SymbolLocation, bindings, character_column, qualified_name, statements
 from .workspace import Warning, read_source, source_lstat
 
@@ -36,16 +37,6 @@ def _invalid_path(path: str, reason: str, field: str) -> NoReturn:
 
 def _identifier(value: str) -> bool:
     return value.isidentifier() and not keyword.iskeyword(value)
-
-
-def _parse(content: bytes, path: str) -> ast.Module:
-    try:
-        return ast.parse(content, filename=path)
-    except SyntaxError as error:
-        details: dict[str, object] = {"path": path}
-        if error.lineno is not None:
-            details["line"] = error.lineno
-        raise BackendError("UNSUPPORTED_SYNTAX", error.msg, details) from error
 
 
 def _same_name(name: str, symbol: str) -> bool:
@@ -167,9 +158,8 @@ class SymbolMove:
         for path, content in sorted(originals.items()):
             if path == self.source:
                 continue
-            try:
-                module = ast.parse(content)
-            except SyntaxError:
+            module = try_parse_module(content)
+            if module is None:
                 continue
             package = file_package(path, self.source_folders)
             destination = path == self.destination
@@ -359,9 +349,8 @@ class SymbolMove:
         for path, content in originals.items():
             if path in (self.source, self.destination):
                 continue
-            try:
-                module = ast.parse(content)
-            except SyntaxError:
+            module = try_parse_module(content)
+            if module is None:
                 continue
             package = file_package(path, self.source_folders)
             for node in ast.walk(module):
@@ -385,9 +374,8 @@ def _parsed_modules(
 ) -> dict[str, _ParsedModule]:
     modules: dict[str, _ParsedModule] = {}
     for path, content in files.items():
-        try:
-            module = ast.parse(content)
-        except SyntaxError:
+        module = try_parse_module(content)
+        if module is None:
             continue
         modules[path] = _ParsedModule(
             qualified_name(path, source_folders, "").removesuffix("."),
@@ -614,7 +602,7 @@ def _read_module(root: Path, path: str) -> ast.Module:
     content = read_source(root, path)
     if content is None:
         raise BackendError("BACKEND_RACE", "Target changed during planning", {"path": path})
-    return _parse(content, path)
+    return parse_module(content, path)
 
 
 def validate_move_symbol(

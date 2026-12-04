@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 import typescript_support
 from test_preview import invoke
-from typescript_support import install_typescript, typescript_packages
+from typescript_support import install_typescript, tree_snapshot, typescript_packages
 from typescript_support import node as node_fixture
 
 from sem_refactor import backend
@@ -38,16 +38,6 @@ def backend_request(
         [node, str(SCRIPT)], input=json.dumps(request), text=True, capture_output=True, timeout=15
     )
     return result.returncode, json.loads(result.stdout)
-
-
-def tree_snapshot(root: Path) -> dict[str, tuple[int, bytes | None]]:
-    return {
-        path.relative_to(root).as_posix(): (
-            path.stat().st_mode,
-            path.read_bytes() if path.is_file() else None,
-        )
-        for path in root.rglob("*")
-    }
 
 
 @pytest.fixture
@@ -99,6 +89,105 @@ def test_rename_returns_cross_file_plan(node_fixture: str, rename_root: Path) ->
     }
 
 
+@pytest.mark.parametrize(
+    ("release", "version"), [("5.1", "5.1.6"), ("5.9", "5.9.3"), ("6.0", "6.0.3")]
+)
+@pytest.mark.parametrize(
+    ("case", "file", "symbol", "new_name"),
+    [
+        ("function", "library.ts", "calculate", "compute"),
+        ("class", "library.ts", "Counter", "Meter"),
+        ("method", "members.ts", "First.step", "advance"),
+        ("accessors", "accessors.ts", "Quantity.amount", "total"),
+    ],
+)
+def test_typescript_preview_apply_and_typecheck(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    node_fixture: str,
+    typescript_packages: dict[str, Path],
+    release: str,
+    version: str,
+    case: str,
+    file: str,
+    symbol: str,
+    new_name: str,
+) -> None:
+    root = shutil.copytree(FIXTURES / "rename", tmp_path / "project")
+    package = install_typescript(root, typescript_packages[release])
+    state = tmp_path / "state"
+    monkeypatch.setenv("SEM_REFACTOR_STATE_DIR", str(state))
+    golden = FIXTURES / "expected" / case
+    expected = {
+        path.relative_to(golden).as_posix(): path.read_bytes()
+        for path in sorted(golden.rglob("*.ts"))
+    }
+    assert expected
+    before = tree_snapshot(root)
+
+    status, reply = invoke(
+        capsys,
+        "rename-symbol",
+        "--root",
+        str(root),
+        "--language",
+        "typescript",
+        "--file",
+        f"src/{file}",
+        "--symbol",
+        symbol,
+        "--to",
+        new_name,
+    )
+    assert status == 0 and reply["ok"] is True, reply
+    preview = reply["result"]
+    plan_id = preview["plan_id"]
+    plan = json.loads((state / "plans" / plan_id / "plan.json").read_bytes())
+    assert plan["engine"] == {"name": "tsserver", "version": version}
+    assert plan["base_hashes"] == {path: f"sha256:{before[path][1]}" for path in expected}
+    assert plan["edits"] == [
+        {"path": path, "new_content": contents.decode("utf-8")}
+        for path, contents in expected.items()
+    ]
+    assert tree_snapshot(root) == before
+
+    if case == "function" and release == "6.0":
+        assert plan["leftover_patterns"] == ["calculate"]
+        assert any(
+            warning["code"] == "LEFTOVER_REFERENCE"
+            and warning["path"] == "src/use-library.ts"
+            and warning["text"] == 'export const explanation = "calculate and Counter";'
+            for warning in preview["warnings"]
+        )
+        assert any(
+            warning["code"] == "TSCONFIG_NOT_SEARCHED" and warning["path"] == "tsconfig.test.json"
+            for warning in preview["warnings"]
+        )
+
+    status, reply = invoke(capsys, "apply", "--root", str(root), "--plan", plan_id)
+    assert status == 0 and reply["ok"] is True, reply
+    for path, contents in expected.items():
+        assert (root / path).read_bytes() == contents
+    after = {
+        **before,
+        **{
+            path: (before[path][0], hashlib.sha256(contents).hexdigest())
+            for path, contents in expected.items()
+        },
+    }
+    assert tree_snapshot(root) == after
+
+    tsc = subprocess.run(
+        [node_fixture, str(package / "lib/tsc.js"), "--noEmit"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert tsc.returncode == 0, (tsc.stdout, tsc.stderr)
+
+
 def assert_rename_error(
     node: str, root: Path, code: str, reason: str | None = None, **arguments: str
 ) -> dict[str, Any]:
@@ -110,6 +199,29 @@ def assert_rename_error(
     if reason is not None:
         assert error["details"]["reason"] == reason, error
     return error["details"]
+
+
+def test_rename_rejects_an_unexpected_suffix_from_tsserver(
+    node_fixture: str, rename_root: Path
+) -> None:
+    (rename_root / "src/barrel.ts").write_text(
+        'export { Counter } from "./library";\n', encoding="utf-8"
+    )
+    details = assert_rename_error(
+        node_fixture,
+        rename_root,
+        "UNSUPPORTED_TARGET",
+        "unexpected_rename_text",
+        file="src/library.ts",
+        symbol="Counter",
+        new_name="Meter",
+    )
+    assert details == {
+        "reason": "unexpected_rename_text",
+        "path": "src/barrel.ts",
+        "line": 1,
+        "suffix_text": " as Counter",
+    }
 
 
 @pytest.mark.parametrize(
@@ -400,6 +512,33 @@ def test_doctor_reports_target_typescript_without_writing(
         "tsconfig_plugins",
     ]
     assert tree_snapshot(root) == before
+
+
+def test_unreadable_directory_does_not_block_other_configurations(
+    node_fixture: str, rename_root: Path
+) -> None:
+    unreadable = rename_root / "unreadable"
+    unreadable.mkdir()
+    (unreadable / "tsconfig.json").write_text("{}", encoding="utf-8")
+    unreadable.chmod(0)
+    try:
+        try:
+            list(unreadable.iterdir())
+        except PermissionError:
+            pass
+        else:
+            pytest.skip("the test user can still read a mode 000 directory")
+
+        status, reply = backend_request(node_fixture, rename_root, "doctor")
+        assert status == 0 and reply["ok"] is True, reply
+        config = next(check for check in reply["checks"] if check["id"] == "tsconfig")
+        assert config["status"] == "ok" and "tsconfig.json" in config["message"]
+        assert "unreadable" not in config["message"]
+
+        status, reply = rename_request(node_fixture, rename_root)
+        assert status == 0 and reply["ok"] is True, reply
+    finally:
+        unreadable.chmod(0o700)
 
 
 @pytest.mark.parametrize(

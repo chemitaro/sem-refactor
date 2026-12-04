@@ -1,7 +1,12 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import type { server } from "typescript";
-import { assertUnchanged, SourceFiles, type TextEdit } from "./changes.js";
+import {
+  assertUnchanged,
+  SourceFiles,
+  type TextEdit,
+  toOffset,
+} from "./changes.js";
 import { isWithin, resolveEngine } from "./engine.js";
 import { BackendError, invalid } from "./errors.js";
 import type { RequestFor } from "./request.js";
@@ -173,10 +178,48 @@ function equivalentConfig(expected: string, actual: string): boolean {
   }
 }
 
+type RenameNames = {
+  oldName: string;
+  newName: string;
+  scope: "top" | "member";
+};
+
+export function renameEdits(
+  path: string,
+  text: string,
+  locations: readonly server.protocol.RenameTextSpan[],
+  { oldName, newName, scope }: RenameNames,
+): TextEdit[] {
+  return locations.map(({ start, end, prefixText = "", suffixText = "" }) => {
+    if (scope === "member" || suffixText === "") {
+      return { start, end, newText: prefixText + newName + suffixText };
+    }
+
+    if (
+      prefixText === "" &&
+      suffixText === `: ${oldName}` &&
+      text.slice(toOffset(text, start), toOffset(text, end)) === oldName
+    ) {
+      return { start, end, newText: `${oldName}: ${newName}` };
+    }
+    throw new BackendError(
+      "UNSUPPORTED_TARGET",
+      "Unexpected tsserver rename suffix",
+      {
+        reason: "unexpected_rename_text",
+        path,
+        line: start.line,
+        suffix_text: suffixText,
+      },
+    );
+  });
+}
+
 function editsFromRename(
   root: string,
+  sources: SourceFiles,
   locations: readonly server.protocol.SpanGroup[],
-  name: string,
+  names: RenameNames,
 ) {
   const edits = new Map<string, TextEdit[]>();
   for (const group of locations) {
@@ -198,13 +241,9 @@ function editsFromRename(
       );
     }
     const file = edits.get(path) ?? [];
-    for (const location of group.locs) {
-      file.push({
-        start: location.start,
-        end: location.end,
-        newText:
-          (location.prefixText ?? "") + name + (location.suffixText ?? ""),
-      });
+    const source = sources.read(path);
+    for (const edit of renameEdits(path, source.text, group.locs, names)) {
+      file.push(edit);
     }
     edits.set(path, file);
   }
@@ -298,7 +337,11 @@ export async function rename({
       );
     }
     changes = sources.buildEdits(
-      editsFromRename(root, result.locs, args.new_name),
+      editsFromRename(root, sources, result.locs, {
+        oldName,
+        newName: args.new_name,
+        scope: names.length === 1 ? "top" : "member",
+      }),
     );
   } finally {
     await session.stop();

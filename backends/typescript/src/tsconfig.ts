@@ -1,5 +1,11 @@
 import { spawn } from "node:child_process";
-import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import {
+  type Dirent,
+  lstatSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { type Engine, engineEnvironment, isWithin } from "./engine.js";
 import { BackendError } from "./errors.js";
@@ -38,7 +44,22 @@ export function discoverConfigs(
     directory !== undefined;
     directory = pending.pop()
   ) {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(directory, { withFileTypes: true });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (
+        code === "EACCES" ||
+        code === "EPERM" ||
+        code === "ENOENT" ||
+        code === "ENOTDIR"
+      ) {
+        continue;
+      }
+      throw error;
+    }
+    for (const entry of entries) {
       const path = join(directory, entry.name);
       if (
         entry.isDirectory() &&

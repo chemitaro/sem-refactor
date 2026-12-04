@@ -119,7 +119,12 @@ function resolveEngine(root) {
 
 // src/tsconfig.ts
 import { spawn } from "node:child_process";
-import { lstatSync, readdirSync, realpathSync as realpathSync2, statSync as statSync2 } from "node:fs";
+import {
+  lstatSync,
+  readdirSync,
+  realpathSync as realpathSync2,
+  statSync as statSync2
+} from "node:fs";
 import { dirname, join as join2, relative as relative2, resolve as resolve2, sep as sep2 } from "node:path";
 function isRegularFile(path) {
   return lstatSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
@@ -141,7 +146,17 @@ function discoverConfigs(root, explicit = []) {
   const configs = [];
   const pending = [root];
   for (let directory = pending.pop(); directory !== void 0; directory = pending.pop()) {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    let entries;
+    try {
+      entries = readdirSync(directory, { withFileTypes: true });
+    } catch (error) {
+      const code = error.code;
+      if (code === "EACCES" || code === "EPERM" || code === "ENOENT" || code === "ENOTDIR") {
+        continue;
+      }
+      throw error;
+    }
+    for (const entry of entries) {
       const path = join2(directory, entry.name);
       if (entry.isDirectory() && entry.name !== ".git" && entry.name !== "node_modules") {
         pending.push(path);
@@ -429,6 +444,9 @@ function offsetAt(lines, { line, offset }) {
     );
   }
   return range.start + offset - 1;
+}
+function toOffset(text, location) {
+  return offsetAt(lineBounds(text), location);
 }
 function applyEdits(text, edits) {
   const lines = lineBounds(text);
@@ -867,7 +885,27 @@ function equivalentConfig(expected, actual) {
     return false;
   }
 }
-function editsFromRename(root, locations, name) {
+function renameEdits(path, text, locations, { oldName, newName, scope }) {
+  return locations.map(({ start, end, prefixText = "", suffixText = "" }) => {
+    if (scope === "member" || suffixText === "") {
+      return { start, end, newText: prefixText + newName + suffixText };
+    }
+    if (prefixText === "" && suffixText === `: ${oldName}` && text.slice(toOffset(text, start), toOffset(text, end)) === oldName) {
+      return { start, end, newText: `${oldName}: ${newName}` };
+    }
+    throw new BackendError(
+      "UNSUPPORTED_TARGET",
+      "Unexpected tsserver rename suffix",
+      {
+        reason: "unexpected_rename_text",
+        path,
+        line: start.line,
+        suffix_text: suffixText
+      }
+    );
+  });
+}
+function editsFromRename(root, sources, locations, names) {
   const edits = /* @__PURE__ */ new Map();
   for (const group of locations) {
     const path = relative4(root, group.file);
@@ -882,12 +920,9 @@ function editsFromRename(root, locations, name) {
       );
     }
     const file = edits.get(path) ?? [];
-    for (const location of group.locs) {
-      file.push({
-        start: location.start,
-        end: location.end,
-        newText: (location.prefixText ?? "") + name + (location.suffixText ?? "")
-      });
+    const source = sources.read(path);
+    for (const edit of renameEdits(path, source.text, group.locs, names)) {
+      file.push(edit);
     }
     edits.set(path, file);
   }
@@ -976,7 +1011,11 @@ async function rename({
       );
     }
     changes = sources.buildEdits(
-      editsFromRename(root, result.locs, args.new_name)
+      editsFromRename(root, sources, result.locs, {
+        oldName,
+        newName: args.new_name,
+        scope: names.length === 1 ? "top" : "member"
+      })
     );
   } finally {
     await session.stop();

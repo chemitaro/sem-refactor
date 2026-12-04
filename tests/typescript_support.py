@@ -1,7 +1,9 @@
 import errno
+import hashlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 from typing import Never
@@ -64,6 +66,21 @@ def install_typescript(root: Path, source: Path) -> Path:
     return shutil.copytree(
         source, root / "node_modules/typescript", copy_function=_link_or_copy, symlinks=False
     )
+
+
+def tree_snapshot(root: Path) -> dict[str, tuple[int, str | None]]:
+    entries: dict[str, tuple[int, str | None]] = {}
+    for directory, subdirectories, files in os.walk(root, followlinks=False):
+        for name in (*subdirectories, *files):
+            path = Path(directory) / name
+            mode = path.lstat().st_mode
+            digest = None
+            if stat.S_ISREG(mode):
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            elif stat.S_ISLNK(mode):
+                digest = hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
+            entries[path.relative_to(root).as_posix()] = (mode, digest)
+    return entries
 
 
 @pytest.fixture(scope="session")

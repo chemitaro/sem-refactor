@@ -3,9 +3,9 @@
   "id": "t-2dwv",
   "title": "sem-refactor のカタログを Claude Code の additionalDirectories に追加",
   "kind": "operate",
-  "status": "open",
+  "status": "done",
   "created_at": "2026-12-04T02:45:27Z",
-  "updated_at": "2026-12-04T02:45:27Z",
+  "updated_at": "2026-12-04T14:05:49Z",
   "origin": {
     "by": "agent",
     "role": "統括"
@@ -26,13 +26,29 @@
   "links": [],
   "tags": [],
   "subtasks": [],
-  "resolution": null,
+  "resolution": {
+    "at": "2026-12-04T14:05:49Z",
+    "by": "human",
+    "role": null,
+    "choice": null,
+    "note": null,
+    "record": null
+  },
   "history": [
     {
       "at": "2026-12-04T02:45:27Z",
       "by": "agent",
       "role": "統括",
       "action": "added",
+      "target": null,
+      "note": null,
+      "fields": []
+    },
+    {
+      "at": "2026-12-04T14:05:49Z",
+      "by": "human",
+      "role": null,
+      "action": "done",
       "target": null,
       "note": null,
       "fields": []

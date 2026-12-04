@@ -75,7 +75,8 @@ ID: "iss-00027"
 
 - 一時ファイルの読み直し中に同じ利用者が同じサイズで書き換え、更新が対象ファイルシステムの mtime の粒度内に収まる場合は検出できないことがある。仕様再レビューの P3 の判断に従い、制約上の対象外とはせず残る限界として記録した。
 
-- 一時ファイルの読み直しの間に同じ大きさで書き換えられ、mtime の粒度の中に収まると気づけない（design D-04 の残る限界）。
+- 一時ファイルの読み直しの後、置き換えの前に、同じ inode を同じ大きさで書き換え、st_mtime_ns が控えと同じになる場合（粒度の粗いファイルシステム、または時刻を意図して戻す改ざん）は気づけない（design D-04 の残る限界。最終品質ゲート fqg2 の FQG-DATA-02 は、偶然の競合では起こらないとして反論した）。
+- 状態ディレクトリの片付けで、所有の照合（lstat）と rmtree の始まりの間のマイクロ秒の窓に、同じ名前へ別の実ディレクトリが置かれると、そちらを消しうる（FQG-SEC-07 の残り。反論した）。
 - README と skills/semantic-refactoring/SKILL.md に BACKUP_CORRUPT が載っていない（範囲外。統括への提案）。
 
 ## レビュー記録
@@ -89,6 +90,11 @@ ID: "iss-00027"
 - 仕様の変更 1（FQG の直しのため design D-04・D-06、plan S-06・T-09・T-13 を改めた）：spec-reviewer（Opus 5.5 / high、strict）round 1 で合格（2026-12-05）。P0〜P2 0、P3 2。結果は `.workbench/spec-review/iss-00027/change1-round-1.json`（`change1-round-1.check.json` は exit 0）。
   - 固定（sha256）：requirement.cue `7d2d9218230a2dfd990ccda66c5a7d81b6eca9fe52162388b551b22cc88e9bbe`、design.cue `9929c110d608869a2a9fbea20caafa221981b345a9b7d2ba44aafe2b1b1e0ee0`、plan.cue `3011dc0840179c6790212ba197804f3ccdc09345b1044982a75fee4646a4d559`。
   - 2人目（ChatGPT）は前の2回と環境が変わらないので送らなかった。
+- 最終品質ゲート iss-00027-fqg2（開始 20faa5c、仕様の変更 1 の後の sha256 で固定）：attempt 02 で合格（2026-12-05）。合格のコミットは 8f234c6。
+  - attempt 01（f667e3d。S-06 と origin/main e7f5b30 のマージ）：主は pass、テストは全部 0、Astra は P1 3。FQG-REC-06 と FQG-SEC-07 を 8f234c6 で直し、FQG-DATA-02 は反論した。
+  - attempt 02（8f234c6）：主レビュー（quality-gate-reviewer、Opus 5.5 / high）は pass（P2 1）。テストは全部 0（pytest 997 passed・3 skipped、e2e 1 passed）。Astra（GPT-6.2 Astra / high）は P1 2（FQG-SEC-07 の残る窓、FQG-DATA-02）で、どちらもコードを変えずに反論した。
+  - ChatGPT は、Chrome の承認待ちで送信の前に失敗する状態が続いたので送らず、Astra で代えた。
+  - 記録：worktree の `.workbench/final-quality-gate/iss-00027-fqg2/closure.md` と `review-response.md`。
 
 ## 逸脱と判断
 

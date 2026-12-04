@@ -124,7 +124,8 @@ design: {
 			- テスト用の typescript: `backends/typescript/package.json` の devDependencies に `"typescript-5.5": "npm:typescript@5.5.4"` を足し、ロックファイルを更新する。`tests/typescript_support.py` の版の一覧を `("5.1", "5.5", "5.9", "6.0")` にする（今の版ごとのテストは、その版を指名して使うので変わらない）。
 			- fixture `tests/fixtures/typescript/symbol/`: package.json、`tsconfig.json`（`src` だけ。iss-00012 の move の fixture と同じ compilerOptions と `paths: {"@/*": ["./src/*"]}`）、`tsconfig.test.json`（`tsconfig.json` を extends し、`src` と `test`）、
 			  `src/constants.ts`（`export const PI`）、`src/shapes.ts`（`./constants` を相対で import し、JSDoc 付きの `export function area`、`area` を使う `export class Circle`、`export const unit = 1, double = 2;`、`export default function describe`）、
-			  `src/geometry.ts`（既存の移動先。別の宣言を持つ）、`src/index.ts`（barrel。`export { area, Circle } from "./shapes"`）、`src/app.ts`（`./shapes` と `@/shapes` と `./index` から import）、
+			  `src/geometry.ts`（既存の移動先。別の宣言を持つ）、`src/index.ts`（barrel。`export { area as barrelArea, Circle } from "./shapes"`）、`src/app.ts`（`./shapes` と `@/shapes` から import し、`./index` から `barrelArea` を import）。
+			  barrel の `area` に別名を付けるのは、短縮形の再エクスポート（`export { area }`）の改名で tsserver が `suffixText: " as area"` を返し、iss-00011 の `renameEdits` が `unexpected_rename_text` で止めるため（3つの版、両方の文脈で実装担当が確かめた、2026-12-04。iss-00011 のこの停止は変えない）、
 			  `test/shapes.test.ts`（`../src/shapes` と `@/shapes` から import）。具体の中身は実装担当が決め、期待のファイルは、`tsc --noEmit -p tsconfig.test.json` が通ることと、import が移動先を指すことを確かめてから置く。
 			- 期待のファイル `expected/move-symbol-existing/`（`area` → `src/geometry.ts`）、`expected/move-symbol-new/`（`Circle` → `src/circle.ts`）、`expected/move-symbol-new-dir/`（`Circle` → `src/models/circle.ts`）、
 			  `expected/rename-contexts/`（`src/shapes.ts` の `area` → `surface`。`Circle` のメンバーの `area` は変わらない）に、変わる・作られるファイルだけを置く。版で期待が違えば版ごとの期待を持つ。

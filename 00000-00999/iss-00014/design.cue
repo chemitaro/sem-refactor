@@ -53,13 +53,13 @@ design: {
 			安全の検査（F-02。どれも `SKILL_TARGET_UNSAFE`、details に `path` と `reason`）:
 			- `dest` がシンボリックリンク（`symlink`）、ディレクトリでない（`not_directory`）。
 			- `dest` の中を `os.walk`（リンクをたどらない）で見て、シンボリックリンク（`symlink`）、通常のファイル・ディレクトリでないもの（`special_file`）がある。
-			- 書き込みの前（`--dry-run` でないとき）に、`dest` があれば `dest` と `<target>` に、なければ `<target>`（または作る最も近い既存の祖先）に `os.access(W_OK | X_OK)` がない（`not_writable`）。
-			記録 `dest/.sem-refactor-skill.json`: `{"version": str, "files": {相対パス: "sha256:<hex>"}}`。読めない・形が違うときは記録なしとし、警告 `SKILL_RECORD_INVALID` を足す。
+			- `--dry-run` を含めて、`dest` があれば `dest` と `<target>` に、なければ `<target>`（または作る最も近い既存の祖先）に `os.access(W_OK | X_OK)` がない（`not_writable`）。
+			記録 `dest/.sem-refactor-skill.json`: `{"version": str, "files": {相対パス: "sha256:<hex>"}}`。読めない・形が違う・`files` の鍵のどれかが正規化した相対の POSIX パスでない（空、絶対パス、`.` か `..` の要素、空の要素、`\\`、NUL、記録自身の名前）ときは、記録全体をなしとし、警告 `SKILL_RECORD_INVALID` を足す（dest の外を読み書きしないため）。
 			分類（ファイルごと。`cur` は今の内容のハッシュ、`rec` は記録のハッシュ、`new` は同梱のハッシュ）:
 			- 同梱にあるパス: 今なし → `created`。`cur == new` → `unchanged`（記録の有無によらない）。`rec` があり `cur == rec` → `updated`。それ以外（記録なし、または `cur != rec`）→ `conflicts`。
 			- 記録にあり同梱にないパス: 今なし → 何もしない。`cur == rec` → `deleted`。違う → `conflicts`。
 			- どちらにもないファイル（記録の外の利用者のファイル）→ `preserved`（入れ替えの後も残す）。
-			- 同梱のパスの先がディレクトリ、または同梱のパスの途中の階層がファイル → `conflicts`。
+			- 形の衝突: 同梱のパスの先がディレクトリなら、そのディレクトリ（一覧では末尾に `/` を付けたパス）を、同梱のパスの途中の階層が通常のファイルなら、そのファイルを、`conflicts` に入れる（妨げるものそのものが衝突。その中身は `preserved` に入れない）。
 			`changed` は、`created`・`updated`・`deleted`・`conflicts` のどれかがあるか、記録がない・`version` か `files` が新しい記録と違うとき true。
 			"""
 		satisfies: ["R-03", "F-01", "F-02"]
@@ -68,11 +68,12 @@ design: {
 		title: "入れ替え（`install_skill`、全か無か）"
 		text: """
 			`install_skill(target: str | None, *, dry_run: bool, force: bool, env: Mapping[str, str] | None = None, now: datetime | None = None) -> dict`。
-			`target` が None なら `Path(env["HOME"] or Path.home()) / ".agents" / "skills"`。
-			1. `plan_install` で分類する。`dry_run` なら書かずに結果を返す（`requires_force` = 衝突があるか）。
+			`target` が None なら、`variables = os.environ if env is None else env` の `variables.get("HOME")` が空でなければそれ、空なら `Path.home()` の下の `.agents/skills`（`state.resolve_state_dir` と同じ読み方）。
+			1. `plan_install` で分類する。`force` なら、衝突や変更の有無と `dry_run` によらず、ここで状態ディレクトリと `dest` の入れ子を確かめる（手順4の `STATE_DIR_INSIDE_TARGET`）。`dry_run` なら書かずに結果を返す（`requires_force` = 衝突があるか）。
 			2. 衝突があり `force` でなければ `SKILL_CONFLICT`（details: `target`（dest の絶対パス）、`conflicts`（相対パスの並び））、hint は `--force` で退避して上書きできること。
 			3. `changed` が false なら何も書かずに返す（mtime も変えない）。
-			4. `force` で衝突があれば、状態ディレクトリ（`state.resolve_state_dir(env)`）の `skill-backups/<YYYYMMDDTHHMMSSZ>-<8桁の16進>/semantic-refactoring/<相対パス>` に、衝突のファイルを写す（モードを保つ）。
+			4. `force` で衝突があれば、状態ディレクトリ（`state.resolve_state_dir(env)`）の `skill-backups/<YYYYMMDDTHHMMSSZ>-<8桁の16進>/semantic-refactoring/<相対パス>` に、衝突のファイル（形の衝突のディレクトリは木ごと）を写す（モードを保つ）。退避したものは新しい版に写さない。
+			   入れ子の検査（手順1で行う）: 状態ディレクトリの実パスが `dest` の実パスの中、または `dest` が状態ディレクトリの中にあるときは、`--force` なら（`--dry-run`、衝突なし、変更なしでも）何も書かずに `STATE_DIR_INSIDE_TARGET`（3）で止まる（入れ替えで退避が消えるのを防ぐ）。
 			   状態ディレクトリと退避のディレクトリを作れない・書けないときは `STATE_DIR_UNWRITABLE` で、導入先に何も書かない。
 			5. `<target>` を `mkdir(parents=True, exist_ok=True)` で作る。`tempfile.mkdtemp(prefix=".semantic-refactoring.tmp-", dir=<target>)` に、同梱の全ファイル（ラッパーは 0o755、ほかは 0o644）、
 			   `preserved` のファイルとディレクトリの写し（`shutil.copy2`。退避した衝突のファイルは写さない）、新しい記録を書く。一時ディレクトリのモードは 0o755。

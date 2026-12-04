@@ -9,51 +9,83 @@
 <!-- ▼ 説明資料の本文（Markdown）。編集するのはこのブロックだけです。 -->
 <script type="text/markdown" id="ds-source">
 ---
-title: この Scope の説明資料（題名を書き換えます）
-lead: この資料で理解できることを、初めて読む人にも分かるように1〜2文で書きます。
+title: Python バックエンドと rename-symbol（iss-00008）
+lead: Rope を対象の外から使う Python のバックエンドの入口、影の作業コピーと ChangePlan への変換、シンボルの解決、rename-symbol と doctor を作る。
 category: 説明資料
-audience: 本日チームに加わった新メンバー
-status: 下書き
+audience: sem-refactor の Python バックエンドを実装・拡張する開発者
+status: 仕様（実装前）
 ---
-
-<!-- spec-dock:explanation-skeleton -->
-<!-- 雛形から書き換えたら、上の印の行を消します。印が残っていると、検査は「雛形のまま」と判定します。 -->
 
 ## この資料で分かること
 
 :::summary
-- 読み終えたときに理解できていることを、1文ずつ書きます。
-- 背景、仕組み、失敗時の動き、確認方法のうち、特に伝えたい点を選びます。
-- 短い Scope なら、1〜2項目でかまいません。
+- 統合核が起動した Python のバックエンドが、要求の JSON 1つから応答の JSON 1つを返すまでの流れ。
+- 対象を汚さずに Rope を使うための「影の作業コピー」と、その結果を ChangePlan に変える方法。
+- `rename-symbol` がシンボルを探して改名する範囲と、止まる条件（誤りの code）。
+- テストが、本物のバックエンドと fixture で、プレビューから `apply` までを確かめるやり方。
 :::
 
 ## 背景と目的
 
-なぜこの Scope に取り組むのか、どの問題を解決するのかを具体的に説明します。
+iss-00006 と iss-00007 で、プランの保存・適用と、バックエンドを子プロセスとして呼ぶ統合核ができた。
+けれども Python のバックエンドの本体（`sem_refactor.backends.python`）はまだなく、起動すると `BACKEND_START_FAILED` になる。
+この Issue は Rope を使う本物のバックエンドを作り、最初の操作として `rename-symbol` を返せるようにする。
+同時に、続く iss-00009（move-file）と iss-00010（move-symbol）がそのまま使える土台（入口、影の作業コピー、シンボルの解決、doctor）を作る。
 
-## 全体の構成
+## 処理の流れ
 
-構成要素の役割と関係を説明します。図は、理解を大きく助ける場合だけ入れます。
-
-```plantuml id=overview
+```plantuml id=flow
 @startuml
-title 全体の構成
-top to bottom direction
-actor "利用者" as User
-component "説明対象の仕組み" as System
-database "データ" as Data
-User -> System : 操作する
-System -> Data : 読み書きする
-System --> User : 結果を返す
+title rename-symbol の1往復
+participant "統合核" as Core
+participant "バックエンド\n(python -I -B -m ...)" as BE
+participant "影の作業コピー\n(状態ディレクトリの tmp/ の下)" as Shadow
+participant "Rope" as Rope
+Core -> BE : 要求の JSON（root、args、options、started_at_ns）
+BE -> BE : 要求の検証・環境の解決・版の確かめ
+BE -> Shadow : 対象の *.py / *.pyi を写す（SHA-256 を記録）
+BE -> BE : ast でシンボルを探し、新しい名前の衝突を調べる
+BE -> Rope : Project(影, ropefolder=None, ...) で Rename を計算
+Rope --> BE : Change（確かでない参照は unsure として記録）
+BE -> Shadow : 変更を影に適用
+BE -> BE : 影と元の記録を比べて ChangePlan を作り、BACKEND_RACE を確かめる
+BE -> Shadow : 影を消す
+BE --> Core : 応答の JSON（plan または error）
 @enduml
 ```
 
+対象のファイルには一度も書かない。Rope の設定のフォルダー（`.ropeproject/`）も作らず、`-B` で `.pyc` も作らない。
+計算は対象の写し（影）の上で行い、影は応答の前に消す。
+
+## rename-symbol の範囲
+
+- `--symbol Name` はモジュールのスコープの定義（関数、クラス、変数）、`--symbol ClassName.member` はクラスの本体の定義（メソッド、クラス変数）。
+- 同じスコープで同じ名前に何度も代入していても、1つのシンボルとしてまとめて改名する。
+- 別のファイルの `from pkg.core import compute` や `core.compute()` も書き換わる。同名の別クラスのメソッド（`A.run` と `B.run`）は区別される。
+- Rope が確かでないとした参照（例：注釈だけで型が決まる `a.run()`）は書き換えず、`UNSURE_REFERENCE` の警告で示す。
+- 文字列の中の旧名（`mock.patch("pkg.core.compute")`）は書き換わらないので、旧修飾名を `leftover_patterns` として渡し、統合核が `LEFTOVER_REFERENCE` の警告にする。
+
+## 止まる条件
+
+| code | いつ |
+|---|---|
+| `SYMBOL_NOT_FOUND` | シンボルがない（候補の名前を返す） |
+| `SYMBOL_AMBIGUOUS` | `ClassName` のクラスの文が2つ以上ある |
+| `NAME_CONFLICT` | 新しい名前が、宣言の場所ですでに使われている |
+| `UNSUPPORTED_SYNTAX` | CLI の Python で構文を読めないファイルが関わる |
+| `UNSUPPORTED_ENGINE` | 対象の Python の版が CLI より新しい、Rope が対応外 |
+| `UNSUPPORTED_TARGET` | import しただけの名前、Python でないファイル、UTF-8 で表せない結果 |
+| `INVALID_REQUEST` | 要求の形の誤り、識別子でない新しい名前、未実装の操作（move-file、move-symbol） |
+| `ENGINE_ERROR` | Rope の例外、予期しない例外（部分的なプランは返さない） |
+| `BACKEND_RACE` | 計算の途中で、変えるファイルが書き換えられた |
+
 ## 確認方法
 
-読者が手元で確かめられる手順を書きます。
-
 ```sh
-spec-dock active show --json
+uv sync --locked
+uv run pytest
+uv run sem-refactor doctor --root <dir> --language python
+uv run sem-refactor rename-symbol --root <dir> --language python --file src/pkg/core.py --symbol compute --to calculate
 ```
 </script>
 <script src="../../../design-system/ds.js"></script>

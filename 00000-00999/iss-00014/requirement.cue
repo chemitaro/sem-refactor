@@ -78,7 +78,7 @@ requirements: {
 	"R-04": {
 		title: "`install-skill` は、ほかのコマンドと同じ封筒と終了コードで結果を返す"
 		acceptance: [
-			"出力は `sem-refactor.cli/v1` の封筒 1つで、`command` は `install-skill`。成功は終了コード 0、`SKILL_CONFLICT` と `SKILL_TARGET_UNSAFE` は 3、引数の誤りは `INVALID_ARGUMENT` の 2、状態ディレクトリに書けないときは `STATE_DIR_UNWRITABLE` の 4",
+			"出力は `sem-refactor.cli/v1` の封筒 1つで、`command` は `install-skill`。成功は終了コード 0、`SKILL_CONFLICT` と `SKILL_TARGET_UNSAFE` は 3、引数の誤りは `INVALID_ARGUMENT` の 2、`STATE_DIR_INSIDE_TARGET` は 3、状態ディレクトリに書けないときは `STATE_DIR_UNWRITABLE` の 4",
 			"`sem-refactor install-skill --help` が終了コード 0 で、既存のサブコマンドの振る舞いは変わらない",
 		]
 	}
@@ -89,7 +89,7 @@ failures: {
 		title: "導入先に、記録と違う（利用者が変えた）ファイルや、記録のないのに同梱のパスと重なるファイルがあるときは、何も書かずに `SKILL_CONFLICT` で止まり、`--force` を求める"
 	}
 	"F-02": {
-		title: "導入先がシンボリックリンクであるか、その中にシンボリックリンクや通常のファイル・ディレクトリでないものがあるか、ディレクトリでないか、書けないときは、何も書かずに `SKILL_TARGET_UNSAFE` で止まる（`--force` でも止まる）"
+		title: "導入先がシンボリックリンクであるか、その中にシンボリックリンクや通常のファイル・ディレクトリでないものがあるか、ディレクトリでないか、書けないときは、何も書かずに `SKILL_TARGET_UNSAFE` で止まる（`--force` と `--dry-run` でも止まる）。`--force` で、状態ディレクトリと導入先の一方が他方の中にあるときは `STATE_DIR_INSIDE_TARGET` で止まる"
 	}
 	"F-03": {
 		title: "導入・更新の途中で書き込みに失敗したときは、導入先を前の状態（前の版のファイルと記録、または導入の前の不在）に戻して誤りを返し、新旧のファイルが混ざった状態を残さない"

@@ -73,6 +73,21 @@ SCOPE_TERMS = (
 )
 
 
+def test_readme_describes_python_nul_and_bom_behavior() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    limitations = readme.split("\n## Supported scope and known limitations\n", 1)[1]
+    python_scope = limitations.split("\n### Python\n", 1)[1].split("\n### TypeScript\n", 1)[0]
+    scope = " ".join(python_scope.split())
+    assert "`ENGINE_ERROR` on Python 3.11" not in scope
+    assert "strip a UTF-8 BOM" not in scope
+    nul_behavior = (
+        "A Python source file containing NUL bytes is refused with "
+        "`UNSUPPORTED_SYNTAX` when the operation needs to parse it."
+    )
+    assert nul_behavior in scope
+    assert "A UTF-8 BOM at the start of a Python file is kept in rewritten content." in scope
+
+
 def test_readme_quick_start() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     blocks = extract_blocks(readme)

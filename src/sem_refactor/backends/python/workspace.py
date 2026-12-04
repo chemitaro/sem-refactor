@@ -5,6 +5,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+from codecs import BOM_UTF8
 from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -176,18 +177,24 @@ def _hash(data: bytes) -> str:
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def _copy_sources(root: Path, shadow: Path, include_tree: str | None) -> dict[str, str]:
+def _copy_sources(
+    root: Path, shadow: Path, include_tree: str | None
+) -> tuple[dict[str, str], set[str]]:
     hashes: dict[str, str] = {}
+    bom_paths: set[str] = set()
     for path in _source_paths(root, include_tree):
         in_package = include_tree is not None and path.startswith(include_tree + "/")
         data = read_source(root, path, reject_symlink=in_package)
         if data is None:
             continue
         destination = shadow / path
+        hashes[path] = _hash(data)
+        if destination.suffix in {".py", ".pyi"} and data.startswith(BOM_UTF8):
+            bom_paths.add(path)
+            data = data[len(BOM_UTF8) :]
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(data)
-        hashes[path] = _hash(data)
-    return hashes
+    return hashes, bom_paths
 
 
 def final_paths(
@@ -224,7 +231,7 @@ def _decode(path: str, data: bytes) -> str:
 
 
 def _changes(
-    shadow: Path, originals: dict[str, str], events: tuple[ResourceEvent, ...]
+    shadow: Path, originals: dict[str, str], bom_paths: set[str], events: tuple[ResourceEvent, ...]
 ) -> PlanChanges:
     current = final_paths(originals, events)
     surviving: dict[str, str] = {
@@ -241,6 +248,8 @@ def _changes(
             base_hashes[original] = digest
             continue
         data = (shadow / path).read_bytes()
+        if original in bom_paths:
+            data = BOM_UTF8 + data
         if path != original:
             moves.append({"from": original, "to": path})
             base_hashes[original] = digest
@@ -331,9 +340,9 @@ def build_plan(
 ) -> WorkspaceResult:
     shadow = Path(tempfile.mkdtemp(prefix="shadow-", dir=cwd))
     try:
-        originals = _copy_sources(root, shadow, include_tree)
+        originals, bom_paths = _copy_sources(root, shadow, include_tree)
         result = operation(shadow, environment)
-        changes = _changes(shadow, originals, result.events)
+        changes = _changes(shadow, originals, bom_paths, result.events)
         warnings = result.warnings
         if include_tree is not None:
             warnings += _ignored_files_warning(root, include_tree, originals)

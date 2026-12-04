@@ -23,3 +23,6 @@ ID: "iss-00013"
   - 結果はワークツリーの `.workbench/spec-review/iss-00013/round-2.json`（`round-2.check.json` は status pass）。開始のコミット 1e7732b。
   - 固定（sha256、手順の status がすべて todo の状態）：requirement.cue `1b0f70f45473ef7aa7d9b84c618bcc399137be8a9aad090ce74322387d2542b9`、design.cue `e5b95b03dfe28d3cac2a93b0b3e73edb245e33469863c4d72fdd151f9a0ec64c`、plan.cue `01330ca1d2e5636041b2c5763000039a7afdb227b4a700e2b239fb7d404093ce`。
 - 統括の判断（2026-12-04、Orca の返答 msg_19a8556c7183）：move-symbol は TS 5.5 以上（5.1〜5.4 は UNSUPPORTED_ENGINE）、move-symbol の leftover_patterns は空。epic-00004 の D-05・D-06・excludes は統括が追記済み。
+- 仕様の変更（2026-12-04、実装担当の問い msg_92ea755eac50、HEAD 1e7732b）：typescript 6.0.3 の公開の `ts.server.protocol` に `synchronizeProjectList` の型がない（タスク担当が確かめた）。design D-01 を、必要最小限の構造型と境界の検証に改めた。
+  - 再レビュー（同じ spec-reviewer、新しい系列の round 1、round-3.json）で合格（P0〜P2 0、P3 1：`info` のない要素の扱いが未定。実装担当への返答で、fail-closed の解釈として `ENGINE_ERROR`（protocol）にするよう指示した）。`round-3.check.json` は status pass。
+  - 固定（sha256、手順の status がすべて todo の状態）：requirement.cue `1b0f70f45473ef7aa7d9b84c618bcc399137be8a9aad090ce74322387d2542b9`、design.cue `578c237a945a0a11e81fcd63d51198c2b8103ded5b352246fa03bda22d3d035b`、plan.cue `01330ca1d2e5636041b2c5763000039a7afdb227b4a700e2b239fb7d404093ce`。手順の割り当てとセッションの値は変えていない。

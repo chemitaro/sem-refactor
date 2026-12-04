@@ -43,8 +43,8 @@ design: {
 			- `selectionRange`（`SelectionRangeRequestArgs`。本文は `SelectionRange[]`）
 			- `getApplicableRefactors`（`GetApplicableRefactorsRequestArgs`。本文は `ApplicableRefactorInfo[]`）
 			- `getEditsForRefactor`（`GetEditsForRefactorRequestArgs`。本文は `RefactorEditInfo`）
-			- `synchronizeProjectList`（`SynchronizeProjectListRequestArgs`。本文は `ProjectFilesWithDiagnostics[]`）
-			`open` の型は残してよいが、rename・move-file・move-symbol のどれも送らない（R-05）。型は開発の依存の typescript 6.0.3 の `ts.server.protocol` から、型だけを使う。
+			- `synchronizeProjectList`（公開の `ts.server.protocol` に型がない（typescript 6.0.3 の `typescript.d.ts` に `SynchronizeProjectListRequestArgs`・`ProjectFilesWithDiagnostics` がないことを実装担当が確かめた、2026-12-04）ので、`tsserver.ts` に必要最小限の構造型を置く。引数は `{knownProjects: []}`、本文は `{info?: {projectName: string, isInferred: boolean}}[]` として扱い、境界で形を検証する（配列でない、`info` の `projectName` が文字列でない・`isInferred` が真偽値でない要素があれば `ENGINE_ERROR`、`reason: "protocol"`）。TypeScript の内部の型定義は取り込まない）
+			`open` の型は残してよいが、rename・move-file・move-symbol のどれも送らない（R-05）。`synchronizeProjectList` のほかの型は、開発の依存の typescript 6.0.3 の `ts.server.protocol` から、型だけを使う。
 			"""
 		satisfies: ["R-05"]
 	}

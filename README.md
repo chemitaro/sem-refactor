@@ -249,8 +249,8 @@ See the [CLI reference](docs/reference.md) for options and output fields.
   Imports inside functions are among the positions Rope can leave untouched.
 - Rename skips method overrides in subclasses and refuses property renames with
   `UNSUPPORTED_TARGET`. References inferred only from annotations stay unchanged
-  and may generate `UNSURE_REFERENCE`. A source file containing NUL can yield
-  `ENGINE_ERROR` on Python 3.11.
+  and may generate `UNSURE_REFERENCE`. A Python source file containing NUL bytes
+  is refused with `UNSUPPORTED_SYNTAX` when the operation needs to parse it.
 - Symbol moves cover top-level classes, functions, including async functions,
   and assignments to a single name. Source and destination must be ordinary
   `.py` modules in an existing directory under the applicable source folder.
@@ -266,8 +266,8 @@ See the [CLI reference](docs/reference.md) for options and output fields.
   Check for name collisions in consuming modules. `IMPORT_REMOVED` flags other
   imports removed by Rope.
 - Rope 1.16 can return `ENGINE_ERROR` for a declaration whose spelling differs
-  from its NFKC form. Python symbol moves may strip a UTF-8 BOM from files
-  rewritten during import preprocessing.
+  from its NFKC form. A UTF-8 BOM at the start of a Python file is kept in
+  rewritten content.
 
 ### TypeScript
 

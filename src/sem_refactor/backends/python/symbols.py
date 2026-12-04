@@ -9,6 +9,7 @@ from pathlib import PurePosixPath
 from typing import Literal
 
 from .protocol import BackendError
+from .source import parse_module
 
 _Function = ast.FunctionDef | ast.AsyncFunctionDef
 _Declaration = _Function | ast.ClassDef
@@ -165,14 +166,7 @@ def resolve_symbol(source: bytes, path: str, symbol: str, new_name: str) -> Symb
     replacement = unicodedata.normalize("NFKC", new_name)
     if not new_name.isidentifier() or keyword.iskeyword(new_name) or replacement == current:
         raise BackendError("INVALID_REQUEST", "Invalid new name", {"field": "new_name"})
-    try:
-        module = ast.parse(source, filename=path)
-    except SyntaxError as error:
-        details: dict[str, object] = {"path": path}
-        if error.lineno is not None:
-            details["line"] = error.lineno
-        raise BackendError("UNSUPPORTED_SYNTAX", error.msg, details) from error
-
+    module = parse_module(source, path)
     scope = bindings(module.body)
     if len(identifiers) == 2:
         scope = _class_scope(symbol, identifiers[0], scope)

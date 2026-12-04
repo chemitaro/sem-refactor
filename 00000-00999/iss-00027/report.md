@@ -45,6 +45,7 @@ ID: "iss-00027"
   - 経過：round 1 は合格（P0・P1 0、P2 1、P3 3）。P2・P3 は実装担当が迷う記述なので直し（既存テストの書き換えの範囲、`_write_backup` の書き込みの手段、T-13(c) の注入、F-01 の題名）、round 2 で同じレビュアーが確かめた。
   - 2人目（chatgpt-spec-review-strict、Latest / Extra High）は得られなかった。セッション required-strict-github-connector-verificati-1653・-1654（カタログ bb7da7d）は、どちらも送信の前に `Prompt textarea did not appear before timeout` で失敗した（`promptSubmitted: false`、会話なし）。入力と環境が変わらないので3回目は送らず、二重のレビューではない。
   - 固定（sha256）：requirement.cue `7d2d9218230a2dfd990ccda66c5a7d81b6eca9fe52162388b551b22cc88e9bbe`、design.cue `545c3b93e0db791104b991e1751547f6238e54e4e72fae843b9ecf4e3de926de`、plan.cue `0ad6f4ddb51168ff1eee2f66548b3b81552cc5cf9fc2224c657b05ccbc76934a`。
+- 区切りのレビュー CP-1（code-reviewer、Opus 5.5 / medium、strict。範囲 20faa5c..a921d46、S-01〜S-03）：round 1 で合格（2026-12-05）。標準の観点と仕様の観点の2人とも P0〜P3 0。結果は worktree の `.workbench/code-review/iss-00027-cp1/round-1-standards.json` と `round-1-spec.json`（どちらも `.check.json` は exit 0）。タスク担当の確認: a921d46 で ruff・pyright・pytest（907 passed、2 skipped：e2e と T-06 の大文字小文字の skip）・git diff --check が終了コード 0。
 
 ## 逸脱と判断
 

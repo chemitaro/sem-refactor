@@ -17,6 +17,8 @@ ID: "iss-00037"
 - 開始コミット `0c2e6b1ca1fa8a37800c232acf4075518c277b15` の指定9コマンドが合格。Python の全テストは 997 件成功、3 件スキップ。README の E2E は別実行で1件成功。ログは `.workbench/implement/iss-00037/baseline.log`。
 - S-01 `e57e0bc34ff865188950bb4d07c9728a3893036b`。Red は `test_version` の終了コード 2 と、メタデータ欠落時の `PackageNotFoundError`。実装後に `uv run pytest -q tests/test_cli.py tests/test_docs.py::test_reference_matches_cli_help_and_errors` が 51 件成功。指定9コマンドのうち `CI=1 uv run pytest` 以外の8件が成功。全体テストの初回は `test_move_symbol_checks_ctime_after_planning[6.0]`、再実行は `test_rename_race_checks_ctime_even_when_mtime_was_restored` で、CLI を経由しない Node プロセスが15秒でタイムアウトし、どちらも 998 件成功、3 件スキップ、1 件失敗。前者は Node 24 の単独再実行では成功し、Node 26 で2件を選択した確認では再度タイムアウト。開始コミットに戻した Node 26 の同じ2件は成功したため、開始コミットでの失敗再現は未確認。作業ツリーの S-01 の差分は復元済み。ログは `.workbench/implement/iss-00037/s-01.log`、`s-01-pytest-retry.log`、`baseline-timeout-repro.log`。 実行中のホスト1分平均負荷は最大207。担当者の判断に基づき、Node 24.14.0 で失敗した2件を明示指定して `CI=1 uv run pytest -q` で再実行し、2件とも成功（28.91秒）を確認してコミットした。
 
+- S-02 `793c9c8de33954749c26915606a8dc369e97afb8`。Red: 肥大・短縮の2件に `hash_mismatch` が返り、期待した `size_mismatch` と不一致。Green: `uv run pytest -q tests/test_apply.py tests/test_docs.py` は124件成功、1件は大文字小文字を区別しない一時ファイルシステムのためスキップ。肥大ケースの退避への読み込み要求合計が記録+1バイト以下で、失敗後は対象と退避の内容が保たれることを確認。ruff、pyright と指定9コマンドすべて成功。Python 1001件成功、3件スキップ、README E2E 1件成功。ログは `.workbench/implement/iss-00037/s-02.log`。
+
 ## Residual Risks / Follow-ups
 
 ## レビュー記録

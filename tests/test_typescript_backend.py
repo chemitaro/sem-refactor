@@ -727,7 +727,7 @@ def test_backend_bundle_only_imports_node_builtins() -> None:
     assert all(specifier.startswith("node:") for specifier in imports)
 
 
-def test_move_symbol_is_not_implemented(tmp_path: Path, node_fixture: str) -> None:
+def test_move_symbol_rejects_a_missing_source(tmp_path: Path, node_fixture: str) -> None:
     request = {
         "protocol": PROTOCOL,
         "operation": "move-symbol",
@@ -748,5 +748,5 @@ def test_move_symbol_is_not_implemented(tmp_path: Path, node_fixture: str) -> No
     assert set(response) == {"protocol", "ok", "error"}
     assert response["protocol"] == PROTOCOL
     assert response["ok"] is False
-    assert response["error"]["code"] == "UNSUPPORTED_TARGET"
-    assert response["error"]["details"] == {"reason": "not_implemented"}
+    assert response["error"]["code"] == "INVALID_REQUEST"
+    assert response["error"]["details"] == {"field": "from"}

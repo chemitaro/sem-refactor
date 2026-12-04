@@ -62,14 +62,15 @@ export function isIdentifier(name: string): boolean {
 
 type Tree = server.protocol.NavigationTree;
 
-function describe(node: Tree) {
+export function describe(node: Tree) {
   return { kind: node.kind, line: node.spans[0].start.line };
 }
 
-function select(
+export function select(
   items: Tree[],
   name: string,
   scope: keyof typeof kindsByScope,
+  operation: "rename" | "move" = "rename",
 ): Tree {
   const kinds = kindsByScope[scope];
   const matches = items.filter(
@@ -102,7 +103,7 @@ function select(
   ) {
     throw new BackendError(
       "UNSUPPORTED_TARGET",
-      "TypeScript aliases are not rename targets",
+      `TypeScript aliases are not ${operation} targets`,
       {
         reason: "alias",
       },

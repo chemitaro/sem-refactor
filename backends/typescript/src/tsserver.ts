@@ -65,6 +65,7 @@ type Args = {
   selectionRange: server.protocol.SelectionRangeRequestArgs;
   getApplicableRefactors: server.protocol.GetApplicableRefactorsRequestArgs;
   getEditsForRefactor: server.protocol.GetEditsForRefactorRequestArgs;
+  references: server.protocol.FileLocationRequestArgs;
   synchronizeProjectList: { knownProjects: [] };
   exit: undefined;
 };
@@ -105,6 +106,7 @@ type ResponseBodies = {
     server.protocol.GetApplicableRefactorsResponse["body"]
   >;
   getEditsForRefactor: server.protocol.RefactorEditInfo;
+  references: server.protocol.ReferencesResponseBody;
   synchronizeProjectList: ProjectList;
 };
 

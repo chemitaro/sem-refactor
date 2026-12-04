@@ -11,6 +11,7 @@ const areaSpan = {
   start: { line: 4, offset: 17 },
   end: { line: 4, offset: 21 },
 };
+const areaStatement = { start: { line: 3, offset: 1 }, end: { line: 6, offset: 2 } };
 
 function isMainContext() {
   return config === path.join(process.cwd(), "tsconfig.json");
@@ -85,13 +86,13 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           kind: "module",
           kindModifiers: "",
           spans: [areaSpan],
-          childItems: [{
+          childItems: req.arguments.file === path.join(process.cwd(), "src/shapes.ts") ? [{
             text: "area",
             kind: "function",
             kindModifiers: "export",
-            spans: [areaSpan],
+            spans: [areaStatement],
             nameSpan: areaSpan,
-          }],
+          }] : [],
         },
       });
       break;
@@ -106,6 +107,49 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         },
       });
       break;
+    case "selectionRange":
+      respond(req, {
+        body: [{
+          textSpan: areaSpan,
+          parent: {
+            textSpan: areaStatement,
+            parent: {
+              textSpan: { start: { line: 1, offset: 1 }, end: { line: 21, offset: 1 } },
+            },
+          },
+        }],
+      });
+      break;
+    case "getApplicableRefactors":
+      respond(req, {
+        body: mode === "not-applicable"
+          ? []
+          : [{ name: "Move to file", actions: [{ name: "Move to file" }] }],
+      });
+      break;
+    case "references":
+      respond(req, { body: { refs: [] } });
+      break;
+    case "getEditsForRefactor": {
+      const fileName = req.arguments.interactiveRefactorArguments.targetFile;
+      const position = fs.existsSync(fileName) ? { line: 1, offset: 1 } : { line: 0, offset: 0 };
+      const body = [{
+        fileName,
+        isNewFile: mode === "new-file",
+        textChanges: [{
+          start: position, end: position,
+          newText: `export const area = ${mode === "move-conflict" && !isMainContext() ? 2 : 1};\n`,
+        }],
+      }];
+      if (mode !== "incomplete-move") {
+        body.push({
+          fileName: req.arguments.file,
+          textChanges: [{ ...areaStatement, newText: "" }],
+        });
+      }
+      respond(req, { body: { edits: body } });
+      break;
+    }
     case "getEditsForFileRename": {
       respond(req, {
         body: [{

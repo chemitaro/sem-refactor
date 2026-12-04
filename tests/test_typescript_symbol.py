@@ -3,12 +3,13 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 from test_preview import invoke
-from test_typescript_backend import FIXTURES, wrap_tsserver
+from test_typescript_backend import FIXTURES, backend_request, wrap_tsserver
 from test_typescript_move import install_context_engine
 from typescript_support import install_typescript, tree_snapshot, typescript_packages
 from typescript_support import node as node_fixture
@@ -50,6 +51,265 @@ def rename_preview(
         "surface",
         *options,
     )
+
+
+def move_symbol_request(
+    node: str,
+    root: Path,
+    *,
+    source: str = "src/shapes.ts",
+    symbol: str = "area",
+    destination: str = "src/geometry.ts",
+    started_at_ns: int | None = None,
+) -> tuple[int, dict[str, Any]]:
+    return backend_request(
+        node,
+        root,
+        "move-symbol",
+        args={"from": source, "symbol": symbol, "to": destination},
+        started_at_ns=started_at_ns
+        if started_at_ns is not None
+        else time.time_ns() + 5_000_000_000,
+    )
+
+
+@pytest.mark.parametrize("release", ["5.1"])
+def test_move_symbol_rejects_older_typescript_before_launch(
+    node_fixture: str, symbol_root: Path, tmp_path: Path
+) -> None:
+    marker = tmp_path / "tsserver.json"
+    wrap_tsserver(symbol_root, marker)
+    status, reply = move_symbol_request(node_fixture, symbol_root)
+    assert status == 1 and reply["error"]["code"] == "UNSUPPORTED_ENGINE", reply
+    assert reply["error"]["details"] == {
+        "reason": "move_symbol_version",
+        "version": "5.1.6",
+        "minimum": "5.5.0",
+    }
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("release", ["6.0"])
+def test_move_symbol_moves_a_named_export_with_default_in_a_comment(
+    node_fixture: str, symbol_root: Path
+) -> None:
+    source = symbol_root / "src/shapes.ts"
+    source.write_text(
+        source.read_text(encoding="utf-8").replace(
+            "export function area", "export /* default */ function area"
+        ),
+        encoding="utf-8",
+    )
+    status, reply = move_symbol_request(node_fixture, symbol_root)
+    assert status == 0 and reply["ok"], reply.get("error")
+    edits = {edit["path"]: edit["new_content"] for edit in reply["plan"]["edits"]}
+    assert "function area(" not in edits["src/shapes.ts"]
+    assert "function area(" in edits["src/geometry.ts"]
+    assert 'from "./geometry"' in edits["src/index.ts"]
+
+
+@pytest.mark.parametrize("release", ["6.0"])
+def test_move_symbol_returns_new_file_contents_without_creating_it(
+    node_fixture: str, symbol_root: Path
+) -> None:
+    destination = "src/circle.ts"
+    status, reply = move_symbol_request(
+        node_fixture, symbol_root, symbol="Circle", destination=destination
+    )
+    assert status == 0 and reply["ok"], reply.get("error")
+    plan = reply["plan"]
+    (created,) = plan["creates"]
+    assert created["path"] == destination
+    assert "export class Circle" in created["content"]
+    assert destination not in plan["base_hashes"]
+    assert not (symbol_root / destination).exists()
+
+
+@pytest.mark.parametrize("release", ["6.0"])
+@pytest.mark.parametrize("with_import", [False, True])
+def test_move_symbol_rejects_each_unedited_reexport(
+    node_fixture: str, symbol_root: Path, with_import: bool
+) -> None:
+    path = "src/reexport.ts"
+    prefix = 'import { area as importedArea } from "./shapes";\n' if with_import else ""
+    (symbol_root / path).write_text(prefix + 'export { area } from "./shapes";\n', encoding="utf-8")
+    status, reply = move_symbol_request(node_fixture, symbol_root)
+    assert status == 1 and reply["error"]["code"] == "UNSUPPORTED_TARGET", reply
+    assert reply["error"]["details"] == {
+        "reason": "reference_not_updated",
+        "path": path,
+        "line": 2 if with_import else 1,
+    }
+
+
+@pytest.mark.parametrize("release", ["6.0"])
+def test_move_symbol_rejects_invalid_requests_before_launch(
+    node_fixture: str, symbol_root: Path, tmp_path: Path
+) -> None:
+    marker = tmp_path / "tsserver.json"
+    wrap_tsserver(symbol_root, marker)
+    (symbol_root / "src/link.ts").symlink_to("shapes.ts")
+    (symbol_root / "src/dest-link.ts").symlink_to("geometry.ts")
+    (symbol_root / "src/directory.ts").mkdir()
+    os.link(symbol_root / "src/shapes.ts", symbol_root / "src/hardlink.ts")
+
+    def check(field: str, value: str, code: str, details: dict[str, str]) -> None:
+        args = {"from": "src/shapes.ts", "symbol": "area", "to": "src/geometry.ts", field: value}
+        status, reply = backend_request(node_fixture, symbol_root, "move-symbol", args=args)
+        assert status == 1 and reply["error"]["code"] == code, (field, value, reply)
+        assert reply["error"]["details"] == details
+
+    for path in (
+        str(symbol_root / "src/shapes.ts"),
+        "src/../src/shapes.ts",
+        "src/./shapes.ts",
+        "src//shapes.ts",
+        "src/shapes.txt",
+        "src/shapes.d.ts",
+    ):
+        for field in ("from", "to"):
+            check(field, path, "INVALID_REQUEST", {"field": field})
+    for field in ("from", "to"):
+        path = "node_modules/dep/file.ts"
+        check(field, path, "UNSUPPORTED_TARGET", {"reason": "outside_project", "path": path})
+
+    invalid = {
+        "from": ["src/missing.ts", "src/link.ts"],
+        "to": ["src/shapes.ts", "src/hardlink.ts", "src/dest-link.ts", "src/directory.ts"],
+        "symbol": ["Circle.area", "1area"],
+    }
+    if (symbol_root / "src/Geometry.ts").exists():
+        invalid["to"].append("src/Geometry.ts")
+    for field, values in invalid.items():
+        for value in values:
+            check(field, value, "INVALID_REQUEST", {"field": field})
+    path = "src/geometry.ts/inside.ts"
+    check("to", path, "DESTINATION_EXISTS", {"path": path})
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("release", ["6.0"])
+@pytest.mark.parametrize(
+    ("symbol", "code", "details"),
+    [
+        ("absent", "SYMBOL_NOT_FOUND", {"symbol": "absent"}),
+        ("PI", "UNSUPPORTED_TARGET", {"reason": "alias"}),
+        ("describe", "UNSUPPORTED_TARGET", {"reason": "default_export"}),
+        (
+            "unit",
+            "UNSUPPORTED_TARGET",
+            {"reason": "multiple_declarations", "names": ["unit", "double"]},
+        ),
+    ],
+)
+def test_move_symbol_rejects_unsupported_declarations(
+    node_fixture: str, symbol_root: Path, symbol: str, code: str, details: dict[str, Any]
+) -> None:
+    status, reply = move_symbol_request(node_fixture, symbol_root, symbol=symbol)
+    assert status == 1 and reply["error"]["code"] == code, reply
+    assert reply["error"]["details"] == details
+
+
+@pytest.mark.parametrize("release", ["6.0"])
+@pytest.mark.parametrize(
+    ("contents", "kind"),
+    [
+        ("export const area = 1;\n", "const"),
+        ('import { PI as area } from "./constants";\n', "alias"),
+    ],
+)
+def test_move_symbol_rejects_a_matching_name_at_the_destination(
+    node_fixture: str, symbol_root: Path, contents: str, kind: str
+) -> None:
+    path = "src/geometry.ts"
+    (symbol_root / path).write_text(contents, encoding="utf-8")
+    status, reply = move_symbol_request(node_fixture, symbol_root)
+    assert status == 1 and reply["error"]["code"] == "DESTINATION_EXISTS", reply
+    assert reply["error"]["details"] == {"path": path, "existing": {"kind": kind, "line": 1}}
+
+
+@pytest.mark.parametrize("release", ["6.0"])
+def test_move_symbol_rejects_a_destination_outside_the_selected_context(
+    node_fixture: str, symbol_root: Path
+) -> None:
+    path = "test/shapes.test.ts"
+    status, reply = move_symbol_request(node_fixture, symbol_root, destination=path)
+    assert status == 1 and reply["error"]["code"] == "UNSUPPORTED_TARGET", reply
+    assert reply["error"]["details"] == {
+        "reason": "target_not_in_context",
+        "tsconfig": "tsconfig.json",
+        "path": path,
+    }
+
+
+@pytest.mark.parametrize("release", ["6.0"])
+def test_move_symbol_rejects_a_source_outside_all_contexts(
+    node_fixture: str, symbol_root: Path
+) -> None:
+    source = "excluded.ts"
+    (symbol_root / source).write_text("export const area = 1;\n", encoding="utf-8")
+    status, reply = move_symbol_request(node_fixture, symbol_root, source=source)
+    assert status == 1 and reply["error"]["code"] == "UNSUPPORTED_TARGET", reply
+    assert reply["error"]["details"] == {
+        "reason": "file_not_in_context",
+        "file": source,
+        "tsconfigs": ["tsconfig.json", "tsconfig.test.json"],
+    }
+
+
+@pytest.mark.parametrize("release", ["6.0"])
+def test_move_symbol_rejects_plugins_before_launch(
+    node_fixture: str, symbol_root: Path, tmp_path: Path
+) -> None:
+    config = symbol_root / "tsconfig.json"
+    settings = json.loads(config.read_bytes())
+    settings["compilerOptions"]["plugins"] = [{"name": "probe-plugin"}]
+    config.write_text(json.dumps(settings), encoding="utf-8")
+    marker = tmp_path / "tsserver.json"
+    wrap_tsserver(symbol_root, marker)
+    status, reply = move_symbol_request(node_fixture, symbol_root)
+    assert status == 1 and reply["error"]["code"] == "UNSUPPORTED_TARGET", reply
+    assert reply["error"]["details"]["reason"] == "language_service_plugins"
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("release", ["6.0"])
+def test_move_symbol_checks_ctime_after_planning(node_fixture: str, symbol_root: Path) -> None:
+    source = symbol_root / "src/shapes.ts"
+    before = source.stat()
+    started = time.time_ns()
+    with source.open("a", encoding="utf-8") as stream:
+        stream.write("\n")
+    os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns))
+    status, reply = move_symbol_request(node_fixture, symbol_root, started_at_ns=started)
+    assert status == 1 and reply["error"]["code"] == "BACKEND_RACE", reply
+    assert reply["error"]["details"] == {"path": "src/shapes.ts"}
+    status, reply = move_symbol_request(node_fixture, symbol_root)
+    assert status == 0 and reply["ok"], reply
+
+
+@pytest.mark.parametrize("release", ["6.0"])
+@pytest.mark.parametrize(
+    ("mode", "code", "details"),
+    [
+        ("new-file", "ENGINE_ERROR", {"reason": "unexpected_new_file", "path": "src/geometry.ts"}),
+        ("incomplete-move", "ENGINE_ERROR", {"reason": "incomplete_move"}),
+        ("not-applicable", "UNSUPPORTED_TARGET", {"reason": "move_not_applicable"}),
+    ],
+)
+def test_move_symbol_rejects_invalid_engine_edits(
+    node_fixture: str,
+    symbol_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    code: str,
+    details: dict[str, str],
+) -> None:
+    install_context_engine(symbol_root)
+    monkeypatch.setenv("SEM_REFACTOR_TEST_CONTEXTS_MODE", mode)
+    status, reply = move_symbol_request(node_fixture, symbol_root, destination="src/geometry.ts")
+    assert status == 1 and reply["error"]["code"] == code, reply
+    assert reply["error"]["details"] == details
 
 
 @pytest.mark.parametrize(

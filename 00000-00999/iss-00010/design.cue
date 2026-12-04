@@ -55,6 +55,7 @@ design: {
 			   0件 → `SYMBOL_NOT_FOUND`（candidates はクラス・関数・代入の名前、最大50）。2件以上 → `SYMBOL_AMBIGUOUS`（candidates は `{"line": ...}` の列）。
 			   1件で、import → `UNSUPPORTED_TARGET`（`import`）。文が `module.body` の直下でない → `not_top_level`。
 			   `ClassDef`、`FunctionDef`、`AsyncFunctionDef` は可。`Assign` は対象がちょうど1つの `Name`、`AnnAssign` は対象が `Name` で値があるときだけ可。それ以外 → `unsupported_assignment`。
+			   定義の文の行の範囲（装飾子があれば最初の装飾子の行から、`end_lineno` まで）に、`module.body` のほかの文の行（`lineno` から `end_lineno`）が重なる → `shared_line`（`details.line` は重なった文の `lineno`）。Rope 1.16 は行の単位で移すため。
 			   移動元のどこかの `ast.Global` の名前に `symbol` がある → `global_statement`。
 			   移動元のトップレベルの `__all__` への代入（`Assign`・`AnnAssign` の値、`AugAssign` の `+=` の値）がリスト・タプルで、その文字列の要素に `symbol` がある → `listed_in_all`。
 			7. 移動先の同名（F-02）: `to` があれば内容を `ast.parse`（誤りは `UNSUPPORTED_SYNTAX`）。トップレベルの束縛のうち名前が `symbol` のものから、`module.body` の直下の `ImportFrom` で、`_from_module`（`to` の場所で解決）が移動元のモジュール名 S と同じで、その別名の `name` が `symbol`、`asname` が `None` か `symbol` のものを除き、残れば `DESTINATION_EXISTS`（`path` は `to`、`symbol`、`line` は最初の件）。
@@ -108,8 +109,11 @@ design: {
 			    元の書き方のモジュールは `"." * level + (module or "")`。別名の列は `, ` でつなぎ、括弧を使わない1行にする。
 			  - 次の形は書き換えずに `UNSUPPORTED_TARGET`（`import_not_rewritable`、`path`、`line`）: 2文にする文で、最初の行の文の前に空白以外がある（`;` の後ろなど）、または最後の行の文の後に空白とコメント以外がある。文の範囲の中にコメントの字句がある（括弧の中のコメントを失わないため）。
 			  - 1つのファイルの複数の文は、後ろの文から置き換える。
-			- 移動先（`to`）がすでにあるとき: その `module.body` の直下の、相対（level 1 以上）で `_from_module` が S の `ImportFrom` で、別名に `name` が `symbol`（`asname` が `None` か `symbol`）を含むものは、モジュールの部分だけを S（絶対、level 0）に書き換える（名前の列は変えない。範囲の置き換えと `import_not_rewritable` の規則は上と同じ）。
-			  Rope の `MoveGlobal` は、移動先の、移動元からの未使用の import を、モジュールの名前が S と一致する文だけ消すため（相対の文は `module_name` が `models` のように一致せず残る。仕様レビュー round 1 の P2 で確かめた）。関数の中などのものは書き換えず、残れば D-06 の `import_not_rewritten` で止まる。
+			- 移動先（`to`）がすでにあるとき: その `module.body` の直下の `ImportFrom` で、`_from_module` が S（相対・絶対を問わない）で、別名に `name` が `symbol`（`asname` が `None` か `symbol`）を含むものから、その別名を除く。
+			  別名がそれだけの文は消す（文の範囲を消し、文の行がほかに空白とコメント以外を持たなければ、その行を改行ごと消す）。ほかの名前もある文は `from <元の書き方のモジュール> import <残りの別名の列>` の1文に置き換える。
+			  範囲の置き換えと `import_not_rewritable` の規則は上と同じ（文の範囲の中にコメントがある、文の前・後に `;` などのほかの文がある、なら止める）。
+			  Rope 1.16 の `MoveGlobal` は、移動先の移動元からの import を、文のモジュールの名前が S と一致し、かつ（クラス・関数のとき）未使用になったものだけ消し、相対の文と、変数の import は残す（仕様レビュー round 1 の P2 と、実装担当の再現。2026-12-04）。
+			  関数の中などのものは除かず、残れば D-06 の `import_not_rewritten` で止まる。
 			- 前処理の後、書き換えた文は D の `symbol` を指す（移動の前の影では D にまだ定義がないが、Rope の `MoveGlobal` はその文を旧のシンボルの出現と見なさず、触らない。タスク担当が Rope 1.16 で確かめた）。
 			"""
 		satisfies: ["R-02", "R-04", "F-03"]

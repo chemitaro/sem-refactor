@@ -20,7 +20,9 @@ background: """
 	統合核は move-symbol の `--from`・`--to` を root からの相対の POSIX 表記に正規化し、`--symbol` を空でない文字列として渡す（`args` は `{from, symbol, to}`。epic-00002 D-03）。
 	タスク担当が Rope 1.16.0 の `MoveGlobal` を確かめた（2026-12-04）: 移動元・移動先の本体、移動するシンボルが使う名前の import、モジュール属性を通した参照（`pkg.a.Foo`、`a.Foo`、`x.Foo`）は書き換える。
 	一方、相対 import（`from .a import Foo`）、別名（`from pkg.a import Foo as F2`）、関数の中の `from pkg.a import Foo` は書き換えず、`__init__.py` の再エクスポート `from pkg.a import Foo` は未使用として消す。
-	移動元のモジュールの、使われていない import も消す。移動先が移動元の名前を使い、移動元がまだ移したシンボルを使うと、互いに import しあう（循環 import）。
+	移動元のモジュールの、使われていない import も消す。
+	実装担当が S-01 の前に再現した（2026-12-04）: 移動先が移動元から変数を `from pkg.a import value`（`as value` を含む）で import していると、Rope はその文を消さず、移動の後の移動先の import が `ImportError` になる（クラスでは消える）。
+	`value = 1; keep = 2` の `value` を移すと、Rope は同じ行の `keep` まで移す。移動先が移動元の名前を使い、移動元がまだ移したシンボルを使うと、互いに import しあう（循環 import）。
 	"""
 
 includes: [
@@ -112,7 +114,7 @@ failures: {
 		title: "移動先のトップレベルに同名のものがあるときは、計算せずに止まる（`DESTINATION_EXISTS`。epic-00003 F-02）"
 		text: """
 			移動先のモジュールがあり、そのトップレベル（F-01 と同じ集め方）に `symbol` を束縛する文があれば `DESTINATION_EXISTS`（`details` に `path`（`to`）、`symbol`、`line`）。
-			ただし、移動元のモジュールから同じシンボルを同じ名前で import する文（`from <移動元> import <symbol>`。相対を含み、`as` がないか `as <symbol>`）で、モジュールの本体の直下にあるものは数えない（R-02。相対のものは前処理が絶対の書き方に変え、Rope がそれを消す。design.cue D-05）。関数の中などにあるものは数えないが、移動の後に残れば F-04 の `import_not_rewritten` で止まる。
+			ただし、移動元のモジュールから同じシンボルを同じ名前で import する文（`from <移動元> import <symbol>`。相対を含み、`as` がないか `as <symbol>`）で、モジュールの本体の直下にあるものは数えない（R-02。前処理がその別名を移動先から除く。design.cue D-05）。関数の中などにあるものは数えないが、移動の後に残れば F-04 の `import_not_rewritten` で止まる。
 			"""
 	}
 	"F-03": {
@@ -124,7 +126,7 @@ failures: {
 			`from` または `to` の名前が `__init__.py`（`init_module`）、`from` または既存の `to` が写す集合に入らない（`not_in_listing`）、どの source folder にも入らない（`outside_source_folders`）、
 			`to` がなく、その親のディレクトリがない（`destination_parent_missing`）、移動元・移動先の親が source folder から `__init__.py` の連なりの中にない（`source_not_in_package`、`destination_not_in_package`）、
 			それを含む source folder のディレクトリそのものに `__init__.py` がある（`source_folder_is_package`）、
-			シンボルが import（`import`）、条件などの中の定義（`not_top_level`）、1つの名前への代入でない（`unsupported_assignment`）、移動元の関数の `global` 文がその名前を指す（`global_statement`）、
+			シンボルが import（`import`）、条件などの中の定義（`not_top_level`）、1つの名前への代入でない（`unsupported_assignment`）、定義の文の行（装飾子から最後の行まで）にほかの文がある（`shared_line`、`details.line`）、移動元の関数の `global` 文がその名前を指す（`global_statement`）、
 			移動元の `__all__`（トップレベルのリスト・タプルの文字列の代入と `+=`）に名前が入っている（`listed_in_all`）、
 			移動元・移動先でないファイルが移動元からスター import する（`star_import`、`details.line`）、前処理で書き換えられない形の import の文（`import_not_rewritable`、`details.line`。design.cue D-05）。
 			"""
@@ -168,5 +170,7 @@ decisions: [
 	"移動先の新しいディレクトリは作らない。iss-00009 の `__init__.py` の作成の規則を、シンボルの移動に持ち込まないため（タスク担当、2026-12-04）",
 	"循環 import は止める。互いにトップレベルで `from ... import` しあうと、どちらから import しても途中の初期化のモジュールから名前を取れず `ImportError` になるため（タスク担当が Rope 1.16 の出力で確かめた、2026-12-04）",
 	"Rope が移動元・移動先・利用側の使われていない import を消すことは受け入れ、外から使われているもの（再エクスポート）は F-04 で止め、移動の結果として当然消えるもの（移動元のモジュールそのものの import、移したシンボルの import、移したシンボルだけが使っていた import）以外は `IMPORT_REMOVED` の警告で示す（副作用のための import の消失を利用者がプレビューで見られるように。タスク担当、2026-12-04。仕様レビュー round 1 と round 2 の P2 を受けて利用側と移動先にも広げた）",
+	"移動先がすでに移動元からそのシンボルを名前で import している文（本体の直下）は、Rope に任せず前処理でその別名を除く（文に別名がそれだけなら文を消す）。Rope 1.16 は変数のときにその文を消さないため（実装担当の再現を受けた仕様の変更。推奨の案をタスク担当が採った、2026-12-04）",
+	"定義の文の行に `;` でほかの文がある移動は止める。Rope はその行ごと移すため（実装担当の再現を受けた仕様の変更、2026-12-04）",
 	"move-symbol の `symbol` は、トップレベルの名前1つだけ。クラスのメンバーの移動は Rope の `MoveMethod` の別の意味になり、epic-00003 R-04 の範囲（トップレベル）の外（タスク担当、2026-12-04）",
 ]

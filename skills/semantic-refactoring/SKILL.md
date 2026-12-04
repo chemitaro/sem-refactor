@@ -77,6 +77,7 @@ Exit codes: `2` bad arguments, `3` refused safely (nothing written), `4` engine 
 | `BACKEND_RACE` | Files changed during the preview; preview again. |
 | `APPLY_FAILED_ROLLED_BACK` | Nothing was changed; read `details`, fix the cause, and preview again. |
 | `APPLY_FAILED_PARTIAL` | Stop. Show `details` to the user and inspect `git status` before anything else. |
+| `BACKUP_CORRUPT` | Stop. A backup could not be read or verified, so rollback stopped partway. Show `details.backup_dir` and `details.unrestored` to the user and inspect `git status`. Do not retry the apply or the preview yourself. |
 
 Warnings do not block a plan. `LEFTOVER_REFERENCE` marks text that still mentions the old path or name; `LEFTOVER_SCAN_UNAVAILABLE` means the leftover search could not run, so rely on step 5.
 

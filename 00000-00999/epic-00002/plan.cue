@@ -1,33 +1,30 @@
 package spec
 
-// 計画（Epic）。型 specdock/v1。
-// Epic の計画は、子の Scope への切り分けを持つ。実装の手順とテストは子の Scope が持つので、
-// steps と tests は書かない。
+// 計画（Epic）。
 
-// 目標（任意）。
-// goal: "..."
+goal: "偽のバックエンドで、プレビュー、保存、検証、適用、戻しの全経路が確かめられた統合核を用意し、言語のバックエンドが契約だけを見て作れるようにする。"
 
-// 子の Scope への切り分け。子の ID（iss-00001 など）をキーにする。covers（子に任せる要件・失敗の条件の番号）が必須。
-// すべての要件を、いずれかの子に任せる。standard 以上では、それが「確かめるテストがある」にも当たり、
-// strict 以上では、すべての失敗の条件を任せ、どの子にも、任せる番号を書く。
-// 子の題名は GitHub に、子の保証レベルは子の requirement.cue にあるので、ここには書かない。
 slices: {
-	// "iss-00001": {
-	// 	covers: ["R-01", "F-01"]
-	// 	text:   "この Issue に任せること"
-	// 	after: ["iss-00002"]
-	// 	session: "coord"
-	// }
+	"iss-00006": {
+		covers: ["R-01", "R-03", "F-01", "F-02", "F-03", "F-04", "F-06"]
+		text: """
+			パッケージの骨格と品質ゲート（ruff、pyright、pytest、GitHub Actions の macOS と Linux）、CLI の封筒と終了コード、
+			ChangePlan の形の検証（D-02）、境界の検証（D-04）、状態ディレクトリとプランの保存の部品（D-05 のうち保存）、`apply`（D-06）。
+			テストは、ChangePlan を直接作って保存し、`apply` する形で行う。
+			"""
+	}
+	"iss-00007": {
+		covers: ["R-02", "R-04", "R-05", "R-06", "F-03", "F-05"]
+		text: """
+			バックエンドの子プロセス呼び出し（D-03）と言語の振り分け、`move-file`・`move-symbol`・`rename-symbol` のプレビュー（要約、diff、`applyable`、D-05）、
+			旧パスの残りの検出（D-08）、`doctor` の枠組み（D-07）。テスト用の偽のバックエンドで端から端まで確かめる。
+			"""
+		after: ["iss-00006"]
+	}
 }
 
-// 検証のしかた、戻し方、終わりの条件（任意）。critical では、切り分けがあれば rollback が要る。
-// verification: "..."
-// rollback:     "..."
-// exit:         "..."
+verification: "iss-00007 の完了時点で、偽のバックエンドを使った `move-file` → `apply` の端から端のテストと、F-01〜F-06 の拒否のテストが、macOS と Linux の CI で通っている。"
 
-// 実行の割り当て（任意）。切り分けの session は、ここのセッションの名前を指す。
-// レビューの after は、どの切り分けの後かを指す。モデルと推論の名前は、どんな文字列でもよい。
-// execution: {
-// 	sessions: coord: {task: "統括", model: "...", effort: "...", rationale: "..."}
-// 	reviews: gate: {role: "最終の確かめ", after: "iss-00001", model: "...", effort: "..."}
-// }
+rollback: "各 Issue の PR を revert する。まだ利用者はいない。"
+
+exit: "iss-00006 と iss-00007 が完了し、epic-00003 と epic-00004 が D-02 と D-03 だけを読んでバックエンドを作り始められる。"

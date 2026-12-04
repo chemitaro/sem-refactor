@@ -1,48 +1,136 @@
 package spec
 
-// 要件（Initiative）。型 specdock/v1。書き方は spec-dock/docs/authoring/ のガイドにある。
-// 文章の項目には Markdown を書いてよい。型にない項目は、必要に応じて足してよい。
+// 要件（Initiative）。型 specdock/v1。初期の文脈は docs/initial-design-handoff.md（本人と合意済みの方針）。
 
-// 型の版。消さない。
 schema: "specdock/v1"
 
-// 保証レベル（light、standard、strict、critical）と、その理由。
-// 失敗したときの影響と回復の難しさで選ぶ（工数や作業の難しさでは選ばない）。
-// 具体化や作業の途中で、上げても下げてもよい。正本はここだけで、ほかの場所に写さない。
 assurance: {
 	level:  "strict"
 	reason: "利用者の対象リポジトリのソースを書き換える公開 CLI と ChangePlan JSON 契約を初めて定めるため、誤った書き換えや契約の破壊は利用者のコードと後続の互換性に及ぶ"
 }
 
-// 目的と背景（任意）。
-// purpose:    "この Initiative が実現する価値"
-// background: "解く問題と、関係者"
+purpose: """
+	Claude Code や Codex などの CLI 型コーディングエージェントが、ファイル・モジュールの移動、トップレベルのシンボルの移動、
+	シンボルの改名を、import と参照の更新まで含めて、言語ネイティブのエンジン（Python: Rope、TypeScript: 対象プロジェクトの tsserver）に
+	決定的に任せられるようにする。対象リポジトリは一切汚さない。
+	"""
 
-// 対象と対象外（任意）。
-// includes: ["..."]
-// excludes: ["..."]
+background: """
+	エージェントが `rg` と手作業の置換で構造的なリファクタリングを行うと、トークンと時間を大量に消費し、参照の取りこぼしや
+	同名の別シンボルの誤編集が起きる。IDE（PyCharm、VS Code）が人に提供してきた意味的なリファクタリングを、CLI から
+	プレビュー優先・fail-closed で使える形にする。合意済みの方針は `docs/initial-design-handoff.md` にある。
+	"""
 
-// 観測できる要件。番号（R-01、R-02、…）をキーにする。
-// title は必須。acceptance（観測できる受け入れの条件）は standard 以上で必須。
+includes: [
+	"統合 CLI（Python、uv）: `doctor`、`move-file`、`move-symbol`、`rename-symbol`、`apply`、`install-skill`",
+	"ChangePlan JSON 契約、外部の状態ディレクトリへのプラン保存、適用前の検証（SHA-256、境界、衝突）と安全な適用",
+	"Python バックエンド（Rope）と TypeScript バックエンド（対象の `typescript/lib/tsserver.js` を動的に読む純 TS/Node のアダプター）",
+	"同梱の Agent Skill（`skills/semantic-refactoring/`）と、`.agents/skills/` へ導入・更新する組み込みインストーラー",
+	"Python と TypeScript の fixture による回帰テスト、非汚染の確認、導入文書",
+]
+
+excludes: [
+	"`batch` コマンド、常駐デーモン（Unix Domain Socket）、MCP サーバー（Phase 2 以降）",
+	"TypeScript 7 のネイティブ LSP アダプター、TS 6 互換の明示的なフォールバック（Phase 2）",
+	"Python の `topackage` などの言語固有の追加コマンド、再エクスポートの方針の選択（Phase 2）",
+	"関数内のローカル変数・引数の改名（MVP はモジュールのトップレベルとクラスのメンバー）",
+	"PyPI と npm への公開（MVP は Git からの `uv tool install` で配る）",
+	"Windows（MVP は macOS と Linux）",
+]
+
+constraints: [
+	"公開 OSS（MIT）。秘密情報、個人情報、非公開リポジトリへの言及、機械固有の絶対パスを入れない",
+	"対象リポジトリに、依存（`pyproject.toml`、`uv.lock`、`package.json`、`pnpm-lock.yaml`、`.venv`、`node_modules`）、`.ropeproject/`、プラン、キャッシュを一切加えない。Git の index を変えず、コミットしない",
+	"バックエンドは JSON の要求を受けて ChangePlan の JSON を返すだけで、対象のファイルに書かない。書き込みは統合核の `apply` だけが行う",
+	"CLI の実行環境は Python 3.11 以上。TypeScript バックエンドは PATH 上の Node.js 20 以上で動く",
+]
+
+decisions: [
+	"ハイブリッド統合: 1つの CLI と安全核に、副作用のない言語別バックエンドを ChangePlan JSON 契約で接続する（handoff 2.3）",
+	"CLI と Agent Skill を先に作り、MVP では MCP を作らない（handoff 2.2）",
+	"TypeScript は ts-morph ではなく、対象プロジェクトの tsserver を使う（版の一致と3操作の網羅、handoff 3.2）",
+	"バックエンドは統合核の子プロセスとして起動し、標準入出力で JSON を1往復する（Python バックエンドも同じ契約で別プロセス）",
+	"MVP の配布は `uv tool install git+https://github.com/chemitaro/sem-refactor`。TypeScript バックエンドはビルド済みの単一 `.mjs` をパッケージに同梱し、利用者側でのビルドを要らなくする",
+]
+
 requirements: {
-	// "R-01": {
-	// 	title: "利用者が〜できる"
-	// 	text:  "詳しい説明"
-	// 	acceptance: ["〜が観測できる"]
-	// }
+	"R-01": {
+		title: "外部に導入した CLI が、対象リポジトリを汚さずに動く"
+		text:  "利用者は `uv tool install` で `sem-refactor` を PATH に置き、対象リポジトリに何も追加せずに全コマンドを使える。"
+		acceptance: [
+			"fixture の対象リポジトリで、プラン生成と適用を一通り行った後、`git status --porcelain --ignored` に意図したソースの変更以外（`.ropeproject/`、依存の定義、ロックファイル、プラン、キャッシュ）が現れない",
+			"プランとキャッシュは `$XDG_STATE_HOME/sem-refactor/`（未設定なら `~/.local/state/sem-refactor/`）の下にだけ置かれる",
+		]
+	}
+	"R-02": {
+		title: "Python で move-file、move-symbol、rename-symbol のプランを作り、適用できる"
+		acceptance: [
+			"fixture で、モジュールの移動（絶対・相対 import）、クラスの既存・新規ファイルへの移動、同名クラスを区別した改名、`src/` レイアウトと外部 `.venv` の依存の解決、`__init__.py` の再エクスポートが、適用後に期待どおりのソースになる",
+		]
+	}
+	"R-03": {
+		title: "TypeScript で move-file、move-symbol、rename-symbol のプランを作り、適用できる"
+		acceptance: [
+			"fixture で、ファイルの移動（相対と `@/*` のパス別名）、クラス・関数の別ファイルへの移動、同名メソッドを区別した改名、barrel の `index.ts`、複数の tsconfig とテストファイルからの参照が、適用後に期待どおりのソースになり、fixture の `tsc --noEmit` が通る",
+		]
+	}
+	"R-04": {
+		title: "変更するコマンドは既定でプレビューだけを行い、明示した `apply` でだけファイルを書き換える"
+		acceptance: [
+			"`move-file`、`move-symbol`、`rename-symbol` は対象のファイルを変えず、`plan_id`、変更・移動・作成・削除の件数、`warnings`、`conflicts`、`diff_path` を持つ短い JSON を返す",
+			"`apply --plan <plan_id>` だけが、検証に通ったプランを対象へ書き込む",
+		]
+	}
+	"R-05": {
+		title: "`doctor` が言語ごとの準備の状態と、使えない理由を示す"
+		acceptance: [
+			"`doctor --root <dir> --json` が、Python（実行環境、Rope、対象の `.venv` と版）と TypeScript（Node.js、対象の tsserver の場所と版）の状態を、項目ごとの ok・warning・error と直し方で返す",
+		]
+	}
+	"R-06": {
+		title: "同梱の Agent Skill を `.agents/skills/` に導入・更新できる"
+		acceptance: [
+			"`sem-refactor install-skill` が `skills/semantic-refactoring/`（`SKILL.md` と薄いラッパー）を既定で `~/.agents/skills/` に、`--target` で指定した場所に置き、`--dry-run` と、利用者が変えたファイルを上書きしない保護を持つ",
+			"Skill が、プレビュー、適用、対象の言語の検証（`ruff`、`pyright`、`pytest` または `tsc`、`eslint`、`vitest`）、旧パスの文字列の `rg` 確認の手順を、エージェントに指示する",
+		]
+	}
+	"R-07": {
+		title: "初めての利用者が、文書だけで導入から最初のリファクタリングまでを行える"
+		acceptance: [
+			"README の手順どおりに、外部インストール、Skill の導入、`doctor`、プレビュー、適用を、Python と TypeScript の例で再現できる",
+		]
+	}
 }
 
-// 失敗・境界の条件。番号（F-01、…）をキーにする。
-// title は必須。impact（起きたときの影響）と recovery（回復のしかた）は strict 以上で必須。
 failures: {
-	// "F-01": {
-	// 	title:    "〜のときは、何も書かずに止まる"
-	// 	impact:   "〜"
-	// 	recovery: "〜"
-	// }
+	"F-01": {
+		title:    "プラン作成後に対象のファイルが変わったら、`apply` は何も書かずに止まる"
+		impact:   "古いプランを適用すると、利用者やエージェントの後からの編集を失う"
+		recovery: "ハッシュの不一致を示して止まるので、利用者はプランを作り直す"
+	}
+	"F-02": {
+		title:    "`--root` や worktree の外（シンボリックリンクの解決後を含む）を指すパスは、プランでも適用でも拒否する"
+		impact:   "対象外のファイルや別のリポジトリを書き換える"
+		recovery: "拒否の理由とパスを示して止まり、何も書かない。利用者は正しい `--root` で作り直す"
+	}
+	"F-03": {
+		title:    "曖昧なシンボル指定、移動先の衝突、未対応の構文は、プランを作らずに止まる"
+		impact:   "同名の別シンボルや既存ファイルを誤って書き換える"
+		recovery: "候補と衝突の内容を示して止まる。利用者は指定を絞って再実行する"
+	}
+	"F-04": {
+		title:    "適用の途中で書き込みに失敗したら、書いたファイルを元に戻し、結果を報告する"
+		impact:   "一部だけ書き換わり、import が壊れた状態で残る"
+		recovery: "退避した元の内容から戻し、戻せなかったファイルがあれば一覧で示す"
+	}
+	"F-05": {
+		title:    "対応しないエンジン（TypeScript 7、tsserver がない、Node.js がない、実行環境より新しい Python の構文）では、別のエンジンに黙って切り替えずに止まる"
+		impact:   "対象の版と合わないエンジンが、誤ったプランを作る"
+		recovery: "`doctor` とコマンドの誤りが、理由と直し方を示す"
+	}
+	"F-06": {
+		title:    "静的解析では書き換えられない動的・文字列の参照は、黙って見逃さずに警告で示す"
+		impact:   "`importlib`、`mock.patch(\"...\")`、`vi.mock(...)`、動的 `import(...)` などに旧パスが残り、実行時に壊れる"
+		recovery: "プランの `warnings` と Skill の手順（対象の検証と `rg` による旧パスの確認）で、エージェントが残りを直す"
+	}
 }
-
-// 制約・前提、合意した判断、未解決事項（任意）。
-// constraints: ["..."]
-// decisions: ["..."]
-// questions: ["..."]

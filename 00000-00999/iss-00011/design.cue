@@ -110,9 +110,10 @@ design: {
 			- プラグイン `findPluginDeclarations(engine, root, configs) -> [{tsconfig, plugins: [name], verified: bool}]`: バックエンドのプロセスには typescript を読み込まない。各設定（探索の全部）について、
 			  `spawn(process.execPath, [packageDir/lib/tsc.js, "--showConfig", "-p", <設定の絶対パス>], {cwd: root, env: D-03 と同じ})` を動かし（標準出力をためる。1つあたり 60 秒で止め、止めたら失敗とみなす）、
 			  終了の状態0で標準出力が JSON なら、`compilerOptions.plugins` が空でないとき `{verified: true}` で集め、`references` の各 `path`（設定のディレクトリからの相対。ディレクトリなら `tsconfig.json` を足す）も、まだ見ていなければ同じく調べる（`root` の外を指す参照も読むだけで調べる）。
-			  失敗（0でない終了、JSON でない。入力のない設定の TS18003 など）したときは、その設定の本文（UTF-8）に `"plugins"` の文字列があれば `{plugins: [], verified: false}` で集める（fail-closed）。本文も読めない設定は飛ばす（tsserver も読めない）。
+			  失敗（0でない終了、JSON でない、60 秒の時間切れ。入力のない設定の TS18003、未知の compiler option の TS5023 など）したときは、その設定の本文（UTF-8 で読む）に `"extends"`、`"plugins"`、`"references"`、`\\u` のどれもなければ宣言なしとみなす（たどる先がない）。
+			  どれかがある、または本文を UTF-8 で読めないときは、判定できない設定として `{tsconfig, plugins: [], verified: false, error: <tsc の出力の最初の行>}` で集める。存在しない設定は飛ばす（tsserver も読めない）。
 			  `tsc.js --showConfig` はプラグインを読み込まず、何も書かない（typescript 6.0.3 で確かめた。テスト T-05 で印のファイルがないことを確かめる）。
-			  1件でもあれば、rename-symbol は tsserver を起動せずに `UNSUPPORTED_TARGET`（`reason: "language_service_plugins"`、`details.configs`）。doctor は warning にする（D-07）。
+			  `verified: true` の宣言が1件でもあれば、rename-symbol は tsserver を起動せずに `UNSUPPORTED_TARGET`（`reason: "language_service_plugins"`、`details.configs`）。なく、判定できない設定があれば `UNSUPPORTED_TARGET`（`reason: "tsconfig_unverifiable"`、`details.configs`、`hint` は統合核のもの）。doctor はどちらも warning にする（D-07）。
 			- tsserver の `projectInfo` の `configFileName` は、`root` を足した標準の設定の絶対パスと比べ（大文字・小文字を区別しないファイルシステムでは畳んで比べる）、違えば `ENGINE_ERROR`（`reason: "unexpected_project"`、`details.expected`、`details.actual`。epic D-04 の fail-closed）。
 			"""
 		satisfies: ["F-05", "F-02", "R-03"]
@@ -160,7 +161,7 @@ design: {
 			2. `tsserver`: D-03 の解決が通れば ok（`message: "<root からの相対の tsserver.js> (TypeScript <版>)"`。境界が Git の最上位で root の外なら最上位からの相対）。
 			   `UNSUPPORTED_ENGINE` なら error（`message` に reason と見つかった版・場所、`hint`: not_found・outside_root は「Install typescript 5.1–6.x in the target project (e.g. `npm install -D typescript@6`).」、version・tsserver_missing は「Use typescript >=5.1 <7 (TypeScript 7 native builds do not ship lib/tsserver.js).」、node_version は「Install Node.js 20 or later.」）。
 			3. `tsconfig`: 探索（D-04）の一覧が空でなければ ok（`message` に一覧を `, ` でつないだもの）、空なら warning（`hint: "Add a tsconfig.json or jsconfig.json to the target project."`）。
-			4. `tsconfig_plugins`: `tsserver` が ok のときだけ D-04 で調べ、宣言がなければ ok、あれば warning（`message` に設定とプラグインの名前、`hint: "Commands stop on projects whose tsconfig declares compilerOptions.plugins."`）。`tsserver` が error なら warning（`message: "skipped: tsserver is not available"`）。調べる途中の例外も warning。
+			4. `tsconfig_plugins`: `tsserver` が ok のときだけ D-04 で調べ、宣言も判定できない設定もなければ ok、宣言があれば warning（`message` に設定とプラグインの名前、`hint: "Commands stop on projects whose tsconfig declares compilerOptions.plugins."`）、判定できない設定だけなら warning（`message` に設定と tsc の出力の最初の行、`hint: "Fix the tsconfig so that `tsc --showConfig -p <tsconfig>` succeeds; commands stop until then."`）。`tsserver` が error なら warning（`message: "skipped: tsserver is not available"`）。調べる途中の例外も warning。
 			Node.js の版の誤りでも、ほかの項目は続ける（doctor は常に `ok: true`）。
 			"""
 		satisfies: ["R-03"]

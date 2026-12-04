@@ -55,7 +55,7 @@ User -> Core : apply
 ```
 
 - **エンジンの解決**: 対象の `package.json` の場所から `typescript/lib/tsserver.js` を探し、実パスが対象（Git の最上位）の中にあり、版が 5.1 以上 7 未満であることを確かめます。TypeScript 7 のネイティブ版は `tsserver.js` を持たないので対応外です。
-- **プラグインで止める**: tsconfig の `compilerOptions.plugins` は、tsserver の中で任意のコードを読み込みます。読み込みを止める起動の方法がないため、宣言があれば tsserver を起動せずに止まります。
+- **プラグインで止める**: tsconfig の `compilerOptions.plugins` は、tsserver の中で任意のコードを読み込みます。読み込みを止める起動の方法がないため、対象の `tsc --showConfig` で extends をたどって調べ、宣言があるか、宣言がないことを確かめられなければ、tsserver を起動せずに止まります。
 - **改名**: `navtree` で `Name` か `Owner.member` の定義の位置を探し、同じ場所に新しい名前がすでにあれば止まります（`NAME_CONFLICT`）。`rename` の各位置を `prefixText + 新しい名前 + suffixText` に置き換えます。
 - **内容の一致**: 編集の元にしたバイト列から `base_hashes` を作り、計算中にファイルの mtime か ctime が要求の時刻以後になっていれば `BACKEND_RACE` で止まります。
 

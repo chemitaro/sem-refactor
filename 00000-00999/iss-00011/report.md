@@ -22,3 +22,6 @@ ID: "iss-00011"
   - round 1 は不合格（P1 1：手順の順序の逆転、P2 4、P3 1）。すべて直した（分析はワークツリーの `.workbench/spec-review/iss-00011/review-response.md`）。
   - 結果はワークツリーの `.workbench/spec-review/iss-00011/round-2.json`（`round-2.check.json` は exit 0）。開始のコミット 7ae5784。
   - 固定（sha256）：requirement.cue `7604ca135734c4e0130aa72671995ce5f2011e53ac79be4d2ce91d9eb18d5f5a`、design.cue `8f2334ff48dabbdb8991b0d05559ee6fe54b14636b95d307920931b1057a7c39`、plan.cue `8073ae91629744dac98d42b4285c3fe54e935674a8974f7ada5793997f48265a`（手順の status の書き換えの前）。
+- 仕様の変更（2回目の系列、2026-12-04）：実装担当が S-01 の後（005dfad）に、`tsc --showConfig` が失敗する設定で extends 先のプラグインを見落とすことを typescript 6.0.3 で再現した。F-05 に「宣言がないことを確かめられないとき」の停止（`tsconfig_unverifiable`）を足し、design D-04・D-07、plan T-05・T-06・T-15 を直した。
+  - 再レビュー（同じ spec-reviewer、Opus 5.5 / medium）：round 1（round-3.json）は合格（P2 2）。その P2 の1件（失敗した設定の references の先の見落とし）を fail-closed の穴として直し、round 2（round-4.json）で合格（P0・P1 0、P2 1：100 秒の時間切れと risks の記述の食い違い。残るリスク）。`round-4.check.json` は exit 0、固定のコミット 005dfad。
+  - 固定（sha256、手順の status の書き換えの前）：requirement.cue `2528da45aeea8bb2c2196f53b3677be2c2b57d35972405ed629ec120f81f3668`、design.cue `f6b39b0c5b059cea0fb03cee3b558c1618d7ee4aa71ef50cd5156ad5729d1e76`、plan.cue `41c36bc40f36b126febbbaa96b359d45e95ed432ceb71fdee6448a0483a36f62`。手順の割り当てとセッションの値は変えていない。

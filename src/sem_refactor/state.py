@@ -131,6 +131,18 @@ def state_directory_identity(path: Path) -> tuple[int, int]:
     return info.st_dev, info.st_ino
 
 
+def make_owned_state_directory(
+    path: Path, root: Path, git_tops: tuple[Path, ...]
+) -> tuple[int, int]:
+    make_state_directory(path, root, git_tops, exist_ok=False)
+    try:
+        return state_directory_identity(path)
+    except SemRefactorError:
+        with suppress(OSError):
+            os.rmdir(path)
+        raise
+
+
 def remove_owned_state_directory(
     path: Path, identity: tuple[int, int], root: Path, git_tops: tuple[Path, ...]
 ) -> None:
@@ -352,16 +364,12 @@ def save_plan(
         while True:
             plan_id = timestamp.strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(4)
             candidate = plans / plan_id
-            check_state_dir(candidate, root_real, git_tops)
             try:
                 with defer_interrupt():
-                    candidate.mkdir(mode=0o700, exist_ok=False)
+                    directory_identity = make_owned_state_directory(candidate, root_real, git_tops)
                     directory = candidate
-                    directory_identity = state_directory_identity(directory)
             except FileExistsError:
                 continue
-            except OSError as exc:
-                raise state_unwritable(candidate, exc) from exc
             break
 
         path = directory / "plan.json"

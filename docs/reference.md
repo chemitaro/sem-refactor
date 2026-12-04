@@ -8,6 +8,8 @@ commands save a plan and return a summary. Use `apply` with the same root to
 execute it. See [supported scope and known limitations](../README.md#supported-scope-and-known-limitations)
 for language-specific restrictions.
 
+`sem-refactor --version` prints the version on one line and exits with code 0.
+
 ### doctor
 
 Check the root, Git worktree, external state directory, and language backends.
@@ -226,6 +228,12 @@ state inside either with `STATE_DIR_INSIDE_TARGET`. Preview plans and their
 diffs live under `plans/<plan_id>/`. Use the same state directory for preview and
 apply. Apply backups live under `plans/<plan_id>/backup/<timestamp>-<suffix>/`.
 Each backup's `manifest.json` lists the original `path`, permissions in `mode`,
-the expected `sha256`, and the relative backup `file` (for example, `files/0`).
+the expected `sha256`, the `size` in bytes, and the relative backup `file`
+(for example, `files/0`).
+
+Each backend invocation uses `tmp/<timestamp>-<suffix>/` as its working
+directory and temporary directory (`TMPDIR`). The CLI removes it when the
+invocation ends.
+
 The Skill installer also uses external state for conflict backups and
 rejects state that overlaps the Skill destination when using `--force`.

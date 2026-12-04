@@ -25,6 +25,43 @@ BACKEND_SLEEP_SECONDS = 20
 CHILD_EXIT_WAIT_SECONDS = 4
 
 
+def test_backend_removes_work_directory_when_identity_capture_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = (tmp_path / "target").resolve()
+    root.mkdir()
+    target = root / "a.py"
+    target.write_bytes(b"original")
+    state_dir = tmp_path / "state"
+    parent = (state_dir / "tmp").resolve()
+    identity = state.state_directory_identity
+
+    def fail_new_work_directory(path: Path) -> tuple[int, int]:
+        if path.parent == parent:
+            assert path.is_dir()
+            raise state.state_unwritable(path, OSError("cannot record work directory identity"))
+        return identity(path)
+
+    monkeypatch.setattr(state, "state_directory_identity", fail_new_work_directory)
+    with pytest.raises(SemRefactorError) as error:
+        backend.run_backend(
+            language="python",
+            operation="doctor",
+            root_real=root,
+            git_tops=(),
+            args={},
+            options={},
+            state_dir=state_dir,
+            timeout=2,
+        )
+
+    assert error.value.code == "STATE_DIR_UNWRITABLE"
+    assert error.value.exit_code == 4
+    assert list(parent.iterdir()) == []
+    assert list(root.iterdir()) == [target]
+    assert target.read_bytes() == b"original"
+
+
 @pytest.mark.parametrize("timeout", [2.0, 1e308])
 def test_backend_passes_remaining_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, timeout: float
@@ -53,6 +90,41 @@ def test_backend_passes_remaining_timeout(
 
     seen = json.loads((fake_dir / "observation.json").read_bytes())
     assert seen["timeout_in_range"] is True
+
+
+def test_backend_uses_its_work_directory_as_tmpdir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = (tmp_path / "target").resolve()
+    root.mkdir()
+    external_tmp = tmp_path / "external-tmp"
+    external_tmp.mkdir()
+    monkeypatch.setenv("TMPDIR", str(external_tmp))
+    state_dir = tmp_path / "state"
+    other_work = state_dir / "tmp" / "other-run"
+    other_work.mkdir(parents=True)
+    marker = other_work / "keep"
+    marker.write_bytes(b"other invocation")
+    fake_dir = tmp_path / "fake"
+    command = command_for(
+        fake_dir, check_tmpdir=True, response={"protocol": PROTOCOL, "ok": True, "checks": []}
+    )
+    monkeypatch.setitem(backend.LAUNCHERS, "python", lambda: command)
+
+    backend.run_backend(
+        language="python",
+        operation="doctor",
+        root_real=root,
+        git_tops=(),
+        args={},
+        options={},
+        state_dir=state_dir,
+        timeout=10,
+    )
+
+    assert json.loads((fake_dir / "observation.json").read_bytes()) == {"tmpdir_matches_cwd": True}
+    assert list(other_work.parent.iterdir()) == [other_work]
+    assert marker.read_bytes() == b"other invocation"
 
 
 @pytest.mark.parametrize(

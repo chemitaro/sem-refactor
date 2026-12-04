@@ -4,8 +4,10 @@ import math
 import sys
 import traceback
 from collections.abc import Sequence
+from importlib import metadata
 from typing import NoReturn, cast
 
+from . import __version__
 from .apply import apply_plan
 from .doctor import doctor
 from .errors import SemRefactorError
@@ -22,6 +24,13 @@ _PREVIEW_ARGUMENTS = {
 class ArgumentParser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         raise SemRefactorError("INVALID_ARGUMENT", message)
+
+
+def _package_version() -> str:
+    try:
+        return metadata.version("sem-refactor")
+    except metadata.PackageNotFoundError:
+        return __version__
 
 
 def _timeout(value: str) -> float:
@@ -55,6 +64,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     error: SemRefactorError | None = None
     try:
         parser = ArgumentParser(prog="sem-refactor", allow_abbrev=False)
+        parser.add_argument(
+            "--version", action="version", version=f"sem-refactor {_package_version()}"
+        )
         commands = parser.add_subparsers(dest="command", required=True)
         apply = commands.add_parser("apply", help="Apply a saved plan", allow_abbrev=False)
         apply.add_argument("--root", required=True)

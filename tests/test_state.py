@@ -40,6 +40,33 @@ def save(root: Path, plan: object, **overrides: object) -> state.SavedPlan:
     )
 
 
+def test_save_plan_removes_directory_when_identity_capture_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    target = root / "a.py"
+    target.write_bytes(b"original")
+    plans = (tmp_path / "state" / "plans").resolve()
+    identity = state.state_directory_identity
+
+    def fail_new_plan(path: Path) -> tuple[int, int]:
+        if path.parent == plans:
+            assert path.is_dir()
+            raise state.state_unwritable(path, OSError("cannot record plan directory identity"))
+        return identity(path)
+
+    monkeypatch.setattr(state, "state_directory_identity", fail_new_plan)
+    with pytest.raises(SemRefactorError) as error:
+        save(root, payload())
+
+    assert error.value.code == "STATE_DIR_UNWRITABLE"
+    assert error.value.exit_code == 4
+    assert list(plans.iterdir()) == []
+    assert list(root.iterdir()) == [target]
+    assert target.read_bytes() == b"original"
+
+
 def test_saves_normalized_plan_without_changing_target(tmp_path: Path) -> None:
     root = tmp_path / "root"
     root.mkdir()

@@ -320,13 +320,48 @@ def test_rollback_backup_manifest_maps_original_paths_to_numbered_files(
     assert error_code(envelope) == "APPLY_FAILED_ROLLED_BACK"
     directory = Path(cast(str, details(envelope)["backup_dir"]))
     assert backup_records(directory) == [
-        {"path": "z.py", "mode": 0o640, "sha256": hashes["z.py"], "file": "files/0"},
-        {"path": "nested/a.py", "mode": 0o751, "sha256": hashes["nested/a.py"], "file": "files/1"},
+        {"path": "z.py", "mode": 0o640, "sha256": hashes["z.py"], "size": 10, "file": "files/0"},
+        {
+            "path": "nested/a.py",
+            "mode": 0o751,
+            "sha256": hashes["nested/a.py"],
+            "size": 10,
+            "file": "files/1",
+        },
     ]
     assert {path.name: path.read_bytes() for path in (directory / "files").iterdir()} == {
         "0": b"original z",
         "1": b"original a",
     }
+
+
+def test_apply_removes_backup_attempt_when_identity_capture_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    write(root, "edit.py", b"original")
+    saved = save(
+        root,
+        edits=[{"path": "edit.py", "new_content": "updated"}],
+        base_hashes=base_hashes(root, "edit.py"),
+    )
+    parent = saved.path.parent / "backup"
+    identity = state.state_directory_identity
+
+    def fail_new_attempt(path: Path) -> tuple[int, int]:
+        if path.parent == parent:
+            assert path.is_dir()
+            raise state.state_unwritable(path, OSError("cannot record backup directory identity"))
+        return identity(path)
+
+    monkeypatch.setattr(state, "state_directory_identity", fail_new_attempt)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+
+    assert status == 4, envelope
+    assert error_code(envelope) == "STATE_DIR_UNWRITABLE"
+    assert not list(parent.glob("*"))
+    assert tree(root) == {"edit.py": b"original"}
+    assert json.loads(saved.path.read_bytes())["status"] == "ready"
 
 
 @pytest.mark.parametrize("damage", ["rewrite", "remove", "symlink"])
@@ -417,6 +452,69 @@ def test_move_rejects_corrupt_backup_before_writing(
     assert json.loads(saved.path.read_bytes())["status"] == "ready"
 
 
+@pytest.mark.parametrize("oversized", [True, False], ids=["oversized", "truncated"])
+def test_rollback_rejects_backup_of_wrong_size(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    oversized: bool,
+) -> None:
+    root = tmp_path / "root"
+    original = b"original"
+    write(root, "edit.py", original)
+    saved = save(
+        root,
+        edits=[{"path": "edit.py", "new_content": "updated"}],
+        base_hashes=base_hashes(root, "edit.py"),
+    )
+    damaged = original + b"x" * (1024 * 1024) if oversized else original[:3]
+    identity: os.stat_result | None = None
+    requested = 0
+    reasons: list[object] = []
+    os_read = os.read
+    read_backup = apply.Transaction.read_backup
+
+    def damage_backup_and_fail(*_args: object, **_kwargs: object) -> None:
+        nonlocal identity
+        (directory,) = (saved.path.parent / "backup").iterdir()
+        path = backup_file(directory, "edit.py")
+        path.write_bytes(damaged)
+        identity = path.stat()
+        raise OSError("failed to record status")
+
+    def count_backup_reads(fd: int, size: int) -> bytes:
+        nonlocal requested
+        if identity is not None and os.path.samestat(os.fstat(fd), identity):
+            requested += size
+        return os_read(fd, size)
+
+    def observe_backup_error(transaction: apply.Transaction, path: str) -> bytes:
+        try:
+            return read_backup(transaction, path)
+        except SemRefactorError as exc:
+            assert exc.code == "BACKUP_CORRUPT"
+            reasons.append(exc.details["reason"])
+            raise
+
+    monkeypatch.setattr(state, "mark_applied", damage_backup_and_fail)
+    monkeypatch.setattr(apply.os, "read", count_backup_reads)
+    monkeypatch.setattr(apply.Transaction, "read_backup", observe_backup_error)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+
+    assert status == 6, envelope
+    assert error_code(envelope) == "BACKUP_CORRUPT"
+    (directory,) = (saved.path.parent / "backup").iterdir()
+    report = details(envelope)
+    assert report["backup_dir"] == str(directory)
+    assert report["corrupt"] == ["edit.py"]
+    assert report["unrestored"] == [{"path": "edit.py", "reason": "backup_corrupt"}]
+    assert tree(root) == {"edit.py": b"updated"}
+    assert backup_file(directory, "edit.py").read_bytes() == damaged
+    assert reasons == ["size_mismatch"]
+    if oversized:
+        assert 0 < requested <= len(original) + 1
+
+
 @pytest.mark.parametrize("damage", ["rewrite", "retarget_into_target"])
 def test_rollback_stops_when_backup_changes_after_preflight(
     tmp_path: Path,
@@ -495,9 +593,11 @@ def test_backup_filenames_do_not_collide_on_case_insensitive_storage(
         write_backup(ops, path.with_name(path.name.lower()), content)
 
     def read_folded(
-        path: Path, expected_hash: str, root: Path, git_tops: tuple[Path, ...]
+        path: Path, expected_hash: str, expected_size: int, root: Path, git_tops: tuple[Path, ...]
     ) -> bytes:
-        return read_backup(path.with_name(path.name.lower()), expected_hash, root, git_tops)
+        return read_backup(
+            path.with_name(path.name.lower()), expected_hash, expected_size, root, git_tops
+        )
 
     def fail_mark(*_args: object, **_kwargs: object) -> None:
         raise OSError("failed to record status")
@@ -1682,6 +1782,78 @@ def test_replace_refuses_changed_contents_in_its_temporary_file(
         ]
         assert tree(root) == {"edit.py": b"updated"}
     assert json.loads(saved.path.read_text(encoding="utf-8"))["status"] == "ready"
+
+
+@pytest.mark.parametrize("phase", ["edit", "restore_replaced"])
+@pytest.mark.parametrize("change", ["mtime", "size"])
+def test_replace_checks_temporary_immediately_before_replace(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    phase: str,
+    change: str,
+) -> None:
+    root = tmp_path / "root"
+    write(root, "edit.py", b"original")
+    saved = save(
+        root,
+        edits=[{"path": "edit.py", "new_content": "updated"}],
+        base_hashes=base_hashes(root, "edit.py"),
+    )
+    recheck_parent = FileOps.recheck_parent
+    rollback_started = False
+    injected = False
+
+    def change_temporary(ops: FileOps, parent_fd: int, path: str) -> None:
+        nonlocal injected
+        # Reserving the temporary file also checks the parent, before the file exists.
+        temporaries = list(root.glob(".edit.py.sem-refactor-*.tmp"))
+        if (
+            path == "edit.py"
+            and temporaries
+            and not injected
+            and rollback_started == (phase == "restore_replaced")
+        ):
+            (temporary,) = temporaries
+            before = temporary.stat()
+            if change == "mtime":
+                temporary.write_bytes(b"x" * before.st_size)
+                os.utime(temporary, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
+            else:
+                temporary.write_bytes(b"x" * (before.st_size + 1))
+                os.utime(temporary, ns=(before.st_atime_ns, before.st_mtime_ns))
+            after = temporary.stat()
+            assert os.path.samestat(before, after)
+            assert (before.st_size == after.st_size) == (change == "mtime")
+            assert (before.st_mtime_ns == after.st_mtime_ns) == (change == "size")
+            injected = True
+        recheck_parent(ops, parent_fd, path)
+
+    def fail_mark(*_args: object, **_kwargs: object) -> None:
+        nonlocal rollback_started
+        assert (root / "edit.py").read_bytes() == b"updated"
+        rollback_started = True
+        raise OSError("failed to record status")
+
+    monkeypatch.setattr(FileOps, "recheck_parent", change_temporary)
+    if phase == "restore_replaced":
+        monkeypatch.setattr(state, "mark_applied", fail_mark)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+
+    assert injected
+    assert not list(root.glob(".edit.py.sem-refactor-*.tmp"))
+    if phase == "edit":
+        assert tree(root) == {"edit.py": b"original"}
+        assert status == 3, envelope
+        assert error_code(envelope) == "PATH_OUTSIDE_ROOT"
+        assert details(envelope) == {"path": "edit.py", "reason": "changed_during_apply"}
+    else:
+        assert tree(root) == {"edit.py": b"updated"}
+        assert status == 6, envelope
+        assert error_code(envelope) == "APPLY_FAILED_PARTIAL"
+        assert details(envelope)["unrestored"] == [
+            {"path": "edit.py", "reason": "changed_during_apply"}
+        ]
 
 
 @pytest.mark.parametrize("phase", ["apply", "rollback"])

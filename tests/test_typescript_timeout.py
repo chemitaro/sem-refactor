@@ -1,8 +1,11 @@
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import time
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -101,3 +104,108 @@ def test_cli_owns_backend_timeout(
     with pytest.raises(ProcessLookupError):
         os.kill(observation["pid"], 0)
     assert not list((Path(env["SEM_REFACTOR_STATE_DIR"]) / "plans").glob("*"))
+
+
+def cli_rename_command(root: Path, timeout: int) -> list[str]:
+    return [
+        sys.executable,
+        "-I",
+        "-B",
+        "-m",
+        "sem_refactor",
+        "rename-symbol",
+        "--root",
+        str(root),
+        "--language",
+        "typescript",
+        "--file",
+        "a.ts",
+        "--symbol",
+        "f",
+        "--to",
+        "g",
+        "--timeout",
+        str(timeout),
+        "--json",
+    ]
+
+
+def test_cli_timeout_cleans_typescript_temporary_directories(
+    node_fixture: str, unresponsive_project: tuple[Path, dict[str, str]]
+) -> None:
+    root, env = unresponsive_project
+    selected_node = shutil.which("node", path=env["PATH"])
+    assert selected_node == node_fixture
+    external_tmp = Path(env["TMPDIR"])
+    work_root = Path(env["SEM_REFACTOR_STATE_DIR"]) / "tmp"
+    result = subprocess.run(
+        cli_rename_command(root, 2),
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+    assert result.returncode == 4
+    assert json.loads(result.stdout)["error"]["code"] == "BACKEND_TIMEOUT"
+    tsserver_started = Path(env["SEM_REFACTOR_TEST_PIDFILE"]).is_file()
+    assert tsserver_started
+    external_tmp_empty = not any(external_tmp.iterdir())
+    work_root_empty = not any(work_root.iterdir())
+    assert external_tmp_empty
+    assert work_root_empty
+
+
+def test_killing_cli_keeps_typescript_temporary_directories_out_of_external_tmp(
+    node_fixture: str, unresponsive_project: tuple[Path, dict[str, str]]
+) -> None:
+    root, env = unresponsive_project
+    selected_node = shutil.which("node", path=env["PATH"])
+    assert selected_node == node_fixture
+    external_tmp = Path(env["TMPDIR"])
+    work_root = Path(env["SEM_REFACTOR_STATE_DIR"]) / "tmp"
+    pidfile = Path(env["SEM_REFACTOR_TEST_PIDFILE"])
+
+    with subprocess.Popen(
+        cli_rename_command(root, 15),
+        cwd=root,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    ) as cli:
+        backend_group: int | None = None
+        in_state = False
+        try:
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                if backend_group is None:
+                    with suppress(FileNotFoundError, json.JSONDecodeError, ProcessLookupError):
+                        pid = json.loads(pidfile.read_bytes())["pid"]
+                        group = os.getpgid(pid)
+                        assert group != os.getpgrp()
+                        backend_group = group
+                in_state = any(work_root.glob("*/sem-refactor-ts-*"))
+                in_external_tmp = any(external_tmp.glob("sem-refactor-ts-*"))
+                if backend_group is not None and (in_state or in_external_tmp):
+                    break
+                assert cli.poll() is None, "CLI exited before starting tsserver"
+                time.sleep(0.025)
+
+            assert backend_group is not None
+            assert in_state
+            cli.kill()
+            assert cli.wait(timeout=5) == -signal.SIGKILL
+            in_external_tmp = any(external_tmp.glob("sem-refactor-ts-*"))
+            assert not in_external_tmp
+        finally:
+            if backend_group is not None:
+                if cli.poll() is None:
+                    cli.kill()
+                with suppress(ProcessLookupError):
+                    os.killpg(backend_group, signal.SIGKILL)
+            cli.communicate(timeout=20)
+            if work_root.is_dir():
+                shutil.rmtree(work_root)
+            for temporary in external_tmp.glob("sem-refactor-ts-*"):
+                shutil.rmtree(temporary)

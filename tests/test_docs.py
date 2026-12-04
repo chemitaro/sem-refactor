@@ -146,6 +146,29 @@ def test_readme_agent_skill_explains_how_to_preserve_an_existing_installation() 
     assert "ln -sfn" in section
 
 
+def _section(text: str, heading: str) -> str:
+    _, found, tail = text.partition(f"\n{heading}\n")
+    assert found, heading
+    return tail.partition("\n## ")[0]
+
+
+@pytest.mark.parametrize(
+    ("path", "heading"),
+    [
+        ("README.md", "## Troubleshooting"),
+        ("skills/semantic-refactoring/SKILL.md", "## Reading errors"),
+    ],
+)
+def test_docs_explain_backup_corrupt(path: str, heading: str) -> None:
+    section = _section((ROOT / path).read_text(encoding="utf-8"), heading)
+    rows = [
+        line for line in section.splitlines() if line.startswith("|") and "`BACKUP_CORRUPT`" in line
+    ]
+    assert len(rows) == 1
+    for word in ("backup_dir", "unrestored", "git status"):
+        assert word in rows[0]
+
+
 def test_docs_have_no_machine_specific_paths() -> None:
     paths = [ROOT / "README.md", ROOT / "docs/reference.md"]
     paths.extend((ROOT / "skills/semantic-refactoring").rglob("*"))

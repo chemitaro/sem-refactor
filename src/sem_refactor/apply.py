@@ -42,6 +42,7 @@ class BackupFile:
     path: Path
     mode: int
     hash: str
+    size: int
 
 
 @dataclass(frozen=True)
@@ -113,9 +114,10 @@ def _backup(ops: FileOps, loaded: state.LoadedPlan, gate: InterruptGate) -> Back
             candidate = parent / (timestamp + "-" + secrets.token_hex(4))
             try:
                 with defer_interrupt():
-                    state.make_state_directory(candidate, ops.root, ops.git_tops, exist_ok=False)
+                    attempt_identity = state.make_owned_state_directory(
+                        candidate, ops.root, ops.git_tops
+                    )
                     attempt = candidate
-                    attempt_identity = state.state_directory_identity(attempt)
             except FileExistsError:
                 continue
             break
@@ -136,7 +138,7 @@ def _backup(ops: FileOps, loaded: state.LoadedPlan, gate: InterruptGate) -> Back
             content, mode = file
             destination = files_dir / str(index)
             _write_backup(ops, destination, content)
-            files[path] = BackupFile(destination, mode, expected_hash)
+            files[path] = BackupFile(destination, mode, expected_hash, len(content))
 
         manifest = {
             "files": [
@@ -144,6 +146,7 @@ def _backup(ops: FileOps, loaded: state.LoadedPlan, gate: InterruptGate) -> Back
                     "path": path,
                     "mode": file.mode,
                     "sha256": file.hash,
+                    "size": file.size,
                     "file": file.path.relative_to(attempt).as_posix(),
                 }
                 for path, file in files.items()
@@ -180,7 +183,9 @@ def _write_backup(ops: FileOps, path: Path, content: bytes) -> None:
         raise state.state_unwritable(path, exc) from exc
 
 
-def _read_backup(path: Path, expected_hash: str, root: Path, git_tops: tuple[Path, ...]) -> bytes:
+def _read_backup(
+    path: Path, expected_hash: str, expected_size: int, root: Path, git_tops: tuple[Path, ...]
+) -> bytes:
     try:
         state.check_state_dir(path, root, git_tops)
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -188,11 +193,20 @@ def _read_backup(path: Path, expected_hash: str, root: Path, git_tops: tuple[Pat
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 reason = "not_regular"
             else:
-                with os.fdopen(fd, "rb", closefd=False) as stream:
-                    content = stream.read()
-                if hash_bytes(content) == expected_hash:
-                    return content
-                reason = "hash_mismatch"
+                buffered = bytearray()
+                limit = expected_size + 1
+                while len(buffered) < limit:
+                    chunk = os.read(fd, min(64 * 1024, limit - len(buffered)))
+                    if not chunk:
+                        break
+                    buffered.extend(chunk)
+                if len(buffered) != expected_size:
+                    reason = "size_mismatch"
+                else:
+                    content = bytes(buffered)
+                    if hash_bytes(content) == expected_hash:
+                        return content
+                    reason = "hash_mismatch"
         finally:
             os.close(fd)
     except (OSError, SemRefactorError):
@@ -322,7 +336,9 @@ class Transaction:
     def read_backup(self, path: str) -> bytes:
         backup = self.backup.files[path]
         try:
-            return _read_backup(backup.path, backup.hash, self.ops.root, self.ops.git_tops)
+            return _read_backup(
+                backup.path, backup.hash, backup.size, self.ops.root, self.ops.git_tops
+            )
         except SemRefactorError as exc:
             if exc.code == "BACKUP_CORRUPT":
                 exc.details["path"] = path

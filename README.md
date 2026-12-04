@@ -348,6 +348,7 @@ ran, so read the individual diagnostics as well.
 | `STATE_DIR_INSIDE_TARGET` | Set `SEM_REFACTOR_STATE_DIR` to a directory outside the target and its Git worktree. |
 | `BACKEND_TIMEOUT` | Check the target and retry with a larger `--timeout` if the CLI deadline is too short. |
 | `APPLY_FAILED_PARTIAL` | Stop, inspect `error.details` and `git status`, and recover the affected files before retrying. |
+| `BACKUP_CORRUPT` | A backup needed for rollback could not be read or verified, so rollback stopped without writing more. Stop, inspect `error.details.backup_dir`, `error.details.unrestored`, and `git status`, restore the unrestored files by hand (for example with Git), then preview again. Do not retry the apply. |
 
 See the [error code table](docs/reference.md#error-codes) for the full list.
 

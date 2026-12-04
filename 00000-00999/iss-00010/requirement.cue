@@ -27,7 +27,7 @@ includes: [
 	"バックエンドの move-symbol（要求の検証、シンボルの解決、移動先の同名の確かめ、Rope の `MoveGlobal` による計算、ChangePlan への変換）",
 	"トップレベルのクラス・関数（`async def` を含む）・変数（1つの名前への代入）の、既存のモジュールと新しいモジュール（`creates`）への移動",
 	"利用側の、名前でシンボルを import する文（相対、別名、関数の中、`__init__.py` の再エクスポート）の、影の上の前処理による書き換え（統括の判断、2026-12-04）",
-	"Rope が書き換えなかった参照・import、循環 import、移動先の名前の衝突、移動元から消えて外から使われている import を、移動の後の事後の検査で見つけて止めること",
+	"Rope が書き換えなかった参照・import、循環 import、移動先の名前の衝突、Rope が消して外から使われている import を、移動の後の事後の検査で見つけて止めること",
 	"move-symbol の `leftover_patterns`（旧の修飾名）",
 	"Python の fixture（`tests/fixtures/python/`）と、統合核の CLI からの通しのテスト、README の開発の節の追記",
 ]
@@ -112,7 +112,7 @@ failures: {
 		title: "移動先のトップレベルに同名のものがあるときは、計算せずに止まる（`DESTINATION_EXISTS`。epic-00003 F-02）"
 		text: """
 			移動先のモジュールがあり、そのトップレベル（F-01 と同じ集め方）に `symbol` を束縛する文があれば `DESTINATION_EXISTS`（`details` に `path`（`to`）、`symbol`、`line`）。
-			ただし、移動元のモジュールから同じシンボルを同じ名前で import する文（`from <移動元> import <symbol>`。相対を含み、`as` がないか `as <symbol>`）は数えない（R-02）。
+			ただし、移動元のモジュールから同じシンボルを同じ名前で import する文（`from <移動元> import <symbol>`。相対を含み、`as` がないか `as <symbol>`）で、モジュールの本体の直下にあるものは数えない（R-02。相対のものは前処理が絶対の書き方に変え、Rope がそれを消す。design.cue D-05）。関数の中などにあるものは数えないが、移動の後に残れば F-04 の `import_not_rewritten` で止まる。
 			"""
 	}
 	"F-03": {
@@ -120,7 +120,7 @@ failures: {
 		text: """
 			`INVALID_REQUEST`: `args` の鍵が `{from, symbol, to}` でない・値が空か文字列でない（`details.field` は `args`）、`symbol` が識別子でない（ドットを含む、キーワード。`details.field` は `symbol`）、
 			`from` がない（`details.reason` は `source_not_found`）、`to` が `from` と同じ（`same_path`）、`to` が `.py` で終わらない、または source folder からの各部分がモジュール名でない（`details.field` は `to`、`details.reason` は `not_a_module_path`）。
-			`UNSUPPORTED_TARGET`（`details.reason` で区別し、`details.path` を入れる）: `from` または既存の `to` がシンボリックリンクか通常のファイルでないか `.py` でない（`not_a_module`）、
+			`UNSUPPORTED_TARGET`（`details.reason` で区別し、`details.path` を入れる）: `from` がシンボリックリンクか通常のファイルでないか `.py` でない、または既存の `to` がシンボリックリンクか通常のファイルでない（`not_a_module`。`.py` でない `to` は存在を見る前に `INVALID_REQUEST` の `not_a_module_path`）、
 			`from` または `to` の名前が `__init__.py`（`init_module`）、`from` または既存の `to` が写す集合に入らない（`not_in_listing`）、どの source folder にも入らない（`outside_source_folders`）、
 			`to` がなく、その親のディレクトリがない（`destination_parent_missing`）、移動元・移動先の親が source folder から `__init__.py` の連なりの中にない（`source_not_in_package`、`destination_not_in_package`）、
 			それを含む source folder のディレクトリそのものに `__init__.py` がある（`source_folder_is_package`）、
@@ -138,7 +138,7 @@ failures: {
 			- 移動元から定義が消えていない、または移動先にトップレベルの定義が1つでない（`move_incomplete`）。
 			- 移動元と移動先が、互いにトップレベルで import しあう（`circular_import`。`if TYPE_CHECKING:` の中を除く。移動の前からそうだったものは止めない）。
 			- 移動先のトップレベルで、移動の前は1回だけ（または0回）束縛していた名前を、2回以上束縛する（`destination_name_collision`）。
-			- 移動元のトップレベルの import が消え、その名前を、ほかのファイルが移動元から名前で import しているか、移動元に束縛した名前を通して参照している（`source_import_removed`）。
+			- Rope が消したトップレベルの import（移動元と利用側のファイル。Rope は移動元のすべての未使用の import と、利用側の移動元からの未使用の import を消す）の名前を、ほかのファイルがそのファイルのモジュールから名前で import しているか、そのモジュールに束縛した名前を通して参照している（`import_removed_in_use`）。
 			これは計算の誤りではなく、この Issue で扱わない書き換えなので `UNSUPPORTED_TARGET` とし、`ENGINE_ERROR` にしない。
 			"""
 	}
@@ -167,6 +167,6 @@ decisions: [
 	"移動先がすでにある・ないは、パスの `lstat` で決める（epic-00002 D-02 の「存在」の規則の、ファイルの有無の部分）。ある移動先は写す集合の通常の `.py` であること。大文字・小文字だけ違う既存のファイルは、写す集合に同じ綴りのパスがないので `not_in_listing` で止まる（タスク担当、2026-12-04）",
 	"移動先の新しいディレクトリは作らない。iss-00009 の `__init__.py` の作成の規則を、シンボルの移動に持ち込まないため（タスク担当、2026-12-04）",
 	"循環 import は止める。互いにトップレベルで `from ... import` しあうと、どちらから import しても途中の初期化のモジュールから名前を取れず `ImportError` になるため（タスク担当が Rope 1.16 の出力で確かめた、2026-12-04）",
-	"移動元の使われていない import を Rope が消すことは受け入れ、外から使われているもの（再エクスポート）は F-04 で止め、それ以外は `IMPORT_REMOVED` の警告で示す（副作用のための import の消失を利用者がプレビューで見られるように。タスク担当、2026-12-04）",
+	"Rope が移動元と利用側の使われていない import を消すことは受け入れ、外から使われているもの（再エクスポート）は F-04 で止め、移動の結果として当然消えるもの（移動元のモジュールそのものの import、移したシンボルの import、移したシンボルだけが使っていた import）以外は `IMPORT_REMOVED` の警告で示す（副作用のための import の消失を利用者がプレビューで見られるように。タスク担当、2026-12-04。仕様レビュー round 1 の P2 を受けて利用側にも広げた）",
 	"move-symbol の `symbol` は、トップレベルの名前1つだけ。クラスのメンバーの移動は Rope の `MoveMethod` の別の意味になり、epic-00003 R-04 の範囲（トップレベル）の外（タスク担当、2026-12-04）",
 ]

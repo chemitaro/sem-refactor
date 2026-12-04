@@ -57,7 +57,7 @@ design: {
 			   `ClassDef`、`FunctionDef`、`AsyncFunctionDef` は可。`Assign` は対象がちょうど1つの `Name`、`AnnAssign` は対象が `Name` で値があるときだけ可。それ以外 → `unsupported_assignment`。
 			   移動元のどこかの `ast.Global` の名前に `symbol` がある → `global_statement`。
 			   移動元のトップレベルの `__all__` への代入（`Assign`・`AnnAssign` の値、`AugAssign` の `+=` の値）がリスト・タプルで、その文字列の要素に `symbol` がある → `listed_in_all`。
-			7. 移動先の同名（F-02）: `to` があれば内容を `ast.parse`（誤りは `UNSUPPORTED_SYNTAX`）。トップレベルの束縛のうち名前が `symbol` のものから、`ImportFrom` で、`_from_module`（`to` の場所で解決）が移動元のモジュール名 S と同じで、その別名の `name` が `symbol`、`asname` が `None` か `symbol` のものを除き、残れば `DESTINATION_EXISTS`（`path` は `to`、`symbol`、`line` は最初の件）。
+			7. 移動先の同名（F-02）: `to` があれば内容を `ast.parse`（誤りは `UNSUPPORTED_SYNTAX`）。トップレベルの束縛のうち名前が `symbol` のものから、`module.body` の直下の `ImportFrom` で、`_from_module`（`to` の場所で解決）が移動元のモジュール名 S と同じで、その別名の `name` が `symbol`、`asname` が `None` か `symbol` のものを除き、残れば `DESTINATION_EXISTS`（`path` は `to`、`symbol`、`line` は最初の件）。
 
 			影の上（`build_plan` の操作の関数の中。Rope を開く前）で確かめる:
 			8. `from`、ある `to` が影にない → `UNSUPPORTED_TARGET`（`not_in_listing`）。
@@ -108,6 +108,8 @@ design: {
 			    元の書き方のモジュールは `"." * level + (module or "")`。別名の列は `, ` でつなぎ、括弧を使わない1行にする。
 			  - 次の形は書き換えずに `UNSUPPORTED_TARGET`（`import_not_rewritable`、`path`、`line`）: 2文にする文で、最初の行の文の前に空白以外がある（`;` の後ろなど）、または最後の行の文の後に空白とコメント以外がある。文の範囲の中にコメントの字句がある（括弧の中のコメントを失わないため）。
 			  - 1つのファイルの複数の文は、後ろの文から置き換える。
+			- 移動先（`to`）がすでにあるとき: その `module.body` の直下の、相対（level 1 以上）で `_from_module` が S の `ImportFrom` で、別名に `name` が `symbol`（`asname` が `None` か `symbol`）を含むものは、モジュールの部分だけを S（絶対、level 0）に書き換える（名前の列は変えない。範囲の置き換えと `import_not_rewritable` の規則は上と同じ）。
+			  Rope の `MoveGlobal` は、移動先の、移動元からの未使用の import を、モジュールの名前が S と一致する文だけ消すため（相対の文は `module_name` が `models` のように一致せず残る。仕様レビュー round 1 の P2 で確かめた）。関数の中などのものは書き換えず、残れば D-06 の `import_not_rewritten` で止まる。
 			- 前処理の後、書き換えた文は D の `symbol` を指す（移動の前の影では D にまだ定義がないが、Rope の `MoveGlobal` はその文を旧のシンボルの出現と見なさず、触らない。タスク担当が Rope 1.16 で確かめた）。
 			"""
 		satisfies: ["R-02", "R-04", "F-03"]
@@ -115,7 +117,7 @@ design: {
 	"D-06": {
 		title: "事後の検査と警告（`movesymbol.py`）"
 		text: """
-			Rope を使わず、`ast` だけで行う（requirement F-04）。入力は、元の各 Python のファイルの相対パスと内容（D-04 の手順4a の記録）、最終の各 Python のファイルの相対パスと内容（影。新しいモジュールを含む）、S、D、`symbol`、`from`、`to`、source folders。
+			Rope を使わず、`ast` だけで行う（requirement F-04）。入力は、元の各 Python のファイルの相対パスと内容（D-04 の手順4a の記録）、前処理の後で Rope の計算の前の各 Python のファイルの内容（「Rope の前」）、最終の各 Python のファイルの相対パスと内容（影。新しいモジュールを含む）、S、D、`symbol`、`from`、`to`、source folders。
 			ファイルは移動しないので、元と最終は同じ相対パスで対応する。構文の誤りの最終のファイルは、この検査では飛ばす。
 
 			- 名前の束縛の集め方（ファイルごと、すべての階層）: `import S`（別名なし）は名前の列 `S` そのもの（ドットつき）、`import S as x` は `x`、`from P import m [as y]` で `P + "." + m` が S のものは `y` か `m`（相対の `P` は `_from_module` で解決）。これらを「S に束縛した名前」とする。
@@ -125,10 +127,13 @@ design: {
 			- `circular_import`: 「A が B をトップレベルで import する」を、A の `module.body` から関数・クラスの本体と `if TYPE_CHECKING:`・`if typing.TYPE_CHECKING:` の本体を除いて集めた `Import`・`ImportFrom` に、B（`import B`、`import B as x`、`from B import ...`、`from <B の親> import <B の最後の部分>`。相対は解決して）を指すものがある、とする。
 			  最終の移動元が D を、最終の移動先が S を、ともにトップレベルで import し、かつ元の内容でそうでなかった（移動先が新しいときは元を空とする）なら止める。`line` は移動先の側の文。
 			- `destination_name_collision`: 最終の移動先のトップレベルの束縛の名前ごとの数が2以上で、元の移動先での数が1以下のもの。`line` は2つ目の束縛。
-			- `source_import_removed`: 元の移動元のトップレベルの import の束縛の名前のうち、最終の移動元のトップレベルにない名前 N について、移動元・移動先以外の最終のファイルに、S から N を名前で import する文（解決したモジュールが S、別名の `name` が N）か、S に束縛した名前を通した `<名前>.N` の参照があるもの。`path` は参照したファイル。
+			- `import_removed_in_use`: 移動先を除く各ファイル F（モジュール名 M_F）について、Rope の前の内容のトップレベル（`module.body` から関数・クラスの本体を除いた階層）の import の束縛の名前のうち、最終の内容のトップレベルの束縛にない名前 N を「消えた名前」とする。
+			  F 以外の最終のファイルに、M_F から N を名前で import する文（すべての階層。解決したモジュールが M_F、別名の `name` が N）か、M_F に束縛した名前を通した `<名前>.N` の参照があれば止める。`path` は参照したファイル。
+			  M_F に束縛した名前の集め方は、上の「S に束縛した名前」の S を M_F に置き換えたもの。
 			- 最初に見つかった1件（上の順の理由ごとに、ファイルの相対パスの順、行の順）を `details` の `reason`、`path`、`line` に入れ、ほかの件数（すべての理由の合計から1を引いた数）を `details.count` に入れる。
-			- 警告 `IMPORT_REMOVED`: `source_import_removed` で止めなかった、消えた名前 N のうち、元の移動元で移動するシンボルの定義の文の中（`ast.walk` の `Name` の `id`、`Attribute` の連なりの先頭）で使われていなかったもの（＝移動元で、もともと使われていなかった import）について、
-			  `{"code": "IMPORT_REMOVED", "message": "Rope removed an unused import of <N> from <from>", "path": <from>, "line": <元の行>}` を、元の行の順に足す。
+			- 警告 `IMPORT_REMOVED`: `import_removed_in_use` で止めなかった消えた名前 N（ファイル F）のうち、次の当然消えるものを除いたものについて、
+			  `{"code": "IMPORT_REMOVED", "message": "Rope removed the unused import of <N> from <F>", "path": <F>}` を、F の相対パスの順、N の名前の順に足す（行は、前処理の前後で変わりうるので入れない）。
+			  除くもの: S そのものを束縛する import（`import S`、`import S as x`、`from <S の親> import <S の最後の部分>`。`import S` が束縛する先頭の名前を含む）、`symbol` を名前で import する文、F が移動元のとき、元の移動元で移すシンボルの定義の文の中で使われていた名前（`ast.walk` の `Name` の `id`、`Attribute` の連なりの先頭）。
 			"""
 		satisfies: ["F-04", "R-02", "R-04"]
 	}
@@ -145,13 +150,13 @@ design: {
 		text: """
 			- `tests/fixtures/python/move_symbol/` に、iss-00009 と同じ形（対象の木、`pyproject.toml`、`.gitignore`、`venv_template`）の fixture を1つ置き、場合ごとの期待の木を `expected_<場合>/`（`apply` の後の対象の木のうち `.git/` と `.venv/` を除くすべてのファイル）に置く。
 			- 対象の木（`src/` レイアウト、`src/pkg/` は通常のパッケージ）:
-			  - `src/pkg/models.py`（移動元）: クラス `Widget`（移動元の別の関数と定数を使い、装飾子とコメントを持つ）、関数 `build`、変数 `LIMIT = 10`（注釈つきでもよい）、`Widget` を使い続ける関数、使われていない import 1つ（`IMPORT_REMOVED` の確かめ）、外部 `.venv` の依存の import。
+			  - `src/pkg/models.py`（移動元）: クラス `Widget`（装飾子とコメントを持ち、移動元が import している別のモジュール `src/pkg/base.py` の名前と外部 `.venv` の依存を使う。移動元自身の関数・定数は使わない）、関数 `build`（`Widget` を使う。移動元に残れば移動元が移動先から `Widget` を import する）、変数 `LIMIT = 10`（注釈つきでもよい）、使われていない import 1つ（`IMPORT_REMOVED` の確かめ）。
 			  - `src/pkg/__init__.py`: 相対の再エクスポート `from .models import Widget`。`src/pkg/api.py`: 絶対の再エクスポート `from pkg.models import Widget`（と `__all__`）。
 			  - 利用側: 絶対の名前の import、相対の名前の import、別名、関数の中の import、複数の名前の文、`import pkg.models` の属性参照、`from pkg import models` の属性参照、`import pkg.models as m` の属性参照、`from pkg import Widget`（再エクスポートの利用）。
 			  - `src/pkg/helpers.py`（既存の移動先）: ほかの定義を持つモジュール。
 			  - `mock.patch("pkg.models.Widget")` を含むテストのようなモジュール（ファイル名に `test_` を付けない）。
 			- 場合（それぞれ別の一時のリポジトリで実行）: `class_existing`（`Widget` → `src/pkg/helpers.py`）、`class_new`（`Widget` → `src/pkg/widgets.py`）、`function_new`（`build` → `src/pkg/builders.py`）、`variable_existing`（`LIMIT` → `src/pkg/helpers.py`）、`variable_new`（`LIMIT` → `src/pkg/settings.py`）。
-			  循環 import にならないよう、移動するシンボルが移動元の名前を使う場合は、移動元がその後そのシンボルを使わない形にするか、使う名前を別のモジュールに置く（fixture の設計は実装の裁量。どの場合も F-04 で止まらず通ること）。
+			  これで、どの場合も移動先は移動元を import せず（`Widget` が使う名前は `base.py` から入る）、循環 import にならない。細部（名前、行の並び）は実装の裁量で、どの場合も F-04 で止まらず通ること。
 			- 通しのテストは iss-00009 の `test_python_integration.py` の形（一時の Git リポジトリ、`SEM_REFACTOR_STATE_DIR`、統合核の `cli.main`、偽のバックエンドを使わない）で、
 			  プレビューの前後で対象の木が同じこと、`apply` の後に `.git/`・`.venv/` を除く対象の木が期待の木とパスとバイト列で一致すること、
 			  `git status --porcelain --ignored` が意図した変更（編集、作成）と `.venv/` だけであること、要約の警告（`LEFTOVER_REFERENCE`、`IMPORT_REMOVED`）を確かめる。
@@ -166,7 +171,7 @@ compatibility: "契約（`sem-refactor.backend/v1`、`sem-refactor.changeplan/v1
 
 risks: [
 	"Rope の `MoveGlobal` は、移動先に移したシンボルを import の直後に空行2つで入れ、後ろのコードとの空行を詰め、移動元の空行を残すことがある。fixture の期待の木で固定し、利用者はプレビューで確かめる",
-	"Rope は移動元のモジュールの、使われていない import をすべて消す。副作用のための import の消失は `IMPORT_REMOVED` の警告で示し、外から使われているものは止める",
+	"Rope は移動元のモジュールの使われていない import をすべてと、利用側の移動元からの使われていない import を消す。副作用のための import の消失は `IMPORT_REMOVED` の警告で示し、外から使われているものは止める",
 	"Rope が利用側に `from D import <symbol>` を足すとき、そのファイルに同じ名前の別のものがあると隠す。移動先の衝突（F-02、`destination_name_collision`）は止めるが、利用側の衝突は確かめない（Phase 2 の提案）",
 	"`if`・`try` の中の条件つきの import の文も前処理で書き換えるので、`try: from pkg.a import Foo except ImportError:` の代わりの経路も移動先を指す。意図した書き換えとみなす",
 	"文字列の中の参照（`importlib`、`mock.patch`、`__all__` の文字列、`getattr`）は書き換えず、`leftover_patterns` の警告で示すだけ（`__all__` の素の名前は修飾名を含まないので警告に出ない。移動元の `__all__` は F-03 で止める）",

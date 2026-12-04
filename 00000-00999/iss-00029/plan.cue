@@ -8,9 +8,9 @@ goal: "TypeScript のバックエンドの3つの弱い点（残る参照の黙�
 // 開始のコミットは main の 20faa5c（ブランチ chemitaro/iss-00029）。Node.js 20 以上を PATH の先頭に置いて実行する（機械のパスはコミットしない）。
 // 統合核から CLI を子プロセスで起動する新しいテストは、iss-00015 の e2e と同じく、許可した環境変数だけを渡し、出力に環境変数の値を出さない。対象と状態ディレクトリ（SEM_REFACTOR_STATE_DIR）は一時ディレクトリの中に作る。
 steps: {
-	"S-01": {title: "要求ごとの時間（D-03、D-06 の応答しない偽の tsserver）: backend.py が SEM_REFACTOR_BACKEND_TIMEOUT_MS を渡す、TS の締め切りの部品と TsServer の要求ごとの時間、engineEnvironment で除く。確かめ: T-01、T-02、T-03。完了: test_commands が通り、backend.mjs がビルドと一致する。区切りのレビューなし", realizes: ["R-03", "F-02"], status: "todo", session: "impl"}
-	"S-02": {title: "バンドルの指定子の検査（D-04）: vitest の構文木の収集の部品とテスト。確かめ: T-04。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-02"], status: "todo", after: ["S-01"], session: "impl"}
-	"S-03": {title: "残る参照の検出（D-01、D-02、D-06 の barrel の fixture と診断を拒む mode）と、誤り・警告の表と文書（D-05）: movesymbol.ts、検証の部品、tsserver.ts の要求の型、errors.py と backend.py の HINTS、docs/reference.md、README の既知の制限。確かめ: T-05、T-06、T-07、T-08。完了: test_commands が通り、すべての受け入れの条件にテストがある。区切りのレビューなし", realizes: ["R-01", "R-04", "F-01", "F-02", "F-03"], status: "todo", after: ["S-02"], session: "impl"}
+	"S-01": {title: "要求ごとの時間（D-03、D-06 の応答しない偽の tsserver）: backend.py が SEM_REFACTOR_BACKEND_TIMEOUT_MS を渡す、TS の締め切りの部品と TsServer の要求ごとの時間、engineEnvironment で除く。確かめ: T-01、T-02、T-03。完了: test_commands が通り、backend.mjs がビルドと一致する。区切りのレビューなし", realizes: ["R-03", "F-02"], status: "done", session: "impl"}
+	"S-02": {title: "バンドルの指定子の検査（D-04）: vitest の構文木の収集の部品とテスト。確かめ: T-04。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-02"], status: "done", after: ["S-01"], session: "impl"}
+	"S-03": {title: "残る参照の検出（D-01、D-02、D-06 の barrel の fixture と診断を拒む mode）と、誤り・警告の表と文書（D-05）: movesymbol.ts、検証の部品、tsserver.ts の要求の型、errors.py と backend.py の HINTS、docs/reference.md、README の既知の制限。確かめ: T-05、T-06、T-07、T-08。完了: test_commands が通り、すべての受け入れの条件にテストがある。区切りのレビューなし", realizes: ["R-01", "R-04", "F-01", "F-02", "F-03"], status: "done", after: ["S-02"], session: "impl"}
 }
 
 tests: {

@@ -30,7 +30,9 @@ _BACKEND_OPTIONS = {
 }
 
 
-def backend_options(language: str, values: Mapping[str, object]) -> dict[str, object]:
+def backend_options(
+    language: str, values: Mapping[str, object], *, filter_other_languages: bool = False
+) -> dict[str, object]:
     selected: dict[str, object] = {}
     for name, (owner, flag) in _BACKEND_OPTIONS.items():
         value = values.get(name)
@@ -38,7 +40,7 @@ def backend_options(language: str, values: Mapping[str, object]) -> dict[str, ob
             continue
         if owner == language:
             selected[name] = value
-        else:
+        elif not filter_other_languages:
             raise SemRefactorError(
                 "INVALID_ARGUMENT",
                 f"{flag} is not available for {language}",

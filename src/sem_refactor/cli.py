@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from typing import NoReturn, cast
 
 from .apply import apply_plan
+from .doctor import doctor
 from .errors import SemRefactorError
 from .preview import preview
 
@@ -44,7 +45,7 @@ def _add_backend_arguments(parser: argparse.ArgumentParser) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    command = args[0] if args and args[0] in ("apply", *_PREVIEW_ARGUMENTS) else None
+    command = args[0] if args and args[0] in ("apply", "doctor", *_PREVIEW_ARGUMENTS) else None
     result: object = None
     error: SemRefactorError | None = None
     try:
@@ -54,6 +55,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         apply.add_argument("--root", required=True)
         apply.add_argument("--plan", required=True)
         apply.add_argument("--json", action="store_true")
+        _add_backend_arguments(
+            commands.add_parser("doctor", help="Check the target and backends", allow_abbrev=False)
+        )
         for operation, arguments in _PREVIEW_ARGUMENTS.items():
             subparser = commands.add_parser(operation, allow_abbrev=False)
             _add_backend_arguments(subparser)
@@ -61,24 +65,33 @@ def main(argv: Sequence[str] | None = None) -> int:
                 subparser.add_argument(flag, dest=name, required=True)
         namespace = parser.parse_args(args)
         root = cast(str, namespace.root)
-        if command is None or command == "apply":
+        operation = cast(str, namespace.command)
+        if operation == "apply":
             result = apply_plan(root, cast(str, namespace.plan))
         else:
-            result = preview(
-                operation=command,
-                root=root,
-                args_raw={
-                    name: cast(str, getattr(namespace, name))
-                    for name in _PREVIEW_ARGUMENTS[command].values()
-                },
-                language_explicit=cast(str | None, namespace.language),
-                options_raw={
-                    "source_roots": namespace.source_roots,
-                    "python_venv": namespace.python_venv,
-                    "tsconfigs": namespace.tsconfigs,
-                },
-                timeout=cast(float, namespace.timeout),
-            )
+            language = cast(str | None, namespace.language)
+            options = {
+                "source_roots": namespace.source_roots,
+                "python_venv": namespace.python_venv,
+                "tsconfigs": namespace.tsconfigs,
+            }
+            timeout = cast(float, namespace.timeout)
+            if operation == "doctor":
+                result = doctor(
+                    root=root, language_explicit=language, options_raw=options, timeout=timeout
+                )
+            else:
+                result = preview(
+                    operation=operation,
+                    root=root,
+                    args_raw={
+                        name: cast(str, getattr(namespace, name))
+                        for name in _PREVIEW_ARGUMENTS[operation].values()
+                    },
+                    language_explicit=language,
+                    options_raw=options,
+                    timeout=timeout,
+                )
     except SystemExit as exc:
         if exc.code == 0:
             return 0

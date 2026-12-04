@@ -25,7 +25,19 @@ from sem_refactor import cli
                 ["--language", "ruby"],
             ]
         ],
-        (["doctor"], None),
+        (["doctor"], "doctor"),
+        *[
+            (["doctor", "--root", ".", *extra], "doctor")
+            for extra in [
+                ["--unknown"],
+                ["--timeout", "0"],
+                ["--timeout", "-1"],
+                ["--timeout", "nan"],
+                ["--timeout", "inf"],
+                ["--timeout", "bad"],
+                ["--language", "ruby"],
+            ]
+        ],
         (["apply", "--root", "."], "apply"),
         (["apply", "--root", ".", "--plan", "p", "--other"], "apply"),
     ],
@@ -62,6 +74,7 @@ def test_invalid_arguments(
     [
         ["--help"],
         ["apply", "-h"],
+        ["doctor", "-h"],
         ["move-file", "-h"],
         ["move-symbol", "-h"],
         ["rename-symbol", "-h"],

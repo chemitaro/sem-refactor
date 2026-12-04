@@ -39,11 +39,21 @@ HINTS = {
 }
 
 
+def failure_hint(code: str, language: str) -> str:
+    hints = {
+        "BACKEND_START_FAILED": f"Install the {language} backend (and Node.js for typescript).",
+        "BACKEND_TIMEOUT": _TIMEOUT_HINT,
+        "BACKEND_PROTOCOL_ERROR": _PROTOCOL_HINT,
+        "STATE_DIR_UNWRITABLE": "Make the state directory writable or set SEM_REFACTOR_STATE_DIR.",
+    }
+    return hints.get(code, HINTS.get(code, "See message and details."))
+
+
 def _start_error(language: str, reason: str, **details: object) -> SemRefactorError:
     return SemRefactorError(
         "BACKEND_START_FAILED",
         "Cannot start the backend",
-        hint=f"Install the {language} backend (and Node.js for typescript).",
+        hint=failure_hint("BACKEND_START_FAILED", language),
         details={
             "reason": reason,
             **details,

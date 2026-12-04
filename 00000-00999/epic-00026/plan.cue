@@ -1,33 +1,30 @@
 package spec
 
-// 計画（Epic）。型 specdock/v1。
-// Epic の計画は、子の Scope への切り分けを持つ。実装の手順とテストは子の Scope が持つので、
-// steps と tests は書かない。
+// 計画（Epic）。
 
-// 目標（任意）。
-// goal: "..."
+goal: "Phase 1 の残りの不具合を直し、この開発環境で手の確認まで済ませる。"
 
-// 子の Scope への切り分け。子の ID（iss-00001 など）をキーにする。covers（子に任せる要件・失敗の条件の番号）が必須。
-// すべての要件を、いずれかの子に任せる。standard 以上では、それが「確かめるテストがある」にも当たり、
-// strict 以上では、すべての失敗の条件を任せ、どの子にも、任せる番号を書く。
-// 子の題名は GitHub に、子の保証レベルは子の requirement.cue にあるので、ここには書かない。
 slices: {
-	// "iss-00001": {
-	// 	covers: ["R-01", "F-01"]
-	// 	text:   "この Issue に任せること"
-	// 	after: ["iss-00002"]
-	// 	session: "coord"
-	// }
+	"iss-00027": {
+		covers: ["R-01", "R-02", "R-03", "R-04", "R-05", "F-01", "F-03"]
+		text:   "統合核（`preview.py`、`apply.py`、`fileops.py`、`state.py`、`leftover.py`）。ほかの Issue と並行できる。"
+	}
+	"iss-00028": {
+		covers: ["R-06", "R-07", "F-03"]
+		text:   "Python のバックエンド（`src/sem_refactor/backends/python/`）。並行できる。"
+	}
+	"iss-00029": {
+		covers: ["R-08", "R-09", "R-10", "F-02", "F-03"]
+		text:   "TypeScript のバックエンド（`src/sem_refactor/backends/typescript/`）。`--timeout` を渡す部分だけ `backend.py` に触れうる。並行できる。"
+	}
+	"iss-00030": {
+		covers: ["R-11", "R-12", "R-13", "R-14"]
+		text:   "Skill の導入、README、揺れるテスト。R-14（この環境での導入と手の確認）は、4つの Issue のマージの後に統括が行う。"
+	}
 }
 
-// 検証のしかた、戻し方、終わりの条件（任意）。critical では、切り分けがあれば rollback が要る。
-// verification: "..."
-// rollback:     "..."
-// exit:         "..."
+verification: "各 Issue の PR の CI（6つのジョブ）が通り、FQG の closure.md が PR の先頭のコミットを指す。最後に統括が R-14 を行う。"
 
-// 実行の割り当て（任意）。切り分けの session は、ここのセッションの名前を指す。
-// レビューの after は、どの切り分けの後かを指す。モデルと推論の名前は、どんな文字列でもよい。
-// execution: {
-// 	sessions: coord: {task: "統括", model: "...", effort: "...", rationale: "..."}
-// 	reviews: gate: {role: "最終の確かめ", after: "iss-00001", model: "...", effort: "..."}
-// }
+rollback: "各 Issue の PR を revert する。"
+
+exit: "iss-00027〜iss-00030 が完了し、R-14 の記録が report.md にある。"

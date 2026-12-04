@@ -6,11 +6,11 @@ goal: "ChangePlan を直接作って保存・適用するテストで、R-01〜R
 
 // 各手順は TDD（tdd スキル）で、先にテストを書いて失敗を見てから実装する。各手順の終わりに、その時点の全テストと静的解析（gates.final_quality_gate.test_commands）を通してコミットする。
 steps: {
-	"S-01": {title: "骨格・品質ゲート・CI・誤りの表と封筒（D-01、D-02）。確かめ: T-01〜T-03 と test_commands。完了: `uv sync --locked` の後に test_commands が通り、`.github/workflows/ci.yml` がある。区切りのレビューなし", realizes: ["R-01", "R-02"], status: "todo", session: "impl"}
-	"S-02": {title: "ChangePlan の形と条件、ファイルシステムの規則、境界（D-03、D-04。保存から呼べる関数として）。確かめ: T-04 の形の部分、T-05、T-06 を関数の単体で。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-04", "F-02", "F-03"], status: "todo", after: ["S-01"], session: "impl"}
-	"S-03": {title: "状態ディレクトリと save_plan（D-05）。確かめ: T-04、T-05・T-06 の保存の経路、T-07。完了: test_commands が通る。区切りのレビュー CP-1（契約の固定）", realizes: ["R-04", "F-02", "F-03", "F-06"], status: "todo", after: ["S-02"], session: "impl"}
-	"S-04": {title: "apply の正常の経路と CLI の apply（D-06 の前検証・退避・書き込み・記録、D-01 の apply）。確かめ: T-08、T-09。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "R-03"], status: "todo", after: ["S-03"], session: "impl"}
-	"S-05": {title: "apply の拒否・戻し・排他（D-06 の照合、戻し、ロック、FileOps の差し替え）。確かめ: T-10〜T-13 と T-02 の INTERNAL_ERROR。完了: test_commands が通り、全受け入れの条件にテストがある", realizes: ["R-01", "F-01", "F-02", "F-03", "F-04", "F-06", "F-07"], status: "todo", after: ["S-04"], session: "impl"}
+	"S-01": {title: "骨格・品質ゲート・CI・誤りの表と封筒（D-01、D-02）。確かめ: T-01〜T-03 と test_commands。完了: `uv sync --locked` の後に test_commands が通り、`.github/workflows/ci.yml` がある。区切りのレビューなし", realizes: ["R-01", "R-02"], status: "done", session: "impl"}
+	"S-02": {title: "ChangePlan の形と条件、ファイルシステムの規則、境界（D-03、D-04。保存から呼べる関数として）。確かめ: T-04 の形の部分、T-05、T-06 を関数の単体で。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-04", "F-02", "F-03"], status: "done", after: ["S-01"], session: "impl"}
+	"S-03": {title: "状態ディレクトリと save_plan（D-05）。確かめ: T-04、T-05・T-06 の保存の経路、T-07。完了: test_commands が通る。区切りのレビュー CP-1（契約の固定）", realizes: ["R-04", "F-02", "F-03", "F-06"], status: "done", after: ["S-02"], session: "impl"}
+	"S-04": {title: "apply の正常の経路と CLI の apply（D-06 の前検証・退避・書き込み・記録、D-01 の apply）。確かめ: T-08、T-09。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "R-03"], status: "done", after: ["S-03"], session: "impl"}
+	"S-05": {title: "apply の拒否・戻し・排他（D-06 の照合、戻し、ロック、FileOps の差し替え）。確かめ: T-10〜T-13 と T-02 の INTERNAL_ERROR。完了: test_commands が通り、全受け入れの条件にテストがある", realizes: ["R-01", "F-01", "F-02", "F-03", "F-04", "F-06", "F-07"], status: "done", after: ["S-04"], session: "impl"}
 }
 
 tests: {

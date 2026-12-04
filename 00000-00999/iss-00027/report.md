@@ -56,6 +56,9 @@ ID: "iss-00027"
 
 ## Residual Risks / Follow-ups
 
+- 一時ファイルの読み直しの間に同じ大きさで書き換えられ、mtime の粒度の中に収まると気づけない（design D-04 の残る限界）。
+- README と skills/semantic-refactoring/SKILL.md に BACKUP_CORRUPT が載っていない（範囲外。統括への提案）。
+
 ## レビュー記録
 
 - 仕様のレビュー（spec-reviewer、Opus 5.5 / high、strict）：round 2 で合格（2026-12-04）。P0〜P3 0。結果は worktree の `.workbench/spec-review/iss-00027/round-2.json`（`round-2.check.json` は exit 0）。分析と直しの記録は `review-response.md`。
@@ -63,7 +66,12 @@ ID: "iss-00027"
   - 2人目（chatgpt-spec-review-strict、Latest / Extra High）は得られなかった。セッション required-strict-github-connector-verificati-1653・-1654（カタログ bb7da7d）は、どちらも送信の前に `Prompt textarea did not appear before timeout` で失敗した（`promptSubmitted: false`、会話なし）。入力と環境が変わらないので3回目は送らず、二重のレビューではない。
   - 固定（sha256）：requirement.cue `7d2d9218230a2dfd990ccda66c5a7d81b6eca9fe52162388b551b22cc88e9bbe`、design.cue `545c3b93e0db791104b991e1751547f6238e54e4e72fae843b9ecf4e3de926de`、plan.cue `0ad6f4ddb51168ff1eee2f66548b3b81552cc5cf9fc2224c657b05ccbc76934a`。
 - 区切りのレビュー CP-1（code-reviewer、Opus 5.5 / medium、strict。範囲 20faa5c..a921d46、S-01〜S-03）：round 1 で合格（2026-12-05）。標準の観点と仕様の観点の2人とも P0〜P3 0。結果は worktree の `.workbench/code-review/iss-00027-cp1/round-1-standards.json` と `round-1-spec.json`（どちらも `.check.json` は exit 0）。タスク担当の確認: a921d46 で ruff・pyright・pytest（907 passed、2 skipped：e2e と T-06 の大文字小文字の skip）・git diff --check が終了コード 0。
+- 最終品質ゲート iss-00027-fqg1 attempt 01（候補 8048b16）：不合格。主レビュー（quality-gate-reviewer、Opus 5.5 / high）は合格（P3 1）。2人目は ChatGPT が送る前に得られず、代わりの GPT-6.2 Astra / high が P1 4・P2 1。分析は worktree の `.workbench/final-quality-gate/iss-00027-fqg1/review-response.md`（P1 3件を直す、FQG-TEST-04 は反論）。テストは全部合格。
+- 仕様の変更 1（FQG の直しのため design D-04・D-06、plan S-06・T-09・T-13 を改めた）：spec-reviewer（Opus 5.5 / high、strict）round 1 で合格（2026-12-05）。P0〜P2 0、P3 2。結果は `.workbench/spec-review/iss-00027/change1-round-1.json`（`change1-round-1.check.json` は exit 0）。
+  - 固定（sha256）：requirement.cue `7d2d9218230a2dfd990ccda66c5a7d81b6eca9fe52162388b551b22cc88e9bbe`、design.cue `9929c110d608869a2a9fbea20caafa221981b345a9b7d2ba44aafe2b1b1e0ee0`、plan.cue `3011dc0840179c6790212ba197804f3ccdc09345b1044982a75fee4646a4d559`。
+  - 2人目（ChatGPT）は前の2回と環境が変わらないので送らなかった。
 
 ## 逸脱と判断
 
 - 統括の回答 msg_58f80f5e68e6（2026-12-04）により、backend.py の作業ディレクトリの作成と片付けの部分を範囲に含めた（design D-06）。epic R-02 の「計画の下」は状態ディレクトリの tmp を含むと解釈した。
+- 仕様の変更 1 の P3 2件は文書を直さず（sha を保つ）、次のとおり扱う。(1) T-13(e) の mark_applied の経路は apply_plan が defer_interrupt の中で呼ぶので修正の前でも .plan-* が残らない。この経路は退行の見張りとして、apply の成功と status applied と .plan-* が残らないことを確かめ、先に失敗を見る対象は save_plan の経路の (e) に限る。(2) D-04 の残る限界（mtime の粒度の中での同じ大きさの書き換え）は epic-00026 の constraints が対象外とするものではない。epic-00002 の constraints が対象外とするのは置き換え直前の極めて短い窓だけで、この窓はそれより長い。同じ利用者が読み直しの間に同じ大きさで書き換え、かつ mtime の粒度（APFS・ext4 は ns）の中に収まる場合だけで、Residual Risks に書いて統括に報告する。

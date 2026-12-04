@@ -115,7 +115,7 @@ failures: {
 		title: "move-symbol の移動先のファイルに、同じ名前のトップレベルの宣言（import の別名を含む）があるときは、tsserver の計算の前に止まる（`DESTINATION_EXISTS`、epic F-05）"
 	}
 	"F-02": {
-		title: "シンボルが移動元のトップレベルにない、候補が複数ある、`Move to file` が使えない（import の別名、`export default`、1つの文で複数の名前を宣言する、tsserver が action を返さない）ときは、理由を示して止まる（`SYMBOL_NOT_FOUND`、`SYMBOL_AMBIGUOUS`、`UNSUPPORTED_TARGET`、epic F-02）"
+		title: "シンボルが移動元のトップレベルにない、候補が複数ある、`Move to file` が使えない（import の別名、`export default`、1つの文で複数の名前を宣言する、tsserver が action を返さない、tsserver が書き換えない参照（直接の再エクスポートなど）が残る）ときは、理由を示して止まる（`SYMBOL_NOT_FOUND`、`SYMBOL_AMBIGUOUS`、`UNSUPPORTED_TARGET`、epic F-02）"
 	}
 	"F-03": {
 		title: "複数の文脈で、同じファイルへの最終の内容、または同じ新しいファイルの内容が食い違うときは、どちらかを選ばずに `conflicts` を返す（統合核が `PLAN_CONFLICT`。プランを保存しない。epic F-08。rename-symbol と move-symbol の両方）"

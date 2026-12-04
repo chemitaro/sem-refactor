@@ -192,6 +192,7 @@ A successful command exits with code 0.
 | `STATE_DIR_UNWRITABLE` | 4 | The CLI could not read or write required external state. |
 | `APPLY_FAILED_ROLLED_BACK` | 5 | Apply failed and completed changes were rolled back. |
 | `APPLY_FAILED_PARTIAL` | 6 | Some changes could not be rolled back. Inspect `error.details` and Git status before proceeding. |
+| `BACKUP_CORRUPT` | 6 | A backup needed for rollback could not be read or verified. Rollback stopped before making any further changes. Inspect `error.details.backup_dir`, `error.details.unrestored`, and Git status. |
 
 ## Warnings
 
@@ -221,5 +222,8 @@ The CLI chooses its state directory in this order.
 Keep the directory outside the target and its Git worktree. The CLI rejects
 state inside either with `STATE_DIR_INSIDE_TARGET`. Preview plans and their
 diffs live under `plans/<plan_id>/`. Use the same state directory for preview and
-apply. The Skill installer also uses external state for conflict backups and
+apply. Apply backups live under `plans/<plan_id>/backup/<timestamp>-<suffix>/`.
+Each backup's `manifest.json` lists the original `path`, permissions in `mode`,
+the expected `sha256`, and the relative backup `file` (for example, `files/0`).
+The Skill installer also uses external state for conflict backups and
 rejects state that overlaps the Skill destination when using `--force`.

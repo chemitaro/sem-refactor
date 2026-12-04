@@ -13,7 +13,7 @@ from typing import cast
 
 import pytest
 
-from sem_refactor import cli, state
+from sem_refactor import apply, cli, state
 from sem_refactor.errors import SemRefactorError
 from sem_refactor.fileops import FileOps
 from sem_refactor.state import SavedPlan, save_plan
@@ -277,6 +277,237 @@ def test_root_lock_is_shared_across_state_directories(
 def details(envelope: dict[str, object]) -> dict[str, object]:
     error = cast(dict[str, object], envelope["error"])
     return cast(dict[str, object], error["details"])
+
+
+def backup_records(directory: Path) -> list[dict[str, object]]:
+    return cast(
+        list[dict[str, object]], json.loads((directory / "manifest.json").read_bytes())["files"]
+    )
+
+
+def backup_file(directory: Path, path: str) -> Path:
+    return directory / next(
+        cast(str, entry["file"]) for entry in backup_records(directory) if entry["path"] == path
+    )
+
+
+def test_rollback_backup_manifest_maps_original_paths_to_numbered_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    write(root, "z.py", b"original z").chmod(0o640)
+    write(root, "nested/a.py", b"original a").chmod(0o751)
+    hashes = base_hashes(root, "z.py", "nested/a.py")
+    saved = save(
+        root,
+        edits=[
+            {"path": "z.py", "new_content": "new z"},
+            {"path": "nested/a.py", "new_content": "new a"},
+        ],
+        base_hashes=hashes,
+    )
+
+    def fail_mark(*_args: object, **_kwargs: object) -> None:
+        raise OSError("failed to record status")
+
+    monkeypatch.setattr(state, "mark_applied", fail_mark)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+
+    assert status == 5, envelope
+    assert error_code(envelope) == "APPLY_FAILED_ROLLED_BACK"
+    directory = Path(cast(str, details(envelope)["backup_dir"]))
+    assert backup_records(directory) == [
+        {"path": "z.py", "mode": 0o640, "sha256": hashes["z.py"], "file": "files/0"},
+        {"path": "nested/a.py", "mode": 0o751, "sha256": hashes["nested/a.py"], "file": "files/1"},
+    ]
+    assert {path.name: path.read_bytes() for path in (directory / "files").iterdir()} == {
+        "0": b"original z",
+        "1": b"original a",
+    }
+
+
+@pytest.mark.parametrize("damage", ["rewrite", "remove", "symlink"])
+def test_corrupt_backup_stops_rollback_before_any_target_write(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    damage: str,
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    write(root, "edit.py", b"old edit")
+    write(root, "move.py", b"move unchanged")
+    write(root, "delete.py", b"old delete")
+    saved = save(
+        root,
+        edits=[{"path": "edit.py", "new_content": "new edit"}],
+        moves=[{"from": "move.py", "to": "moved.py"}],
+        deletes=[{"path": "delete.py"}],
+        base_hashes=base_hashes(root, "edit.py", "move.py", "delete.py"),
+    )
+    after = {"edit.py": b"new edit", "moved.py": b"move unchanged"}
+    other_copy = tmp_path / "same-content.py"
+    other_copy.write_bytes(b"old edit")
+
+    def damage_backup_and_fail(*_args: object, **_kwargs: object) -> None:
+        assert tree(root) == after
+        (directory,) = (saved.path.parent / "backup").iterdir()
+        path = backup_file(directory, "edit.py")
+        if damage == "rewrite":
+            path.write_bytes(b"different bytes")
+        else:
+            path.unlink()
+            if damage == "symlink":
+                # Only O_NOFOLLOW can reject the link because it has the expected bytes.
+                path.symlink_to(other_copy)
+        raise OSError("failed to record status")
+
+    monkeypatch.setattr(state, "mark_applied", damage_backup_and_fail)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+
+    assert status == 6, envelope
+    assert error_code(envelope) == "BACKUP_CORRUPT"
+    report = details(envelope)
+    (directory,) = (saved.path.parent / "backup").iterdir()
+    assert report == {
+        "cause": {"code": "OSError", "message": "failed to record status"},
+        "backup_dir": str(directory),
+        "corrupt": ["edit.py"],
+        "unrestored": [
+            {"path": "delete.py", "reason": "rollback_stopped"},
+            {"path": "move.py", "reason": "rollback_stopped"},
+            {"path": "moved.py", "reason": "rollback_stopped"},
+            {"path": "edit.py", "reason": "backup_corrupt"},
+        ],
+    }
+    assert tree(root) == after
+    assert other_copy.read_bytes() == b"old edit"
+    assert json.loads(saved.path.read_bytes())["status"] == "ready"
+
+
+def test_move_rejects_corrupt_backup_before_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    write(root, "move.py", b"original")
+    saved = save(
+        root,
+        moves=[{"from": "move.py", "to": "moved.py"}],
+        base_hashes=base_hashes(root, "move.py"),
+    )
+    write_backup = apply._write_backup  # pyright: ignore[reportPrivateUsage]
+
+    def damage_backup(ops: FileOps, path: Path, content: bytes) -> None:
+        write_backup(ops, path, content)
+        if path.parent.name == "files":
+            path.write_bytes(b"different bytes")
+
+    monkeypatch.setattr(apply, "_write_backup", damage_backup)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+
+    assert status == 5, envelope
+    assert error_code(envelope) == "APPLY_FAILED_ROLLED_BACK"
+    cause = cast(dict[str, object], details(envelope)["cause"])
+    assert cause["code"] == "BACKUP_CORRUPT"
+    assert tree(root) == {"move.py": b"original"}
+    assert json.loads(saved.path.read_bytes())["status"] == "ready"
+
+
+@pytest.mark.parametrize("damage", ["rewrite", "retarget_into_target"])
+def test_rollback_stops_when_backup_changes_after_preflight(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    damage: str,
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    write(root, "a.py", b"old a")
+    write(root, "b.py", b"old b")
+    write(root, "delete.py", b"old delete")
+    saved = save(
+        root,
+        edits=[
+            {"path": "a.py", "new_content": "new a"},
+            {"path": "b.py", "new_content": "new b"},
+        ],
+        deletes=[{"path": "delete.py"}],
+        base_hashes=base_hashes(root, "a.py", "b.py", "delete.py"),
+    )
+    open_exclusive = FileOps.open_exclusive
+
+    def fail_mark(*_args: object, **_kwargs: object) -> None:
+        raise OSError("failed to record status")
+
+    def damage_during_rollback(ops: FileOps, fd: int, leaf: str, mode: int) -> int:
+        if leaf == "delete.py":
+            (directory,) = (saved.path.parent / "backup").iterdir()
+            path = backup_file(directory, "b.py")
+            if damage == "rewrite":
+                path.write_bytes(b"changed during rollback")
+            else:
+                path.unlink()
+                path.symlink_to(root / "a.py")
+        return open_exclusive(ops, fd, leaf, mode)
+
+    monkeypatch.setattr(state, "mark_applied", fail_mark)
+    monkeypatch.setattr(FileOps, "open_exclusive", damage_during_rollback)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+
+    assert status == 6, envelope
+    assert error_code(envelope) == "BACKUP_CORRUPT"
+    report = details(envelope)
+    assert report["corrupt"] == ["b.py"]
+    assert report["unrestored"] == [
+        {"path": "b.py", "reason": "backup_corrupt"},
+        {"path": "a.py", "reason": "rollback_stopped"},
+    ]
+    assert tree(root) == {"a.py": b"new a", "b.py": b"new b", "delete.py": b"old delete"}
+    assert json.loads(saved.path.read_bytes())["status"] == "ready"
+
+
+def test_backup_filenames_do_not_collide_on_case_insensitive_storage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    write(root, "A.py", b"original uppercase")
+    if (root / "a.py").exists():
+        pytest.skip("Target filesystem does not distinguish case")
+    write(root, "a.py", b"original lowercase")
+    before = tree(root)
+    saved = save(
+        root,
+        edits=[
+            {"path": "A.py", "new_content": "new uppercase"},
+            {"path": "a.py", "new_content": "new lowercase"},
+        ],
+        base_hashes=base_hashes(root, "A.py", "a.py"),
+    )
+    write_backup = apply._write_backup  # pyright: ignore[reportPrivateUsage]
+    read_backup = apply._read_backup  # pyright: ignore[reportPrivateUsage]
+
+    def write_folded(ops: FileOps, path: Path, content: bytes) -> None:
+        write_backup(ops, path.with_name(path.name.lower()), content)
+
+    def read_folded(
+        path: Path, expected_hash: str, root: Path, git_tops: tuple[Path, ...]
+    ) -> bytes:
+        return read_backup(path.with_name(path.name.lower()), expected_hash, root, git_tops)
+
+    def fail_mark(*_args: object, **_kwargs: object) -> None:
+        raise OSError("failed to record status")
+
+    monkeypatch.setattr(apply, "_write_backup", write_folded)
+    monkeypatch.setattr(apply, "_read_backup", read_folded)
+    monkeypatch.setattr(state, "mark_applied", fail_mark)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+
+    assert status == 5, envelope
+    assert error_code(envelope) == "APPLY_FAILED_ROLLED_BACK"
+    assert tree(root) == before
 
 
 @pytest.mark.parametrize(
@@ -687,8 +918,8 @@ def test_rollback_leaves_changes_made_after_apply_writes(
     fault = details(envelope)
     assert fault["unrestored"] == [{"path": changed, "reason": "modified_after_write"}]
     backup = Path(cast(str, fault["backup_dir"]))
-    assert (backup / "files/edit.py").read_bytes() == b"original edit"
-    assert (backup / "files/delete.py").read_bytes() == b"original delete"
+    assert backup_file(backup, "edit.py").read_bytes() == b"original edit"
+    assert backup_file(backup, "delete.py").read_bytes() == b"original delete"
     expected = {"edit.py": b"original edit", "delete.py": b"original delete", changed: b"external"}
     assert tree(root) == expected
     assert json.loads(saved.path.read_text(encoding="utf-8"))["status"] == "ready"
@@ -725,7 +956,7 @@ def test_rollback_continues_after_its_own_filesystem_failure(
     assert report["unrestored"] == [{"path": "created.py", "reason": "OSError"}]
     assert report["cause"] == {"code": "OSError", "message": "failed to record status"}
     backup = Path(cast(str, report["backup_dir"]))
-    assert (backup / "files/edit.py").read_bytes() == b"old"
+    assert backup_file(backup, "edit.py").read_bytes() == b"old"
     assert tree(root) == {"edit.py": b"old", "created.py": b"created"}
 
 

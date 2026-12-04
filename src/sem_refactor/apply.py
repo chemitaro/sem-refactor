@@ -34,6 +34,7 @@ class ApplyResult(TypedDict):
 class BackupFile:
     path: Path
     mode: int
+    hash: str
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,14 @@ class JournalEntry:
     related: str | None = None
     mode: int | None = None
 
+    @property
+    def backup_source(self) -> str | None:
+        if self.kind in ("replaced", "unlinked"):
+            return self.path
+        if self.kind == "removed_tmp":
+            return self.related
+        return None
+
 
 def _identity(info: os.stat_result) -> tuple[int, int]:
     return info.st_dev, info.st_ino
@@ -73,6 +82,16 @@ class RollbackRefused(Exception):
 def _stale(path: str) -> SemRefactorError:
     return SemRefactorError(
         "PLAN_STALE", "Source file contents differ from the plan", details={"paths": [path]}
+    )
+
+
+def _rollback_backup_error(
+    details: dict[str, object], corrupt: list[str], unrestored: list[dict[str, str]]
+) -> SemRefactorError:
+    return SemRefactorError(
+        "BACKUP_CORRUPT",
+        "Rollback stopped because a backup could not be verified",
+        details={**details, "corrupt": corrupt, "unrestored": unrestored},
     )
 
 
@@ -91,21 +110,31 @@ def _backup(ops: FileOps, loaded: state.LoadedPlan) -> Backup:
     files_dir = attempt / "files"
     state.make_state_directory(files_dir, ops.root, ops.git_tops)
     files: dict[str, BackupFile] = {}
-    for path in loaded.plan.pre_paths:
+    for index, path in enumerate(loaded.plan.pre_paths):
+        expected_hash = loaded.plan.base_hashes[path]
         try:
             with ops.open_parent(path) as (parent_fd, leaf):
                 file = ops.read_file(parent_fd, leaf, path)
         except FileNotFoundError as exc:
             raise _stale(path) from exc
-        if file is None or hash_bytes(file[0]) != loaded.plan.base_hashes[path]:
+        if file is None or hash_bytes(file[0]) != expected_hash:
             raise _stale(path)
         content, mode = file
-        destination = files_dir / path
-        state.make_state_directory(destination.parent, ops.root, ops.git_tops)
+        destination = files_dir / str(index)
         _write_backup(ops, destination, content)
-        files[path] = BackupFile(destination, mode)
+        files[path] = BackupFile(destination, mode, expected_hash)
 
-    manifest = {"files": [{"path": path, "mode": file.mode} for path, file in files.items()]}
+    manifest = {
+        "files": [
+            {
+                "path": path,
+                "mode": file.mode,
+                "sha256": file.hash,
+                "file": file.path.relative_to(attempt).as_posix(),
+            }
+            for path, file in files.items()
+        ]
+    }
     _write_backup(ops, attempt / "manifest.json", json.dumps(manifest).encode("utf-8"))
     return Backup(attempt, files)
 
@@ -113,10 +142,43 @@ def _backup(ops: FileOps, loaded: state.LoadedPlan) -> Backup:
 def _write_backup(ops: FileOps, path: Path, content: bytes) -> None:
     state.check_state_dir(path, ops.root, ops.git_tops)
     try:
-        with path.open("xb") as stream:
-            stream.write(content)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        fd = os.open(path, flags, 0o600)
+        try:
+            remaining = memoryview(content)
+            while remaining:
+                written = os.write(fd, remaining)
+                if written == 0:
+                    raise OSError(errno.EIO, "write did not make progress")
+                remaining = remaining[written:]
+        finally:
+            os.close(fd)
     except OSError as exc:
         raise state.state_unwritable(path, exc) from exc
+
+
+def _read_backup(path: Path, expected_hash: str, root: Path, git_tops: tuple[Path, ...]) -> bytes:
+    try:
+        state.check_state_dir(path, root, git_tops)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                reason = "not_regular"
+            else:
+                with os.fdopen(fd, "rb", closefd=False) as stream:
+                    content = stream.read()
+                if hash_bytes(content) == expected_hash:
+                    return content
+                reason = "hash_mismatch"
+        finally:
+            os.close(fd)
+    except (OSError, SemRefactorError):
+        reason = "unreadable"
+    raise SemRefactorError(
+        "BACKUP_CORRUPT",
+        "Cannot read or verify the backup",
+        details={"backup": str(path), "reason": reason},
+    )
 
 
 def _request_directory(
@@ -229,9 +291,13 @@ class Transaction:
             raise _stale(path)
 
     def read_backup(self, path: str) -> bytes:
-        backup = self.backup.files[path].path
-        state.check_state_dir(backup, self.ops.root, self.ops.git_tops)
-        return backup.read_bytes()
+        backup = self.backup.files[path]
+        try:
+            return _read_backup(backup.path, backup.hash, self.ops.root, self.ops.git_tops)
+        except SemRefactorError as exc:
+            if exc.code == "BACKUP_CORRUPT":
+                exc.details["path"] = path
+            raise
 
     def create_file(
         self, parent_fd: int, leaf: str, path: str, content: bytes, mode: int | None
@@ -543,12 +609,49 @@ class Transaction:
                         os.close(fd)
 
     def rollback(self, exc: BaseException) -> SemRefactorError:
+        details: dict[str, object] = {
+            "cause": {
+                "code": exc.code if isinstance(exc, SemRefactorError) else type(exc).__name__,
+                "message": str(exc),
+            },
+            "backup_dir": str(self.backup.directory),
+        }
+        sources = dict.fromkeys(
+            source for entry in self.journal if (source := entry.backup_source) is not None
+        )
+        corrupt: dict[str, None] = {}
+        for source in sources:
+            try:
+                self.read_backup(source)
+            except (SemRefactorError, OSError):
+                corrupt[source] = None
+        if corrupt:
+            unrestored = [
+                {
+                    "path": entry.path,
+                    "reason": "backup_corrupt"
+                    if entry.backup_source in corrupt
+                    else "rollback_stopped",
+                }
+                for entry in reversed(self.journal)
+            ]
+            return _rollback_backup_error(details, list(corrupt), unrestored)
+
         unrestored: list[dict[str, str]] = []
         recreated_directories: dict[tuple[int, int], tuple[int, int]] = {}
-        for entry in reversed(self.journal):
+        entries = reversed(self.journal)
+        for entry in entries:
             try:
                 self.undo_entry(entry, recreated_directories)
             except (Exception, KeyboardInterrupt) as failure:
+                if isinstance(failure, SemRefactorError) and failure.code == "BACKUP_CORRUPT":
+                    source = entry.backup_source
+                    assert source is not None
+                    unrestored.append({"path": entry.path, "reason": "backup_corrupt"})
+                    unrestored.extend(
+                        {"path": pending.path, "reason": "rollback_stopped"} for pending in entries
+                    )
+                    return _rollback_backup_error(details, [source], unrestored)
                 if isinstance(failure, RollbackRefused):
                     reason = str(failure)
                 elif isinstance(failure, SemRefactorError):
@@ -557,13 +660,6 @@ class Transaction:
                     reason = type(failure).__name__
                 unrestored.append({"path": entry.path, "reason": reason})
 
-        details: dict[str, object] = {
-            "cause": {
-                "code": exc.code if isinstance(exc, SemRefactorError) else type(exc).__name__,
-                "message": str(exc),
-            },
-            "backup_dir": str(self.backup.directory),
-        }
         if unrestored:
             details["unrestored"] = unrestored
             return SemRefactorError(

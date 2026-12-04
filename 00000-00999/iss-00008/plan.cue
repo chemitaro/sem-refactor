@@ -9,8 +9,8 @@ goal: "本物の Python のバックエンドが rename-symbol と doctor を返
 steps: {
 	"S-01": {title: "バックエンドの入口と要求・応答（D-01、D-02）、環境の解決（D-03）、doctor（D-08）。pyproject.toml に rope と fixture の除外を足し、uv.lock を更新し、test_backend の not_installed の場合と test_development の依存の検査を直す。確かめ: T-01〜T-06。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "R-05", "F-03", "F-04", "F-06"], status: "done", session: "impl"}
 	"S-02": {title: "影の作業コピーと ChangePlan への変換、BACKEND_RACE（D-04）と、Rope の Project の開き方（D-06 の Project の部分）。確かめ: T-07、T-08。完了: test_commands が通る。区切りのレビュー CP-1（iss-00009・iss-00010 の土台の固定）", realizes: ["R-02", "R-03", "F-06"], status: "done", after: ["S-01"], session: "impl"}
-	"S-03": {title: "シンボルの解決と衝突の検査（D-05）、Rope の改名と例外の写し（D-06）、rename-symbol の流れと leftover_patterns（D-07）。確かめ: T-09〜T-11、T-15。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-04", "R-06", "F-01", "F-02", "F-04", "F-05"], status: "doing", after: ["S-02"], session: "impl"}
-	"S-04": {title: "fixture（tests/fixtures/python/）と統合核の CLI からの通しのテスト（D-09）、README の開発の節の追記（Rope の依存、Python のバックエンドの選択肢 --source-root と --python-venv、fixture のテスト）。確かめ: T-12〜T-14。完了: test_commands が通り、全受け入れの条件にテストがある", realizes: ["R-02", "R-04", "R-06"], status: "todo", after: ["S-03"], session: "impl"}
+	"S-03": {title: "シンボルの解決と衝突の検査（D-05）、Rope の改名と例外の写し（D-06）、rename-symbol の流れと leftover_patterns（D-07）。確かめ: T-09〜T-11、T-15。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-04", "R-06", "F-01", "F-02", "F-04", "F-05"], status: "done", after: ["S-02"], session: "impl"}
+	"S-04": {title: "fixture（tests/fixtures/python/）と統合核の CLI からの通しのテスト（D-09）、README の開発の節の追記（Rope の依存、Python のバックエンドの選択肢 --source-root と --python-venv、fixture のテスト）。確かめ: T-12〜T-14。完了: test_commands が通り、全受け入れの条件にテストがある", realizes: ["R-02", "R-04", "R-06"], status: "done", after: ["S-03"], session: "impl"}
 }
 
 tests: {

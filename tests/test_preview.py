@@ -2,8 +2,10 @@ import errno
 import hashlib
 import json
 import os
+import subprocess
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from fake_backend import command_for
@@ -81,6 +83,110 @@ def test_save_preview_writes_verified_diff(tmp_path: Path) -> None:
     )
     assert saved.path.with_name("diff.patch").read_bytes() == expected
     assert saved.summary["diff_path"] == str(saved.path.with_name("diff.patch"))
+
+
+def isolated_git_environment(tmp_path: Path) -> dict[str, str]:
+    return {
+        "PATH": os.environ.get("PATH", os.defpath),
+        "HOME": str(tmp_path / "home"),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "LC_ALL": "C",
+    }
+
+
+def run_git(root: Path, environment: dict[str, str], *args: str) -> bytes:
+    return subprocess.run(
+        ["git", *args], cwd=root, env=environment, check=True, capture_output=True
+    ).stdout
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["plain.py", "a b.py", "line\nbreak.py", "a\tb.py", "a\x01b.py", 'a"b.py', "a\x7fb.py", "é.py"],
+)
+def test_git_quote_matches_git_path_headers(tmp_path: Path, name: str) -> None:
+    from sem_refactor import preview
+
+    target = tmp_path / "target"
+    target.mkdir()
+    try:
+        (target / name).write_bytes(b"added\n")
+    except OSError:
+        pytest.skip("filesystem does not accept the test filename")
+    environment = isolated_git_environment(tmp_path)
+    run_git(target, environment, "init", "-q")
+    run_git(target, environment, "add", "--", name)
+    tracked = run_git(target, environment, "ls-files").decode().removesuffix("\n")
+    patch = run_git(target, environment, "diff", "--cached").decode()
+    added = next(line[4:] for line in patch.split("\n") if line.startswith("+++ "))
+
+    assert preview.git_quote(name) == tracked
+    assert preview.git_quote(f"b/{name}") == added.removesuffix("\t")
+
+
+def test_preview_patch_applies_paths_with_special_characters(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sem_refactor.preview import preview
+
+    target = tmp_path / "target"
+    copy = tmp_path / "copy"
+    target.mkdir()
+    copy.mkdir()
+    before = {
+        "edit space.py": b"old edit\n",
+        "rename\nsource.py": b"keep me\n",
+        'edit"source.py': b"old rename\n",
+        "delete\tfile.py": b"remove me\n",
+    }
+    after = {
+        "edit space.py": b"new edit\n",
+        "rename\tdestination.py": b"keep me\n",
+        "edit é.py": b"new rename\n",
+        "create\nfile.py": b"added\n",
+    }
+    for name, content in before.items():
+        (target / name).write_bytes(content)
+        (copy / name).write_bytes(content)
+    environment = isolated_git_environment(tmp_path)
+    run_git(copy, environment, "init", "-q")
+    plan = payload(
+        base_hashes={
+            name: "sha256:" + hashlib.sha256(content).hexdigest()
+            for name, content in before.items()
+        },
+        edits=[
+            {"path": "edit space.py", "new_content": "new edit\n"},
+            {"path": 'edit"source.py', "new_content": "new rename\n"},
+        ],
+        moves=[
+            {"from": "rename\nsource.py", "to": "rename\tdestination.py"},
+            {"from": 'edit"source.py', "to": "edit é.py"},
+        ],
+        creates=[{"path": "create\nfile.py", "content": "added\n"}],
+        deletes=[{"path": "delete\tfile.py"}],
+    )
+    install_fake(tmp_path, monkeypatch, plan)
+    with patch.dict(os.environ, environment, clear=True):
+        result = preview(
+            operation="rename-symbol",
+            root=target,
+            args_raw={"file": "edit space.py", "symbol": "old", "to": "new"},
+            language_explicit="python",
+            options_raw={},
+            timeout=5,
+            env={"SEM_REFACTOR_STATE_DIR": str(tmp_path / "state")},
+        )
+    diff = Path(str(result["diff_path"]))
+    run_git(copy, environment, "apply", "--check", str(diff))
+    run_git(copy, environment, "apply", str(diff))
+
+    assert {p.name: p.read_bytes() for p in copy.iterdir() if p.name != ".git"} == after
+    assert snapshot(target) == before
+    diff_bytes = diff.read_bytes()
+    assert b"--- a/edit space.py\t\n+++ b/edit space.py\t\n" in diff_bytes
+    assert b'+++ "b/edit \\303\\251.py"\t\n' in diff_bytes
 
 
 @pytest.mark.parametrize(

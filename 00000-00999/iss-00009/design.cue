@@ -53,6 +53,7 @@ design: {
 			   ただし `from` がディレクトリのときは、`from` 自身と同じ source folder は含むものに数えない（手順1で止まっている）。
 			4. モジュール名: `to` の、その source folder からの相対の各部分（ファイルなら最後の部分から `.py` を除いたもの）が `str.isidentifier()` で、`keyword.iskeyword` でないこと。
 			   ファイルの `from` で `to` が `.py` で終わらない、または部分がモジュール名でない → `INVALID_REQUEST`（`details.field` は `to`、`details.reason` は `not_a_module_path`）。
+			   `to` の名前が `__init__.py` → `UNSUPPORTED_TARGET`（`init_module`）。
 			5. 存在（F-01）: epic-00002 D-02 の規則で `to` を確かめる。`to` そのものを `lstat` し、あれば存在する。ただし、名前を `casefold` で畳んで `from` と同じで、`os.path.samestat` が `from` と同じなら、大文字・小文字だけの改名として存在しない。
 			   `to` そのものがなければ、root から親へ向かう途中の各階層を `lstat` し、ディレクトリでないもの（シンボリックリンクはたどった先がディレクトリでないもの）があれば存在する。
 			   大文字・小文字を区別しないファイルシステムでは、`lstat` がその区別をせずに見つけるので、畳んだ名前の規則は `lstat` が満たす（統合核の `fsrules.destination_exists` と同じ結果。コードは共有しない）。
@@ -86,6 +87,11 @@ design: {
 			3. `workspace.build_plan` で影を作る。`from` がディレクトリなら、D-06 の「写す集合を広げる」引数に `from` を渡す。
 			4. 影の中で（操作の関数の中で）:
 			   a. `from` が影にない（ファイル）、または `from/__init__.py` が影にない（ディレクトリ）→ `UNSUPPORTED_TARGET`（`not_in_listing`）。
+			      移動（P != Q）のときは、Rope が正しいモジュール名を作れること（F-02）を影で確かめる。S を Q を含む source folder（D-03 の手順3）とする。
+			      Q == S → `destination_not_in_package`（`details.path` は Q）。S より下で Q まで（Q を含む）の各ディレクトリ D が、D-03 の手順6の新しいディレクトリでなく、影に `D/__init__.py` がない → `destination_not_in_package`（`details.path` は D）。
+			      P を含む source folder を S' とし、P != S' なら、S' より下で P まで（P を含む）の各ディレクトリに影の `__init__.py` がない → `source_not_in_package`。
+			      S または（P != S' のとき）S' の影に `__init__.py` がある（root の `"."` では root の直下）→ `source_folder_is_package`。
+			      これで、Q が既存なら Q と祖先は影にもあり（`__init__.py` を写しているので）、Rope の `MoveModule` が Q を既存のフォルダーとして扱う（Q の名前のファイルへの移動にならない）。
 			   b. `engine.open_project` で Project を開く（iss-00008 の D-06 の設定のまま）。
 			   c. 移動（P != Q）があるとき: D-03 の手順6の新しいディレクトリを、影の上で Rope のフォルダーとして作る（ディレクトリは ChangePlan に入らない）。`__init__.py` を作る先には、`ProjectSession.create_file` で空の `__init__.py` を作る（`create` の ResourceEvent になる）。
 			   d. `from` がディレクトリで、移動（P != Q）があるとき: パッケージの中の各 Python のモジュールについて、Rope の `ImportTools.relatives_to_absolutes(pymodule, import_filter=...)` を、

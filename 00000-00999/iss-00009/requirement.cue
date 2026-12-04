@@ -31,6 +31,7 @@ includes: [
 excludes: [
 	"move-symbol（iss-00010）。この Issue の後も `INVALID_REQUEST`（`operation_not_implemented`）のまま",
 	"名前空間パッケージ（`__init__.py` のないディレクトリ）の移動、`.pyi` のモジュールの移動、`__init__.py` そのものの移動（Phase 2）",
+	"source folder の直下への移動（移動先の親が source folder そのもの）と、移動元・移動先の親までの途中に `__init__.py` のないディレクトリがある移動（Rope 1.16 の `MoveModule` が、source folder と名前空間パッケージを考慮せずに新しいモジュール名を作り、壊れた import になるため。同じディレクトリの中の改名は対象。Phase 2）",
 	"再エクスポートの方針の選択、`topackage`（epic-00003 の excludes）",
 	"統合核（`backend.py` の起動の登録を含め、変えない）、TypeScript のバックエンド、Skill",
 	"統合核の残りの検出（`leftover.py`）の照合のしかた（部分文字列の一致）の変更",
@@ -60,7 +61,7 @@ requirements: {
 		acceptance: [
 			"改名、移動、移動と改名の組み合わせのそれぞれで、別のファイルの絶対 import と相対 import と参照が新しいモジュールを指し、`moves` に `{from, to}` が1件、書き換わったファイルが `edits` に入る",
 			"移動したモジュールの中の相対 import（`from . import b`、`from .b import x`）が、移動の後も元と同じモジュールを指す形になる",
-			"移動先の親のディレクトリが対象にまだないとき、その新しいディレクトリのうち、移動先を含む source folder（design.cue D-03）より下のものすべてに、空の `__init__.py` が `creates` で入る。すでにあるディレクトリには `__init__.py` を作らない",
+			"移動先の親のディレクトリが対象にまだないとき、その新しいディレクトリのうち、移動先を含む source folder（design.cue D-03）より下のものすべてに、空の `__init__.py` が `creates` で入る。すでにあるディレクトリには `__init__.py` を作らない（`__init__.py` のない既存のディレクトリへの移動は F-02 で止まる）",
 		]
 	}
 	"R-03": {
@@ -100,7 +101,7 @@ failures: {
 		text: """
 			epic-00002 D-02 の「存在」の規則を、元の対象（影ではない）に当てる。`to` そのものに同じ名前（大文字・小文字を区別しないファイルシステムでは畳んだ名前）のものが種類を問わずあるか、
 			`to` の途中の階層にディレクトリでないものがあれば存在する。ただし、`to` と `from` が大文字・小文字だけ違い、同じファイル・ディレクトリ（`os.path.samestat`）を指すなら、大文字・小文字だけの改名として存在しないとみなす。
-			移動と改名の組み合わせで、途中の場所（design.cue D-05 の手順）がどちらの順でも存在するときも `DESTINATION_EXISTS`（`details.reason` は `intermediate_exists`）。`details` に `path` を入れる。
+			移動と改名の組み合わせで、途中の場所（design.cue D-03 の「手順の順」）がどちらの順でも存在するときも `DESTINATION_EXISTS`（`details.reason` は `intermediate_exists`）。`details` に `path` を入れる。
 			"""
 	}
 	"F-02": {
@@ -109,9 +110,13 @@ failures: {
 			`INVALID_REQUEST`: `args` の鍵が `{from, to}` でない、`from` が存在しない（`details.reason` は `source_not_found`）、`to` が `from` と同じ（`same_path`）、
 			ディレクトリの `to` が `from` の下（`destination_inside_source`）、`to` の source folder からの各部分が Python のモジュール名（識別子で、キーワードでない）でない、
 			またはファイルの `from` に対して `to` が `.py` で終わらない（`details.field` は `to`、`details.reason` は `not_a_module_path`）。
+			`to` の名前が `__init__.py` なら `UNSUPPORTED_TARGET`（`init_module`）。
 			`UNSUPPORTED_TARGET`（`details.reason` で区別）: `from` がシンボリックリンクか、通常のファイル・ディレクトリでない（`not_a_module`）、`.py` 以外のファイル（`.pyi` を含む。`not_a_module`）、`__init__.py` そのもの（`init_module`）、
 			`__init__.py` のないディレクトリ（`namespace_package`）、source folder そのもの（`source_folder`）、写す集合に入らない（`not_in_listing`）、
 			`from` または `to` がどの source folder にも入らない（`outside_source_folders`）、移動するパッケージの中の写す集合にシンボリックリンクがある（`symlink_in_package`、`details.path`）。
+			移動（`from` と `to` の親が違う）のときはさらに、移動先の親 Q が source folder そのもの、または source folder より下の Q までのディレクトリに、`__init__.py` が写す集合になく、この移動で作る新しいディレクトリでもないものがある（`destination_not_in_package`）、
+			移動元の親 P が source folder でなく、source folder より下の P までのディレクトリに `__init__.py` が写す集合にないものがある（`source_not_in_package`）、
+			P または Q を含む source folder のディレクトリそのものに `__init__.py` がある（`source_folder_is_package`）。どれも `details.path` に当たったディレクトリを入れる。
 			"""
 	}
 	"F-03": {
@@ -132,7 +137,8 @@ constraints: [
 ]
 
 decisions: [
-	"`__init__.py` は、移動先の親のディレクトリのうち、対象にまだなく、移動先を含む source folder より下のものにだけ作る。すでにある `__init__.py` のないディレクトリ（名前空間パッケージとして使われうる）には作らない（epic-00003 R-03 の「移動先の親のパッケージに `__init__.py` がなければ作る」の、意味を保つ解釈。既存の名前空間パッケージの意味を変えないため。タスク担当、2026-12-04）",
+	"`__init__.py` は、移動先の親のディレクトリのうち、対象にまだなく、移動先を含む source folder より下のものにだけ作る。すでにある `__init__.py` のないディレクトリ（名前空間パッケージとして使われうる）には作らず、そこへの移動は `destination_not_in_package` で止める（epic-00003 R-03 の「移動先の親のパッケージに `__init__.py` がなければ作る」の、意味を保つ解釈。既存の名前空間パッケージの意味を変えず、Rope が正しいモジュール名を作れる場合だけを扱うため。タスク担当、2026-12-04）",
+	"移動（親が変わる）は、移動元・移動先の親が source folder より下の通常のパッケージの連なりにある場合に限る。Rope 1.16 の `libutils.modname` は `__init__.py` の連なりだけで名前を作り source folder を見ないので、`src/pkg/a.py` → `src/a.py` が `import src.a` になり、名前空間のディレクトリの下では名前が途中で切れること、root の直下への移動では `from pkg import a` が消えることを確かめた（仕様レビュー round 1 の P1。タスク担当、2026-12-04）",
 	"パッケージの中から外を指す相対 import は、移動の前に影の上で絶対 import に書き換える。Rope 1.16 の `MoveModule` は、パッケージ（フォルダー）の移動で中のモジュールの相対 import を書き換えず、外を指すものが壊れることを確かめた。Rope の `relatives_to_absolutes` を、外を指す文だけに絞る filter で使えば、中を指す相対 import を残したまま直せることも確かめた（タスク担当、2026-12-04）",
 	"パッケージの中の Python 以外のファイルは、影に写して Rope のフォルダーの移動と一緒に動かし、iss-00008 の ResourceEvent の変換で `moves` にする（epic-00003 D-03 の「同じ移動の `moves` に足す」と同じ結果を、変換の部品を作り直さずに得る。タスク担当、2026-12-04）",
 	"`to` は移動先のパスそのもので、既存のディレクトリを指せば `DESTINATION_EXISTS`（epic-00002 D-02 の規則と、統合核の `request.to` の扱いに合わせる）",

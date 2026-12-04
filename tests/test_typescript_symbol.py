@@ -297,9 +297,17 @@ def test_move_symbol_checks_ctime_after_planning(node_fixture: str, symbol_root:
     source = symbol_root / "src/shapes.ts"
     before = source.stat()
     started = time.time_ns()
-    with source.open("a", encoding="utf-8") as stream:
-        stream.write("\n")
-    os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns))
+    # Linux stamps ctime from a coarse clock, so it can trail time_ns() taken just before.
+    deadline = started + 1_000_000_000
+    while True:
+        with source.open("a", encoding="utf-8") as stream:
+            stream.write("\n")
+        os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns))
+        if source.stat().st_ctime_ns >= started or time.time_ns() > deadline:
+            break
+        time.sleep(0.001)
+    assert source.stat().st_ctime_ns >= started
+    assert source.stat().st_mtime_ns == before.st_mtime_ns
     status, reply = move_symbol_request(node_fixture, symbol_root, started_at_ns=started)
     assert status == 1 and reply["error"]["code"] == "BACKEND_RACE", reply
     assert reply["error"]["details"] == {"path": "src/shapes.ts"}

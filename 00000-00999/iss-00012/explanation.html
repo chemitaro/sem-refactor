@@ -9,51 +9,73 @@
 <!-- ▼ 説明資料の本文（Markdown）。編集するのはこのブロックだけです。 -->
 <script type="text/markdown" id="ds-source">
 ---
-title: この Scope の説明資料（題名を書き換えます）
-lead: この資料で理解できることを、初めて読む人にも分かるように1〜2文で書きます。
+title: TypeScript の move-file と tsconfig の文脈
+lead: ファイルやディレクトリを移動したときに、TypeScript の import を対象自身の tsserver で書き換える仕組みと、複数の tsconfig をどう扱うかを説明します。
 category: 説明資料
 audience: 本日チームに加わった新メンバー
-status: 下書き
+status: 仕様
 ---
-
-<!-- spec-dock:explanation-skeleton -->
-<!-- 雛形から書き換えたら、上の印の行を消します。印が残っていると、検査は「雛形のまま」と判定します。 -->
 
 ## この資料で分かること
 
 :::summary
-- 読み終えたときに理解できていることを、1文ずつ書きます。
-- 背景、仕組み、失敗時の動き、確認方法のうち、特に伝えたい点を選びます。
-- 短い Scope なら、1〜2項目でかまいません。
+- `move-file` が、tsserver の `getEditsForFileRename` の結果を ChangePlan（編集してから移動）に変える流れ。
+- `tsconfig.test.json` のような標準の名前でない設定を、対象を汚さずに tsserver に読ませる方法（外の一時ディレクトリの extends の包み）。
+- 複数の tsconfig の文脈を1つずつ計算し、同じファイルの結果が食い違えば止める理由。
+- 止まる条件と、3つの TypeScript の版で統合核から通して確かめる方法。
 :::
 
 ## 背景と目的
 
-なぜこの Scope に取り組むのか、どの問題を解決するのかを具体的に説明します。
+iss-00011 で、対象自身の tsserver を安全に起動する土台と `rename-symbol` ができました。この Issue は同じ土台の上に `move-file` を足します。
+tsserver は `tsconfig.json` と `jsconfig.json` という名前の設定しかプロジェクトとして読みません。また、読み込んだ全プロジェクトの結果をファイルごとに「最初のもの」で黙ってまとめます。
+そのままでは、テスト用の `tsconfig.test.json` にだけ含まれるファイルの import が更新されず、設定ごとに違う書き換えが出ても気づけません。
 
 ## 全体の構成
 
-構成要素の役割と関係を説明します。図は、理解を大きく助ける場合だけ入れます。
-
 ```plantuml id=overview
 @startuml
-title 全体の構成
+title move-file の流れ
 top to bottom direction
 actor "利用者" as User
-component "説明対象の仕組み" as System
-database "データ" as Data
-User -> System : 操作する
-System -> Data : 読み書きする
-System --> User : 結果を返す
+component "統合核" as Core
+component "backend.mjs" as Backend
+folder "OS の一時ディレクトリ\n(包みの tsconfig.json)" as Tmp
+component "tsserver（文脈ごとに1つ）" as Tss
+User -> Core : move-file --from --to
+Core -> Backend : 要求の JSON
+Backend -> Backend : 要求・移動先・プラグインを確認
+Backend -> Tmp : 標準の名前でない設定の包みを書く
+Backend -> Tss : openExternalProject / getEditsForFileRename
+Tss --> Backend : 文脈ごとの編集
+Backend -> Backend : 突き合わせ（同じなら1つ、違えば conflicts）
+Backend -> Tmp : 消す
+Backend --> Core : ChangePlan（edits + moves）
 @enduml
 ```
 
+- **文脈**: `--tsconfig` を指定すればその設定だけ、なければ対象の下で見つかった `tsconfig*.json`・`jsconfig*.json` のすべてです。使わない設定は `TSCONFIG_NOT_SEARCHED` の警告に出ます。
+- **包み**: `tsconfig.test.json` などは、OS の一時ディレクトリに `{"extends": "<元の設定>"}` という `tsconfig.json` を書いて読ませます。対象の中には何も作りません。`${configDir}` などで包みが元と違うプロジェクトになると、`tsc --showConfig` の比較で見つけて止まります。
+- **文脈ごとの tsserver**: 1つの tsserver に1つの文脈だけを読ませ、結果を分けて受け取ります。
+- **突き合わせ**: 同じファイルに複数の文脈が同じ最終の内容を出せば1つにまとめ、違えば `conflicts` を返して統合核が `PLAN_CONFLICT` で止めます。編集を出さない文脈は食い違いとみなしません。
+- **ディレクトリの移動**: 下のすべての通常のファイルをファイルごとの移動にします。UTF-8 でないファイルも移動し、ハッシュだけを取ります。
+
+## 止まる条件
+
+| 状況 | code |
+|---|---|
+| 移動先がすでにある、途中がファイル | `DESTINATION_EXISTS` |
+| `from` がない・リンク、`to` が `from` の下 | `INVALID_REQUEST` |
+| 空のディレクトリ、リンクを含むディレクトリ、プラグインの宣言、包みが元と違う | `UNSUPPORTED_TARGET` |
+| 文脈によって同じファイルの結果が違う | `PLAN_CONFLICT`（統合核） |
+| 計算中にファイルが書き換わった | `BACKEND_RACE` |
+
 ## 確認方法
 
-読者が手元で確かめられる手順を書きます。
-
 ```sh
-spec-dock active show --json
+cd backends/typescript && pnpm install --frozen-lockfile && pnpm run check
+cd ../.. && CI=1 uv run pytest tests/test_typescript_move.py
+uv run sem-refactor move-file --root <対象> --from src/util.ts --to src/lib/util.ts --language typescript
 ```
 </script>
 <script src="../../../design-system/ds.js"></script>

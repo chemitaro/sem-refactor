@@ -5,6 +5,7 @@ import signal
 import stat
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from .boundary import checked_parent, outside, symlink_source
@@ -12,6 +13,12 @@ from .errors import SemRefactorError
 from .fsrules import NON_FILE_OPEN_ERRORS
 
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+@dataclass(frozen=True)
+class PreContent:
+    data: bytes
+    mode: int
 
 
 @contextmanager
@@ -36,7 +43,11 @@ class FileOps:
 
     @contextmanager
     def open_parent(
-        self, rel: str, *, on_create: Callable[[str, int], None] | None = None
+        self,
+        rel: str,
+        *,
+        on_create: Callable[[str, int], None] | None = None,
+        reading: bool = False,
     ) -> Generator[tuple[int, str], None, None]:
         parent = checked_parent(self.root, self.git_tops, rel)
         directory_fd = os.dup(self.root_fd)
@@ -65,6 +76,8 @@ class FileOps:
                         raise
                 except OSError as exc:
                     if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                        if reading and not stat.S_ISLNK(self.lstat(directory_fd, name).st_mode):
+                            raise NotADirectoryError(name) from exc
                         raise outside(rel, "changed_during_apply") from exc
                     raise
                 os.close(directory_fd)
@@ -132,7 +145,9 @@ class FileOps:
     def lstat(self, parent_fd: int, leaf: str) -> os.stat_result:
         return os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
 
-    def read_file(self, parent_fd: int, leaf: str, rel: str) -> tuple[bytes, int] | None:
+    def read_file(
+        self, parent_fd: int, leaf: str, rel: str, *, max_bytes: int = -1
+    ) -> tuple[bytes, int] | None:
         try:
             fd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
         except OSError as exc:
@@ -146,10 +161,18 @@ class FileOps:
             if not stat.S_ISREG(mode):
                 return None
             with os.fdopen(fd, "rb", closefd=False) as stream:
-                return stream.read(), stat.S_IMODE(mode)
+                return stream.read(max_bytes), stat.S_IMODE(mode)
         finally:
             os.close(fd)
 
     def hash_file(self, parent_fd: int, leaf: str, rel: str) -> str | None:
         file = self.read_file(parent_fd, leaf, rel)
         return None if file is None else hash_bytes(file[0])
+
+    def read_pre_path(self, rel: str) -> PreContent | None:
+        try:
+            with self.open_parent(rel, reading=True) as (parent_fd, leaf):
+                file = self.read_file(parent_fd, leaf, rel)
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        return None if file is None else PreContent(*file)

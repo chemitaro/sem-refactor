@@ -10,7 +10,34 @@ from sem_refactor import cli
     ("args", "command"),
     [
         ([], None),
-        (["doctor"], None),
+        (["move-file"], "move-file"),
+        (["move-symbol", "--root", ".", "--from", "a.py", "--to", "b.py"], "move-symbol"),
+        (["rename-symbol", "--root", ".", "--file", "a.py", "--symbol", "a"], "rename-symbol"),
+        *[
+            (["move-file", "--root", ".", "--from", "a.py", "--to", "b.py", *extra], "move-file")
+            for extra in [
+                ["--unknown"],
+                ["--timeout", "0"],
+                ["--timeout", "-1"],
+                ["--timeout", "nan"],
+                ["--timeout", "inf"],
+                ["--timeout", "bad"],
+                ["--language", "ruby"],
+            ]
+        ],
+        (["doctor"], "doctor"),
+        *[
+            (["doctor", "--root", ".", *extra], "doctor")
+            for extra in [
+                ["--unknown"],
+                ["--timeout", "0"],
+                ["--timeout", "-1"],
+                ["--timeout", "nan"],
+                ["--timeout", "inf"],
+                ["--timeout", "bad"],
+                ["--language", "ruby"],
+            ]
+        ],
         (["apply", "--root", "."], "apply"),
         (["apply", "--root", ".", "--plan", "p", "--other"], "apply"),
     ],
@@ -42,7 +69,17 @@ def test_invalid_arguments(
     assert envelope["error"]["details"] == {}
 
 
-@pytest.mark.parametrize("args", [["--help"], ["apply", "-h"]])
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--help"],
+        ["apply", "-h"],
+        ["doctor", "-h"],
+        ["move-file", "-h"],
+        ["move-symbol", "-h"],
+        ["rename-symbol", "-h"],
+    ],
+)
 def test_help(args: list[str]) -> None:
     result = subprocess.run(["sem-refactor", *args], capture_output=True, text=True)
     assert result.returncode == 0

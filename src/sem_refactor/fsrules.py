@@ -1,5 +1,4 @@
 import errno
-import hashlib
 import os
 import stat
 import unicodedata
@@ -94,19 +93,3 @@ def destination_exists(root: Path, rel: str, *, move_source: str | None = None) 
         except (FileNotFoundError, NotADirectoryError):
             pass
     return True
-
-
-def sha256_of_file(root: Path, rel: str) -> str | None:
-    try:
-        fd = os.open(root / rel, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError as exc:
-        if exc.errno == errno.ELOOP or exc.errno in NON_FILE_OPEN_ERRORS:
-            return None
-        raise
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return None
-        with os.fdopen(fd, "rb", closefd=False) as stream:
-            return "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
-    finally:
-        os.close(fd)

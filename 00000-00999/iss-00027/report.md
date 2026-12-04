@@ -63,6 +63,14 @@ ID: "iss-00027"
 - `uv run pytest tests/test_apply.py tests/test_preview.py` は138件通過、T-06 1件スキップ。`uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 20faa5c` はすべて終了コード0。全体は966件通過、3件スキップ（通常実行時の e2e、T-06 と Skill installer の大小文字を区別する対象が必要なケース）、Rope 警告4件。
 - コミット後の `SEM_REFACTOR_E2E=1 uv run pytest tests/e2e -v` は1件通過、終了コード0。HEAD は同じで作業ツリーはクリーン。
 
+#### S-06 追加修正（fqg2 attempt 01）
+
+- コミット `8f234c69de849afb4ffa374e6f1e0c617fced994`（親は `f667e3d55203804799f9019830a3527266d4e122`）。
+- T-13(f) はバックエンドの片付け中の SIGINT で作業ディレクトリが残り、T-13(g) は計画・退避・バックエンドの3経路すべてで差し替え後のディレクトリが消えることを修正前に確認した。修正後は片付けを終えてから SIGINT が伝わり、差し替え済みの内容が残って元の例外インスタンスが伝わることを確認した。片付けに絞った11件はすべて通過。
+- 判断。作成直後のデバイス番号と inode 番号を控え、片付け時に同じディレクトリであることを照合した。片付けの間は SIGINT を保留する。空の `backup/` の削除条件、共有する `plans/` と `tmp/` の扱いは従来の仕様どおり。要件・設計・計画の SHA-256 は変更なし。
+- `uv run pytest tests/test_apply.py tests/test_preview.py tests/test_backend.py` は206件通過、T-06 1件スキップ。`uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 20faa5c` は終了コード0。全体は997件通過、3件スキップ（通常実行時の e2e と大小文字を区別する対象が必要な2件）、Rope 警告4件。
+- コミット後の `SEM_REFACTOR_E2E=1 uv run pytest tests/e2e -v` は1件通過、終了コード0。同じ HEAD で作業ツリーはクリーン。
+
 ## Residual Risks / Follow-ups
 
 - 一時ファイルの読み直し中に同じ利用者が同じサイズで書き換え、更新が対象ファイルシステムの mtime の粒度内に収まる場合は検出できないことがある。仕様再レビューの P3 の判断に従い、制約上の対象外とはせず残る限界として記録した。

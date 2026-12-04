@@ -1,0 +1,673 @@
+from __future__ import annotations
+
+import ast
+import errno
+import io
+import keyword
+import stat
+import tokenize
+import unicodedata
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import NoReturn
+
+from .movefile import containing_folder, file_package, from_module, has_initializer, package_chain
+from .protocol import BackendError
+from .symbols import SymbolLocation, bindings, character_column, qualified_name, statements
+from .workspace import Warning, read_source, source_lstat
+
+
+def _unsupported(path: str, reason: str, line: int | None = None) -> NoReturn:
+    details: dict[str, object] = {"path": path, "reason": reason}
+    if line is not None:
+        details["line"] = line
+    raise BackendError("UNSUPPORTED_TARGET", f"Cannot move symbol: {reason}", details)
+
+
+def _invalid_path(path: str, reason: str, field: str) -> NoReturn:
+    raise BackendError(
+        "INVALID_REQUEST",
+        f"Invalid move-symbol {field}: {reason}",
+        {"field": field, "path": path, "reason": reason},
+    )
+
+
+def _identifier(value: str) -> bool:
+    return value.isidentifier() and not keyword.iskeyword(value)
+
+
+def _parse(content: bytes, path: str) -> ast.Module:
+    try:
+        return ast.parse(content, filename=path)
+    except SyntaxError as error:
+        details: dict[str, object] = {"path": path}
+        if error.lineno is not None:
+            details["line"] = error.lineno
+        raise BackendError("UNSUPPORTED_SYNTAX", error.msg, details) from error
+
+
+def _same_name(name: str, symbol: str) -> bool:
+    return unicodedata.normalize("NFKC", name) == symbol
+
+
+def _assignment_value(node: ast.stmt) -> ast.expr | None:
+    if isinstance(node, ast.Assign):
+        if any(isinstance(target, ast.Name) and target.id == "__all__" for target in node.targets):
+            return node.value
+    elif (
+        (
+            isinstance(node, ast.AnnAssign)
+            or isinstance(node, ast.AugAssign)
+            and isinstance(node.op, ast.Add)
+        )
+        and isinstance(node.target, ast.Name)
+        and node.target.id == "__all__"
+    ):
+        return node.value
+    return None
+
+
+def _selected_statement(
+    module: ast.Module, path: str, symbol: str
+) -> tuple[ast.stmt, SymbolLocation]:
+    scope = bindings(module.body)
+    matches = [binding for binding in scope if _same_name(binding.name, symbol)]
+    if not matches:
+        candidates = list(
+            dict.fromkeys(
+                binding.name for binding in scope if not isinstance(binding.node, ast.alias)
+            )
+        )[:50]
+        raise BackendError(
+            "SYMBOL_NOT_FOUND",
+            "Symbol was not found",
+            {"symbol": symbol, "candidates": candidates},
+        )
+    if len(matches) > 1:
+        raise BackendError(
+            "SYMBOL_AMBIGUOUS",
+            "Multiple bindings match the symbol",
+            {"symbol": symbol, "candidates": [{"line": item.node.lineno} for item in matches]},
+        )
+
+    binding = matches[0]
+    node = binding.node
+    if isinstance(node, ast.alias):
+        _unsupported(path, "import", node.lineno)
+    statement = binding.statement
+    if statement not in module.body:
+        _unsupported(path, "not_top_level", node.lineno)
+    if not (
+        isinstance(statement, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+        or isinstance(statement, ast.Assign)
+        and len(statement.targets) == 1
+        and isinstance(statement.targets[0], ast.Name)
+        or isinstance(statement, ast.AnnAssign)
+        and isinstance(statement.target, ast.Name)
+        and statement.value is not None
+    ):
+        _unsupported(path, "unsupported_assignment", node.lineno)
+    start = statement.lineno
+    if isinstance(statement, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+        start = min((start, *(item.lineno for item in statement.decorator_list)))
+    end = statement.end_lineno or statement.lineno
+    for other in module.body:
+        if (
+            other is not statement
+            and other.lineno <= end
+            and (other.end_lineno or other.lineno) >= start
+        ):
+            _unsupported(path, "shared_line", other.lineno)
+    for item in ast.walk(module):
+        if isinstance(item, ast.Global) and any(_same_name(name, symbol) for name in item.names):
+            _unsupported(path, "global_statement", item.lineno)
+    for item in module.body:
+        value = _assignment_value(item)
+        if isinstance(value, (ast.List, ast.Tuple)) and any(
+            isinstance(element, ast.Constant)
+            and isinstance(element.value, str)
+            and _same_name(element.value, symbol)
+            for element in value.elts
+        ):
+            _unsupported(path, "listed_in_all", item.lineno)
+    return statement, binding.location()
+
+
+def _source_alias(alias: ast.alias, symbol: str) -> bool:
+    return _same_name(alias.name, symbol) and (
+        alias.asname is None or _same_name(alias.asname, symbol)
+    )
+
+
+@dataclass(frozen=True)
+class SymbolMove:
+    source: str
+    destination: str
+    symbol: str
+    source_folders: tuple[str, ...]
+    source_folder: PurePosixPath
+    destination_folder: PurePosixPath
+    destination_exists: bool
+    location: SymbolLocation
+
+    @property
+    def source_module(self) -> str:
+        return qualified_name(self.source, self.source_folders, self.symbol).rpartition(".")[0]
+
+    @property
+    def destination_module(self) -> str:
+        return qualified_name(self.destination, self.source_folders, self.symbol).rpartition(".")[0]
+
+    def rewrite_imports(self, originals: dict[str, bytes]) -> dict[str, str]:
+        updated: dict[str, str] = {}
+        source_module = self.source_module
+        destination_module = self.destination_module
+        for path, content in sorted(originals.items()):
+            if path == self.source:
+                continue
+            try:
+                module = ast.parse(content)
+            except SyntaxError:
+                continue
+            package = file_package(path, self.source_folders)
+            destination = path == self.destination
+            nodes = module.body if destination else ast.walk(module)
+            rewrites: list[tuple[ast.ImportFrom, list[str]]] = []
+            for node in nodes:
+                if (
+                    not isinstance(node, ast.ImportFrom)
+                    or from_module(node, package) != source_module
+                ):
+                    continue
+                moved = [
+                    alias
+                    for alias in node.names
+                    if (
+                        _source_alias(alias, self.symbol)
+                        if destination
+                        else _same_name(alias.name, self.symbol)
+                    )
+                ]
+                if not moved:
+                    continue
+                remaining = [alias for alias in node.names if alias not in moved]
+                original_module = "." * node.level + (node.module or "")
+                statements = [_import_text(original_module, remaining)] if remaining else []
+                if not destination:
+                    new_module = _relative_or_absolute(node.level, package, destination_module)
+                    statements.append(_import_text(new_module, moved))
+                rewrites.append((node, statements))
+            if rewrites:
+                updated[path] = _apply_import_rewrites(
+                    path, content, rewrites, destination=destination
+                )
+        return updated
+
+    def check_result(
+        self, originals: dict[str, bytes], before_rope: dict[str, bytes], final: dict[str, bytes]
+    ) -> tuple[Warning, ...]:
+        before = _parsed_modules(originals, self.source_folders)
+        after = _parsed_modules(final, self.source_folders)
+        imports, attributes = _reference_index(after)
+        key = (self.source_module, self.symbol)
+        cycle = self._cycle_line(after)
+        removed, warnings = self._removed_imports(
+            _parsed_modules(before_rope, self.source_folders), before, after, imports, attributes
+        )
+        issues = (
+            ("import_not_rewritten", imports.get(key, [])),
+            (
+                "reference_not_rewritten",
+                [(path, line) for path, line in attributes.get(key, []) if path != self.source],
+            ),
+            ("move_incomplete", self._incomplete(after)),
+            (
+                "circular_import",
+                (
+                    [(self.destination, cycle)]
+                    if cycle is not None and self._cycle_line(before) is None
+                    else []
+                ),
+            ),
+            ("destination_name_collision", self._new_collisions(before, after)),
+            ("import_removed_in_use", removed),
+        )
+        count = sum(len(sites) for _, sites in issues)
+        for reason, sites in issues:
+            if sites:
+                path, line = min(sites)
+                raise BackendError(
+                    "UNSUPPORTED_TARGET",
+                    f"Unsafe symbol move: {reason}",
+                    {"reason": reason, "path": path, "line": line, "count": count - 1},
+                )
+        return warnings
+
+    def _incomplete(self, after: dict[str, _ParsedModule]) -> list[_Site]:
+        sites: list[_Site] = []
+        source = after.get(self.source)
+        if source is not None:
+            lines = _definition_lines(source, self.symbol)
+            if lines:
+                sites.append((self.source, lines[0]))
+        destination = after.get(self.destination)
+        if destination is not None:
+            lines = _definition_lines(destination, self.symbol)
+            if len(lines) != 1:
+                sites.append((self.destination, lines[1] if lines else 1))
+        return sites
+
+    def _new_collisions(
+        self, before: dict[str, _ParsedModule], after: dict[str, _ParsedModule]
+    ) -> list[_Site]:
+        destination = after.get(self.destination)
+        if destination is None:
+            return []
+        original = before.get(self.destination)
+        original_counts = (
+            Counter(binding.name for binding in bindings(original.tree.body))
+            if original is not None
+            else Counter[str]()
+        )
+        seen: Counter[str] = Counter()
+        sites: list[_Site] = []
+        for binding in bindings(destination.tree.body):
+            seen[binding.name] += 1
+            if seen[binding.name] == 2 and original_counts[binding.name] <= 1:
+                sites.append((self.destination, binding.node.lineno))
+        return sites
+
+    def _removed_imports(
+        self,
+        before_rope: dict[str, _ParsedModule],
+        before: dict[str, _ParsedModule],
+        after: dict[str, _ParsedModule],
+        imports: _ReferenceIndex,
+        attributes: _ReferenceIndex,
+    ) -> tuple[list[_Site], tuple[Warning, ...]]:
+        source = before.get(self.source)
+        carried_names = (
+            _used_by_definition(source, self.symbol) if source is not None else set[str]()
+        )
+        source_module = self.source_module
+        moved_symbol_modules = {source_module, self.destination_module}
+        sites: list[_Site] = []
+        warnings: list[Warning] = []
+        for path, module in sorted(before_rope.items()):
+            final = after.get(path)
+            if final is None:
+                continue
+            bound_after = {binding.name for binding in bindings(final.tree.body)}
+            removed: dict[str, bool] = {}
+            for imported in _import_aliases(module, statements(module.tree.body)):
+                name = imported.local_name
+                if name in bound_after:
+                    continue
+                expected = (
+                    imported.module == source_module
+                    or imported.parent in moved_symbol_modules
+                    and imported.alias.name == self.symbol
+                    or path == self.source
+                    and name in carried_names
+                )
+                removed[name] = removed.get(name, True) and expected
+            for name in sorted(removed):
+                key = (module.name, name)
+                uses = [
+                    site
+                    for reference in (imports, attributes)
+                    for site in reference.get(key, [])
+                    if site[0] != path
+                ]
+                sites.extend(uses)
+                if not uses and not removed[name]:
+                    warnings.append(
+                        {
+                            "code": "IMPORT_REMOVED",
+                            "message": f"Rope removed the unused import of {name} from {path}",
+                            "path": path,
+                        }
+                    )
+        return sites, tuple(warnings)
+
+    def _cycle_line(self, modules: dict[str, _ParsedModule]) -> int | None:
+        source = modules.get(self.source)
+        destination = modules.get(self.destination)
+        if source is None or destination is None:
+            return None
+        if _runtime_import_line(source, destination.name) is None:
+            return None
+        return _runtime_import_line(destination, source.name)
+
+    def check_listing(self, shadow: Path, originals: dict[str, bytes]) -> None:
+        for path, exists in ((self.source, True), (self.destination, self.destination_exists)):
+            if exists and path not in originals:
+                _unsupported(path, "not_in_listing")
+        for path, folder, reason in (
+            (self.source, self.source_folder, "source_not_in_package"),
+            (self.destination, self.destination_folder, "destination_not_in_package"),
+        ):
+            for directory in package_chain(PurePosixPath(path).parent, folder):
+                if not has_initializer(shadow, directory):
+                    _unsupported(directory.as_posix(), reason)
+            if has_initializer(shadow, folder):
+                _unsupported(folder.as_posix(), "source_folder_is_package")
+
+    def check_star_imports(self, originals: dict[str, bytes]) -> None:
+        for path, content in originals.items():
+            if path in (self.source, self.destination):
+                continue
+            try:
+                module = ast.parse(content)
+            except SyntaxError:
+                continue
+            package = file_package(path, self.source_folders)
+            for node in ast.walk(module):
+                if (
+                    isinstance(node, ast.ImportFrom)
+                    and from_module(node, package) == self.source_module
+                    and any(alias.name == "*" for alias in node.names)
+                ):
+                    _unsupported(path, "star_import", node.lineno)
+
+
+@dataclass(frozen=True)
+class _ParsedModule:
+    name: str
+    package: tuple[str, ...]
+    tree: ast.Module
+
+
+def _parsed_modules(
+    files: dict[str, bytes], source_folders: tuple[str, ...]
+) -> dict[str, _ParsedModule]:
+    modules: dict[str, _ParsedModule] = {}
+    for path, content in files.items():
+        try:
+            module = ast.parse(content)
+        except SyntaxError:
+            continue
+        modules[path] = _ParsedModule(
+            qualified_name(path, source_folders, "").removesuffix("."),
+            file_package(path, source_folders),
+            module,
+        )
+    return modules
+
+
+_Site = tuple[str, int]
+_ReferenceIndex = dict[tuple[str, str], list[_Site]]
+
+
+@dataclass(frozen=True)
+class _ImportedAlias:
+    alias: ast.alias
+    parent: str | None
+    statement: ast.Import | ast.ImportFrom
+
+    @property
+    def module(self) -> str | None:
+        if self.parent is not None:
+            return f"{self.parent}.{self.alias.name}"
+        return self.alias.name if isinstance(self.statement, ast.Import) else None
+
+    @property
+    def local_name(self) -> str:
+        return self.alias.asname or self.alias.name.split(".")[0]
+
+    @property
+    def qualifier(self) -> str:
+        return self.alias.asname or self.alias.name
+
+
+def _import_aliases(module: _ParsedModule, nodes: Iterable[ast.AST]) -> Iterator[_ImportedAlias]:
+    for node in nodes:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            parent = from_module(node, module.package) if isinstance(node, ast.ImportFrom) else None
+            for alias in node.names:
+                if alias.name != "*":
+                    yield _ImportedAlias(alias, parent, node)
+
+
+def _reference_index(
+    modules: dict[str, _ParsedModule],
+) -> tuple[_ReferenceIndex, _ReferenceIndex]:
+    imports: _ReferenceIndex = defaultdict(list)
+    attributes: _ReferenceIndex = defaultdict(list)
+    for path, module in modules.items():
+        qualifiers: dict[str, set[str]] = defaultdict(set)
+        imported_names: set[tuple[str, str, ast.Import | ast.ImportFrom]] = set()
+        for imported in _import_aliases(module, ast.walk(module.tree)):
+            if imported.module is not None:
+                qualifiers[imported.qualifier].add(imported.module)
+            if imported.parent is not None:
+                imported_names.add((imported.parent, imported.alias.name, imported.statement))
+        for parent, name, statement in imported_names:
+            imports[parent, name].append((path, statement.lineno))
+        if qualifiers:
+            for node in ast.walk(module.tree):
+                if isinstance(node, ast.Attribute) and (name := _dotted(node.value)) is not None:
+                    for parent in qualifiers.get(name, ()):
+                        attributes[parent, node.attr].append((path, node.lineno))
+    return imports, attributes
+
+
+def _definition_lines(module: _ParsedModule, symbol: str) -> list[int]:
+    return [
+        binding.node.lineno
+        for binding in bindings(module.tree.body)
+        if _same_name(binding.name, symbol) and not isinstance(binding.node, ast.alias)
+    ]
+
+
+def _used_by_definition(module: _ParsedModule, symbol: str) -> set[str]:
+    return {
+        node.id
+        for binding in bindings(module.tree.body)
+        if _same_name(binding.name, symbol) and not isinstance(binding.node, ast.alias)
+        for node in ast.walk(binding.statement)
+        if isinstance(node, ast.Name)
+    }
+
+
+def _dotted(node: ast.expr) -> str | None:
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return None
+    return ".".join((node.id, *reversed(parts)))
+
+
+def _runtime_imports(module: _ParsedModule) -> Iterator[ast.Import | ast.ImportFrom]:
+    guarded = {
+        child
+        for node in ast.walk(module.tree)
+        if isinstance(node, ast.If)
+        and _dotted(node.test) in {"TYPE_CHECKING", "typing.TYPE_CHECKING"}
+        for statement in node.body
+        for child in ast.walk(statement)
+        if isinstance(child, (ast.Import, ast.ImportFrom))
+    }
+    for node in statements(module.tree.body):
+        if isinstance(node, (ast.Import, ast.ImportFrom)) and node not in guarded:
+            yield node
+
+
+def _runtime_import_line(module: _ParsedModule, name: str) -> int | None:
+    for node in _runtime_imports(module):
+        if isinstance(node, ast.Import):
+            if any(alias.name == name for alias in node.names):
+                return node.lineno
+        else:
+            parent = from_module(node, module.package)
+            if (
+                parent == name
+                or parent is not None
+                and any(f"{parent}.{alias.name}" == name for alias in node.names)
+            ):
+                return node.lineno
+    return None
+
+
+def _relative_or_absolute(level: int, package: tuple[str, ...], destination: str) -> str:
+    if level:
+        base = ".".join(package[: len(package) - level + 1]) + "."
+        if destination.startswith(base):
+            return "." * level + destination[len(base) :]
+    return destination
+
+
+def _import_text(module: str, names: list[ast.alias]) -> str:
+    listed = ", ".join(
+        f"{alias.name} as {alias.asname}" if alias.asname else alias.name for alias in names
+    )
+    return f"from {module} import {listed}"
+
+
+def _apply_import_rewrites(
+    path: str,
+    content: bytes,
+    rewrites: list[tuple[ast.ImportFrom, list[str]]],
+    *,
+    destination: bool,
+) -> str:
+    encoding, _ = tokenize.detect_encoding(io.BytesIO(content).readline)
+    with io.StringIO(content.decode(encoding), newline=None) as stream:
+        text = stream.read()
+    lines = text.split("\n")
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line) + 1)
+    original = text
+    for node, replacement_lines in sorted(
+        rewrites, key=lambda item: (item[0].lineno, item[0].col_offset), reverse=True
+    ):
+        assert node.end_lineno is not None and node.end_col_offset is not None
+        first = node.lineno - 1
+        last = node.end_lineno - 1
+        first_column = character_column(lines[first], node.col_offset)
+        last_column = character_column(lines[last], node.end_col_offset)
+        start = offsets[first] + first_column
+        end = offsets[last] + last_column
+        prefix = lines[first][:first_column]
+        suffix = lines[last][last_column:].lstrip()
+        if (destination or len(replacement_lines) == 2) and (
+            prefix.strip() or suffix and not suffix.startswith("#")
+        ):
+            _unsupported(path, "import_not_rewritable", node.lineno)
+        tokens = tokenize.generate_tokens(io.StringIO(original[start:end]).readline)
+        if any(token.type == tokenize.COMMENT for token in tokens):
+            _unsupported(path, "import_not_rewritable", node.lineno)
+        if not replacement_lines:
+            start = offsets[first]
+            end = min(offsets[last + 1], len(original))
+        replacement = ("\n" + prefix).join(replacement_lines)
+        text = text[:start] + replacement + text[end:]
+    return text
+
+
+def _check_source(root: Path, source: str) -> None:
+    try:
+        mode = source_lstat(root, source).st_mode
+    except FileNotFoundError:
+        _invalid_path(source, "source_not_found", "from")
+    except ValueError:
+        _unsupported(source, "not_a_module")
+    except OSError as error:
+        if error.errno not in {errno.ENOTDIR, errno.ELOOP}:
+            raise
+        _unsupported(source, "not_a_module")
+    if not stat.S_ISREG(mode) or not source.endswith(".py"):
+        _unsupported(source, "not_a_module")
+    if PurePosixPath(source).name == "__init__.py":
+        _unsupported(source, "init_module")
+
+
+def _destination_exists(root: Path, destination: str) -> bool:
+    try:
+        mode = source_lstat(root, destination).st_mode
+    except ValueError:
+        _invalid_path(destination, "not_a_module_path", "to")
+    except OSError as error:
+        if error.errno not in {errno.ENOENT, errno.ENOTDIR, errno.ELOOP}:
+            raise
+        parent = PurePosixPath(destination).parent.as_posix()
+        if parent == ".":
+            return False
+        try:
+            if stat.S_ISDIR(source_lstat(root, parent).st_mode):
+                return False
+        except OSError as parent_error:
+            if parent_error.errno not in {errno.ENOENT, errno.ENOTDIR, errno.ELOOP}:
+                raise
+        _unsupported(destination, "destination_parent_missing")
+    if not stat.S_ISREG(mode):
+        _unsupported(destination, "not_a_module")
+    return True
+
+
+def _read_module(root: Path, path: str) -> ast.Module:
+    content = read_source(root, path)
+    if content is None:
+        raise BackendError("BACKEND_RACE", "Target changed during planning", {"path": path})
+    return _parse(content, path)
+
+
+def validate_move_symbol(
+    root: Path,
+    source: str,
+    symbol: str,
+    destination: str,
+    source_folders: tuple[str, ...],
+) -> SymbolMove:
+    if not _identifier(symbol):
+        raise BackendError("INVALID_REQUEST", "Expected a Python identifier", {"field": "symbol"})
+    normalized = unicodedata.normalize("NFKC", symbol)
+    _check_source(root, source)
+    if destination == source:
+        _invalid_path(destination, "same_path", "to")
+    path = PurePosixPath(destination)
+    if not destination.endswith(".py"):
+        _invalid_path(destination, "not_a_module_path", "to")
+    if path.name == "__init__.py":
+        _unsupported(destination, "init_module")
+    source_folder = containing_folder(PurePosixPath(source), source_folders)
+    destination_folder = containing_folder(path, source_folders)
+    if not all(
+        _identifier(part) for part in path.relative_to(destination_folder).with_suffix("").parts
+    ):
+        _invalid_path(destination, "not_a_module_path", "to")
+    exists = _destination_exists(root, destination)
+    _, location = _selected_statement(_read_module(root, source), source, normalized)
+    move = SymbolMove(
+        source,
+        destination,
+        normalized,
+        source_folders,
+        source_folder,
+        destination_folder,
+        exists,
+        location,
+    )
+    if exists:
+        module = _read_module(root, destination)
+        package = file_package(destination, source_folders)
+        allowed = {
+            alias
+            for node in module.body
+            if isinstance(node, ast.ImportFrom) and from_module(node, package) == move.source_module
+            for alias in node.names
+            if _source_alias(alias, normalized)
+        }
+        for binding in bindings(module.body):
+            if _same_name(binding.name, normalized) and binding.node not in allowed:
+                raise BackendError(
+                    "DESTINATION_EXISTS",
+                    "Destination already binds the moved symbol",
+                    {"path": destination, "symbol": symbol, "line": binding.node.lineno},
+                )
+    return move

@@ -87,7 +87,7 @@ def source_lstat(root: Path, path: str) -> os.stat_result:
         return os.lstat(name, dir_fd=directory)
 
 
-def _read_source(root: Path, path: str, *, reject_symlink: bool = False) -> bytes | None:
+def read_source(root: Path, path: str, *, reject_symlink: bool = False) -> bytes | None:
     try:
         with _parent(root, path) as (directory, name):
             mode = os.lstat(name, dir_fd=directory).st_mode
@@ -180,7 +180,7 @@ def _copy_sources(root: Path, shadow: Path, include_tree: str | None) -> dict[st
     hashes: dict[str, str] = {}
     for path in _source_paths(root, include_tree):
         in_package = include_tree is not None and path.startswith(include_tree + "/")
-        data = _read_source(root, path, reject_symlink=in_package)
+        data = read_source(root, path, reject_symlink=in_package)
         if data is None:
             continue
         destination = shadow / path

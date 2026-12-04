@@ -92,16 +92,12 @@ def read_request(stream: BinaryIO, cwd: Path) -> Request:
     if request["protocol"] != PROTOCOL:
         raise _invalid("protocol")
     operation = request["operation"]
-    if operation == "move-symbol":
-        raise BackendError(
-            "INVALID_REQUEST",
-            "Operation is not implemented",
-            {
-                "field": "operation",
-                "reason": "operation_not_implemented",
-            },
-        )
-    if not isinstance(operation, str) or operation not in ("doctor", "rename-symbol", "move-file"):
+    if not isinstance(operation, str) or operation not in (
+        "doctor",
+        "rename-symbol",
+        "move-file",
+        "move-symbol",
+    ):
         raise _invalid("operation")
     root_value = request["root"]
     if (
@@ -121,6 +117,7 @@ def read_request(stream: BinaryIO, cwd: Path) -> Request:
         "doctor": set(),
         "rename-symbol": {"file", "symbol", "new_name"},
         "move-file": {"from", "to"},
+        "move-symbol": {"from", "symbol", "to"},
     }
     if args.keys() != expected_args[operation] or any(
         not isinstance(arg, str) or not arg for arg in args.values()
@@ -144,9 +141,13 @@ def _execute(request: Request) -> dict[str, object]:
 
         return {"checks": checks(request.root, request.options)}
 
-    from .operations import move_file, rename_symbol
+    from .operations import move_file, move_symbol, rename_symbol
 
-    operate = move_file if request.operation == "move-file" else rename_symbol
+    operate = {
+        "move-file": move_file,
+        "move-symbol": move_symbol,
+        "rename-symbol": rename_symbol,
+    }[request.operation]
     return {"plan": operate(request, Path.cwd())}
 
 

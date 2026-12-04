@@ -18,7 +18,7 @@ from rope.base.project import Project
 from rope.base.pyobjectsdef import PyModule
 from rope.refactor.importutils import ImportTools
 from rope.refactor.importutils.importinfo import FromImport, ImportContext, ImportStatement
-from rope.refactor.move import MoveModule
+from rope.refactor.move import MoveGlobal, MoveModule
 from rope.refactor.occurrences import Occurrence
 from rope.refactor.rename import Rename
 
@@ -85,6 +85,18 @@ class ProjectSession:
         resource = self._project.get_resource(_resource_path(path).as_posix())
         destination = self._project.get_folder(_resource_path(parent).as_posix())
         changes = MoveModule(self._project, resource).get_changes(destination)
+        return self.apply_changes(ShadowChanges(self._project, changes))
+
+    def move_global(self, path: str, offset: int, destination: str) -> tuple[ResourceEvent, ...]:
+        resource = self._project.get_file(_resource_path(path).as_posix())
+        target = self._project.get_file(_resource_path(destination).as_posix())
+        preferences = self._project.prefs.imports
+        previous_style = preferences.preferred_import_style
+        preferences.preferred_import_style = "from-global"
+        try:
+            changes = MoveGlobal(self._project, resource, offset).get_changes(target)
+        finally:
+            preferences.preferred_import_style = previous_style
         return self.apply_changes(ShadowChanges(self._project, changes))
 
     def preserve_package_imports(self, path: str) -> tuple[ResourceEvent, ...]:

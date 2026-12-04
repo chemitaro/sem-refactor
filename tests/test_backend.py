@@ -1,3 +1,4 @@
+import fcntl
 import importlib.util
 import json
 import os
@@ -12,12 +13,16 @@ from pathlib import Path
 from typing import Never
 
 import pytest
-from fake_backend import command_for
+from fake_backend import HEARTBEAT_LIFETIME_SECONDS, command_for
 
 from sem_refactor import backend, cli
 from sem_refactor.errors import SemRefactorError
 
 PROTOCOL = "sem-refactor.backend/v1"
+BACKEND_STARTUP_TIMEOUT_SECONDS = 8
+BACKEND_TIMEOUT_TEST_SECONDS = 5
+BACKEND_SLEEP_SECONDS = 20
+CHILD_EXIT_WAIT_SECONDS = 4
 
 
 @pytest.mark.parametrize("timeout", [2.0, 1e308])
@@ -178,11 +183,26 @@ def test_backend_start_failure(
     assert list((tmp_path / "state" / "tmp").iterdir()) == []
 
 
+def _wait_for_heartbeat_writer_to_stop(heartbeat: Path) -> None:
+    assert heartbeat.stat().st_size > 0, "The backend child never wrote a heartbeat"
+    deadline = time.monotonic() + CHILD_EXIT_WAIT_SECONDS
+    # The child holds this lock for as long as it can write another heartbeat.
+    # A delayed heartbeat from a live child cannot look like termination.
+    with heartbeat.open("r+b") as stream:
+        while True:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return
+            except BlockingIOError:
+                assert time.monotonic() < deadline, "Backend child still holds the heartbeat lock"
+                time.sleep(0.02)
+
+
 @pytest.mark.parametrize(
     ("detached", "sleep", "error_code"),
     [
-        (False, 4, "BACKEND_TIMEOUT"),
-        (True, 4, "BACKEND_TIMEOUT"),
+        (False, BACKEND_SLEEP_SECONDS, "BACKEND_TIMEOUT"),
+        (True, BACKEND_SLEEP_SECONDS, "BACKEND_TIMEOUT"),
         (True, 0, "BACKEND_PROTOCOL_ERROR"),
         (False, 0, None),
     ],
@@ -198,6 +218,12 @@ def test_backend_pipe_and_child_lifetime(
     root.mkdir()
     pid = tmp_path / "child.pid"
     heartbeat = tmp_path / "heartbeat"
+    timeout = BACKEND_TIMEOUT_TEST_SECONDS if sleep else BACKEND_STARTUP_TIMEOUT_SECONDS
+    # Leave room for scheduling and detached pipe draining. The backend's sleep and
+    # the child's natural expiry must still fall outside their observation windows.
+    elapsed_limit = timeout + (4 if detached else 2)
+    assert not sleep or elapsed_limit < sleep
+    assert elapsed_limit + CHILD_EXIT_WAIT_SECONDS < HEARTBEAT_LIFETIME_SECONDS
     command = command_for(
         tmp_path / "fake",
         response={"protocol": PROTOCOL, "ok": True, "checks": []},
@@ -218,7 +244,7 @@ def test_backend_pipe_and_child_lifetime(
                 args={},
                 options={},
                 state_dir=tmp_path / "state",
-                timeout=1,
+                timeout=timeout,
             )
 
         if error_code is None:
@@ -234,16 +260,14 @@ def test_backend_pipe_and_child_lifetime(
                 "returncode": None if sleep else 0,
             }
             if sleep:
-                assert error.value.details["timeout"] == 1
+                assert error.value.details["timeout"] == timeout
             else:
                 assert error.value.details["reason"] == "pipe_not_closed"
                 assert error.value.details["field"] == "stdout"
-        assert time.monotonic() - started < (4.5 if detached else 2.5)
+        assert time.monotonic() - started < elapsed_limit
         assert list((tmp_path / "state" / "tmp").iterdir()) == []
         if not detached:
-            before = heartbeat.stat().st_size
-            time.sleep(0.2)
-            assert heartbeat.stat().st_size == before
+            _wait_for_heartbeat_writer_to_stop(heartbeat)
     finally:
         if pid.exists():
             with suppress(ProcessLookupError):

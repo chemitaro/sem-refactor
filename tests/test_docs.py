@@ -129,6 +129,23 @@ def test_readme_supported_scope() -> None:
     assert "limited coverage for multiline imports" not in scope
 
 
+def test_readme_agent_skill_explains_how_to_preserve_an_existing_installation() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    _, heading, tail = readme.partition("\n## Agent Skill\n")
+    assert heading
+    section = tail.partition("\n## ")[0]
+    blocks = extract_blocks(readme)
+    assert tuple(blocks) == BLOCK_NAMES
+    assert blocks["skill"] == (
+        "sem-refactor install-skill\n"
+        "mkdir -p ~/.claude/skills\n"
+        "ln -sfn ~/.agents/skills/semantic-refactoring ~/.claude/skills/semantic-refactoring"
+    )
+    assert "ls -ld ~/.claude/skills/semantic-refactoring" in section
+    assert "mv " in section
+    assert "ln -sfn" in section
+
+
 def test_docs_have_no_machine_specific_paths() -> None:
     paths = [ROOT / "README.md", ROOT / "docs/reference.md"]
     paths.extend((ROOT / "skills/semantic-refactoring").rglob("*"))

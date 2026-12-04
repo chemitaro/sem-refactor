@@ -27,14 +27,37 @@ sem-refactor --help
 ## Agent Skill
 
 Install the bundled Skill in `~/.agents/skills/semantic-refactoring` and link it
-into Claude Code's user skills directory. If the Claude Code path already
-contains a Skill directory, review its contents before replacing it with a link.
+into Claude Code's user skills directory. If the Claude Code path already exists,
+inspect it using the steps below before creating the link.
 
 <!-- e2e:skill -->
 ```sh
 sem-refactor install-skill
 mkdir -p ~/.claude/skills
 ln -sfn ~/.agents/skills/semantic-refactoring ~/.claude/skills/semantic-refactoring
+```
+
+### If the Claude Code path already exists
+
+When the destination is an existing directory, `ln -sfn` creates a link inside
+that directory. Inspect the destination first.
+
+```sh
+ls -ld ~/.claude/skills/semantic-refactoring
+```
+
+For a symlink, check the destination after `->`. Keep the link if it already
+points to `~/.agents/skills/semantic-refactoring`. For a directory, review its
+contents.
+
+To replace a different link or a directory, move it to a backup path before
+creating the link. Replace `YYYYMMDD` with the date and choose a different backup
+name if that path already exists.
+
+```sh
+mv ~/.claude/skills/semantic-refactoring ~/.claude/skills/semantic-refactoring.bak-YYYYMMDD
+ln -sfn ~/.agents/skills/semantic-refactoring ~/.claude/skills/semantic-refactoring
+ls -ld ~/.claude/skills/semantic-refactoring
 ```
 
 ## Quick start

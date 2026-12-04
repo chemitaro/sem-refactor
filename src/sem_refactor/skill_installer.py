@@ -15,7 +15,7 @@ from importlib.resources.abc import Traversable
 from pathlib import Path, PurePosixPath
 from typing import NoReturn, TypedDict, cast
 
-from . import __version__
+from . import __version__, fsrules
 from .errors import SemRefactorError
 from .state import resolve_state_dir, state_unwritable
 
@@ -383,6 +383,29 @@ def _remove_staging_tree(tmp: Path) -> None:
         shutil.rmtree(tmp)
 
 
+def _paths_overlap(path: Path, root: Path) -> bool:
+    """Return whether the resolved path is equal to or below the resolved root."""
+    if fsrules.relative_within(path, root) is not None:
+        return True
+
+    for anchor in (root, *root.parents):
+        try:
+            anchor.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        try:
+            if not fsrules.is_case_insensitive(anchor):
+                return False
+        except FileNotFoundError:
+            continue
+        root_parts = tuple(fsrules.fold_name(part, case_insensitive=True) for part in root.parts)
+        path_prefix = tuple(
+            fsrules.fold_name(part, case_insensitive=True) for part in path.parts[: len(root_parts)]
+        )
+        return path_prefix == root_parts
+    return False
+
+
 def install_skill(
     target: str | None,
     *,
@@ -404,12 +427,18 @@ def install_skill(
     state = resolve_state_dir(env) if force else None
     if state is not None:
         real_dest = Path(os.path.realpath(plan.dest))
-        if state.is_relative_to(real_dest) or real_dest.is_relative_to(state):
+        details = {"state_dir": str(state), "target": str(real_dest)}
+        try:
+            overlaps = _paths_overlap(state, real_dest) or _paths_overlap(real_dest, state)
+        except OSError:
+            overlaps = True
+            details["reason"] = "overlap_unknown"
+        if overlaps:
             raise SemRefactorError(
                 "STATE_DIR_INSIDE_TARGET",
                 "The state directory and skill installation overlap.",
                 hint="Set SEM_REFACTOR_STATE_DIR to a directory outside the installation.",
-                details={"state_dir": str(state), "target": str(real_dest)},
+                details=details,
             )
     if conflicts and not (dry_run or force):
         raise SemRefactorError(

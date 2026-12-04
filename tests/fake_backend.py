@@ -8,15 +8,19 @@ import sys
 import time
 from pathlib import Path
 
-HEARTBEAT = """
+HEARTBEAT_LIFETIME_SECONDS = 30
+
+HEARTBEAT = f"""
+import fcntl
 import os
 import sys
 import time
 from pathlib import Path
 
 Path(sys.argv[1]).write_text(str(os.getpid()), encoding="utf-8")
-deadline = time.monotonic() + 5
+deadline = time.monotonic() + {HEARTBEAT_LIFETIME_SECONDS}
 with Path(sys.argv[2]).open("ab", buffering=0) as stream:
+    fcntl.flock(stream, fcntl.LOCK_EX)
     while time.monotonic() < deadline:
         stream.write(b".")
         time.sleep(0.05)
@@ -52,8 +56,11 @@ def main() -> None:
             stdin=subprocess.DEVNULL,
             start_new_session=child["detached"],
         )
-        deadline = time.monotonic() + 2
-        while not Path(child["heartbeat"]).exists() and time.monotonic() < deadline:
+        heartbeat = Path(child["heartbeat"])
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline:
+            if heartbeat.exists() and heartbeat.stat().st_size > 0:
+                break
             time.sleep(0.01)
     if "stdout_hex" in script:
         sys.stdout.buffer.write(bytes.fromhex(script["stdout_hex"]))

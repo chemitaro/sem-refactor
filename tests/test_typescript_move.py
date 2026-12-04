@@ -15,7 +15,12 @@ from test_typescript_backend import (
     configure_plugin_fixture,
     wrap_tsserver,
 )
-from typescript_support import install_typescript, tree_snapshot, typescript_packages
+from typescript_support import (
+    change_keeping_mtime,
+    install_typescript,
+    tree_snapshot,
+    typescript_packages,
+)
 from typescript_support import node as node_fixture
 
 __all__ = ["node_fixture", "typescript_packages"]
@@ -285,8 +290,7 @@ def test_move_detects_changed_ctime_even_when_mtime_was_restored(
     path = move_root / changed_path
     before = path.stat()
     started_at_ns = time.time_ns()
-    path.write_bytes(path.read_bytes() + b"// changed\n")
-    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    change_keeping_mtime(path, started_at_ns, b"// changed\n")
     assert path.stat().st_mtime_ns == before.st_mtime_ns
 
     destination = f"src/lib/{Path(source).name}"

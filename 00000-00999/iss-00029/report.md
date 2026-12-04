@@ -45,3 +45,5 @@ ID: "iss-00029"
   - 再レビュー（同じ spec-reviewer、round 3、round-3.json）で合格（P0・P1 0、P2 1：round 2 と同じ既知の限界の P2）。`round-3.check.json` は status pass、固定のコミット 5cd6559（S-01 の実装。レビューの間に実装担当の未追跡のファイルが1つあったが、文書は sha256 で固定し変わっていない）。
   - 固定（sha256、手順の status がすべて todo の状態）: requirement.cue `681206b89fc1a94064bcb83898704ce9a3494f2cdedd657e13a1588a0247275a`、design.cue `59fb932b6f73452d800603a6d9fd7ada1826ecac987a802cf09f9bc44a933ba9`、plan.cue `9d297f18fed8e5bc4bb3fbc17bfce925fd8755959bf7dd3515272553caa2b7c2`。
 - PR #33 の CI: run 47365676754（head c75b479）で checks（ubuntu/macos × Python 3.11/3.14）4つと e2e（ubuntu/macos）2つの6ジョブすべて success。observer は OBSERVED_CI_PASS、merge_readiness READY（2026-12-04T15:38Z 観測）。
+- 統括の指示（2026-12-04、dispatch ctx_c0a61e1e59a3）で origin/main（iss-00030、PR #32、dba2d40）を取り込んだ（衝突なし、4c1d8b2）。最終品質ゲートの attempt 3（4c1d8b2）で主レビュー pass（P0〜P3 0）、test_commands 9つすべて0（pytest 951 passed・2 skipped、Vitest 140 passed）。closure.md を 4c1d8b2 に合わせた。
+- PR #33 の CI: run 47369054177（head 4c1d8b2）で6ジョブすべて success。observer は OBSERVED_CI_PASS、merge_readiness READY（2026-12-04T15:57Z 観測）。最初の observer は GitHub の head の反映の前に HEAD_CHANGED で止まり、反映を確かめてからやり直した。

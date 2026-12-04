@@ -3,6 +3,20 @@
 // src/main.ts
 import { readFileSync as readFileSync4 } from "node:fs";
 
+// src/deadline.ts
+var backendTimeoutEnv = "SEM_REFACTOR_BACKEND_TIMEOUT_MS";
+var deadline;
+function initializeDeadline(value = process.env[backendTimeoutEnv]) {
+  deadline = value && /^[1-9][0-9]*$/.test(value) ? performance.now() + Number(value) : void 0;
+}
+function requestTimeout() {
+  if (deadline === void 0) return 1e5;
+  return Math.min(
+    2147483647,
+    Math.max(0, deadline - performance.now()) + 1e3
+  );
+}
+
 // src/doctor.ts
 import { relative as relative3 } from "node:path";
 
@@ -38,7 +52,9 @@ function isWithin(root, path) {
 }
 function engineEnvironment() {
   return Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.startsWith("TSS_"))
+    Object.entries(process.env).filter(
+      ([name]) => !name.startsWith("TSS_") && name !== backendTimeoutEnv
+    )
   );
 }
 function engineBoundary(root) {
@@ -666,7 +682,7 @@ var TsServer = class _TsServer {
   stderr = "";
   failure;
   stopping;
-  static async start(engine, root, requestTimeoutMs = 1e5) {
+  static async start(engine, root, requestTimeoutMs) {
     const server = new _TsServer(engine, root, requestTimeoutMs);
     try {
       await server.request("configure", {
@@ -767,7 +783,7 @@ var TsServer = class _TsServer {
             command
           })
         );
-      }, this.requestTimeoutMs);
+      }, this.requestTimeoutMs ?? requestTimeout());
       this.pending.set(seq, { command, resolve: resolve4, reject, timer });
       this.write(seq, command, args);
     });
@@ -2139,6 +2155,7 @@ function parseRequest(input) {
 
 // src/main.ts
 async function main() {
+  initializeDeadline();
   let response;
   let exitCode = 0;
   try {

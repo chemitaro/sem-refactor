@@ -1,5 +1,6 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import type { server } from "typescript";
+import { requestTimeout } from "./deadline.js";
 import { type Engine, engineEnvironment } from "./engine.js";
 import { BackendError } from "./errors.js";
 
@@ -130,7 +131,7 @@ export class TsServer {
   private constructor(
     engine: Engine,
     root: string,
-    private readonly requestTimeoutMs: number,
+    private readonly requestTimeoutMs: number | undefined,
   ) {
     const child = spawn(
       process.execPath,
@@ -177,7 +178,7 @@ export class TsServer {
   static async start(
     engine: Engine,
     root: string,
-    requestTimeoutMs = 100_000,
+    requestTimeoutMs?: number,
   ): Promise<TsServer> {
     const server = new TsServer(engine, root, requestTimeoutMs);
     try {
@@ -309,7 +310,7 @@ export class TsServer {
             command,
           }),
         );
-      }, this.requestTimeoutMs);
+      }, this.requestTimeoutMs ?? requestTimeout());
       this.pending.set(seq, { command, resolve, reject, timer });
       this.write(seq, command, args);
     }) as Promise<ResponseBodies[K]>;

@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { initializeDeadline } from "../src/deadline.js";
 import { FrameReader, TsServer } from "../src/tsserver.js";
 
 function frame(message: object): Buffer {
@@ -200,6 +201,33 @@ test("reports a missing response after the configured deadline", async () => {
       details: { reason: "no_response", command: "navtree" },
     });
   } finally {
+    await child.stop();
+  }
+});
+
+test("uses the remaining backend time when sending a request", async () => {
+  const child = await fakeServer("");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  try {
+    initializeDeadline("1500");
+    await vi.advanceTimersByTimeAsync(1000);
+    const request = child.request("navtree", { file: "source" });
+    let reported = false;
+    const response = expect(
+      request.catch((error: unknown) => {
+        reported = true;
+        throw error;
+      }),
+    ).rejects.toMatchObject({
+      details: { reason: "no_response", command: "navtree" },
+    });
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(reported).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await response;
+  } finally {
+    initializeDeadline("");
+    vi.useRealTimers();
     await child.stop();
   }
 });

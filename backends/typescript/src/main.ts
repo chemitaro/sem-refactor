@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { initializeDeadline } from "./deadline.js";
 import { doctor } from "./doctor.js";
 import { BackendError, invalid } from "./errors.js";
 import { moveFile } from "./movefile.js";
@@ -7,6 +8,7 @@ import { rename } from "./rename.js";
 import { parseRequest, protocol } from "./request.js";
 
 async function main(): Promise<void> {
+  initializeDeadline();
   let response: object;
   let exitCode = 0;
   try {

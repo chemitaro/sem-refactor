@@ -55,7 +55,7 @@ requirements: {
 			"偽のバックエンドを登録したテストで、バックエンドが受け取った要求の JSON が `{protocol: \"sem-refactor.backend/v1\", operation, root: <--root の実パス>, args, options, started_at_ns}` のキーだけを持ち、`args` が操作ごとの形（move-file `{from, to}`、move-symbol `{from, symbol, to}`、rename-symbol `{file, symbol, new_name}`、doctor `{}`）で、パスが `--root` からの相対の正規化した POSIX 表記になり、`started_at_ns` が起動の直前の時刻（テストの前後の `time.time_ns()` の間）である",
 			"言語固有の引数（`--source-root`（複数可）、`--python-venv`、`--tsconfig`（複数可））が、指定したものだけ要求の `options` に design D-02 の鍵で入り、指定がなければ `options` は `{}` になる。言語に合わない引数（python に `--tsconfig` など）は `INVALID_ARGUMENT`（終了コード2）で、バックエンドを起動しない",
 			"バックエンドの作業ディレクトリが状態ディレクトリの `tmp/` の下にあり（対象の外）、呼び出しの後に消える（消せないときは状態ディレクトリの中に残るだけで、結果を変えない）",
-			"言語: `--language` があればそれ。なければ `.py` は python、`.ts` `.tsx` `.js` `.jsx` `.mts` `.cts` は typescript。ディレクトリ（move-file の `--from`）は、中の追跡対象のファイル（Git の worktree なら `git ls-files --cached --others --exclude-standard`、そうでなければ既知の除外を除いたもの）のうち上の拡張子を持つものが1つの言語だけを示すとき、その言語になる",
+			"言語: `--language` があればそれ。なければ `.py` は python、`.ts` `.tsx` `.js` `.jsx` `.mts` `.cts` は typescript。ディレクトリ（move-file の `--from`。対象の中のリンクの別名で指してもよい）は、中の追跡対象のファイル（Git の worktree なら `git ls-files --cached --others --exclude-standard`、そうでなければ既知の除外を除いたもの）のうち上の拡張子を持つものが1つの言語だけを示すとき、その言語になる",
 			"拡張子が上のどれでもない、ディレクトリの中に上の拡張子のファイルがない、2つの言語が混ざる、Git の worktree なのに Git でファイルの一覧が取れないときは、バックエンドを起動せずに `LANGUAGE_AMBIGUOUS`（終了コード2）で止まり、`error.details` に判定に使ったパスと見つけた言語を示す",
 		]
 	}
@@ -97,7 +97,7 @@ requirements: {
 		title: "保存と前検証が、ハッシュを境界を確かめた親の記述子から読み、`plan.json` を非ブロック・通常ファイルとしてだけ開く（iss-00006 の強化 E1、E4）"
 		acceptance: [
 			"E1: `save_plan` と `apply` の前検証で、境界を確かめた後、ハッシュを読む前に、前パスの途中のディレクトリを `--root` の外の、同じ内容のファイルを持つディレクトリへのシンボリックリンクに置き換えると、外のファイルの内容でハッシュを一致させずに `PATH_OUTSIDE_ROOT`（`details.reason` が `outside_root` か `changed_during_apply`）で止まり、保存しない・対象に何も書かない（iss-00006 の読み方では、外のファイルの内容が同じなのでハッシュが一致して通ってしまう）",
-			"E4: `plan.json` が FIFO のとき、`apply` は待たずに（テストの時間切れの前に）`BACKEND_PROTOCOL_ERROR` で止まる。`plan.json` が、正しい内容のプランを指すシンボリックリンクのときも `BACKEND_PROTOCOL_ERROR` で止まり、対象に何も書かない",
+			"E4: `plan.json` が FIFO のとき、`apply` は待たずに（テストの時間切れの前に）`BACKEND_PROTOCOL_ERROR` で止まる。`plan.json` が、対象の外にある正しい内容のプランを指すシンボリックリンクのときも `BACKEND_PROTOCOL_ERROR` で止まり（対象の中を指すなら、iss-00006 の検査が先に `STATE_DIR_INSIDE_TARGET`）、どちらも対象に何も書かない",
 			"前パスの途中のディレクトリが（リンクでない）通常のファイルに置き換わっているときは、iss-00006 と同じく、保存では `BACKEND_RACE`、apply の前検証では `PLAN_STALE` になる（境界の違反にしない）",
 			"iss-00006 の既存のテスト（保存、境界、衝突、状態ディレクトリ、apply）が、要約の項目の追加に合わせた変更のほかは、そのまま通る",
 		]
@@ -132,7 +132,7 @@ failures: {
 	"F-03": {
 		title:    "プレビューと doctor の経路でも、引数のパスとプランのパスの境界（`PATH_OUTSIDE_ROOT`、`PATH_IS_SYMLINK`）と状態ディレクトリの位置（`STATE_DIR_INSIDE_TARGET`）を確かめ、違反なら止まる。引数と状態ディレクトリの違反はバックエンドを起動する前に、プランのパスの違反はバックエンドの応答の後、保存の前に止まる"
 		impact:   "対象の外のファイルをバックエンドに読ませる、対象の中にバックエンドの作業ディレクトリやプランを作る"
-		recovery: "終了コード3。引数の `--from`・`--to`・`--file` が `--root` の外（絶対パスやリンクの解決後）、`..` を含む（絶対パスの中の `..` も）、`.git` の下を指すときは `PATH_OUTSIDE_ROOT`（`--root` 自身を指すときは、相対・絶対とも `INVALID_ARGUMENT`、終了コード2）。状態ディレクトリが対象の中なら `STATE_DIR_INSIDE_TARGET` で、作業ディレクトリもプランも作らない（doctor は R-04 のとおり項目の error にする）"
+		recovery: "終了コード3。引数の `--from`・`--to`・`--file` が `--root` の外（絶対パスやリンクの解決後）、`..` を含む（絶対パスの中の `..` も）、`.git` の下を指すときは `PATH_OUTSIDE_ROOT`、葉そのものがシンボリックリンク（move-symbol の `--to` など、どの引数も）なら `PATH_IS_SYMLINK`（`--root` 自身を指すときは、相対・絶対とも `INVALID_ARGUMENT`、終了コード2）。状態ディレクトリが対象の中なら `STATE_DIR_INSIDE_TARGET` で、作業ディレクトリもプランも作らない（doctor は R-04 のとおり項目の error にする）"
 	}
 }
 

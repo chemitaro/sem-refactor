@@ -49,7 +49,7 @@ design: {
 			     - 子が終わったこと（`proc.poll()` が None でない。ループの各回で、`select` の待ちは最大 0.1 秒にして確かめる）を見たら、すぐに同じグループに残る子孫を `os.killpg(proc.pid, SIGKILL)` で止め（例外は同じく無視）、最大 `GRACE` だけ読み続ける。
 			       その間に EOF が来なければ（子孫が標準出力・標準エラーを持ったまま残る）、記述子を閉じて `BACKEND_PROTOCOL_ERROR`（`details.field: "stdout"`、`details.reason: "pipe_not_closed"`）にする。
 			       バックエンドは終了の前に、自分が起動した子孫を止め、標準出力・標準エラーを持つ子孫を残さない（D-02 のバックエンドの義務）。
-			     - どの経路でも、関数を出る前に3つの記述子を閉じ、子を `proc.wait()` で回収する（ゾンビを残さない）。
+			     - どの経路でも（`KeyboardInterrupt` や予期しない `OSError` でループが中断した場合を含む。`finally` で行う）、関数を出る前に、`os.killpg(proc.pid, SIGKILL)`（例外は無視）で子のグループを止めてから、`proc.stdin`・`proc.stdout`・`proc.stderr` のファイルオブジェクトの `close()` で記述子を閉じ（生の記述子を `os.close` しない。二重に閉じないため）、子を `proc.wait()` で回収する（止めた後なので待ち続けない。ゾンビを残さない）。中断の例外はそのまま投げ直す。
 			  5. 作業ディレクトリを `shutil.rmtree` で消す（成功・失敗とも。`rmtree` はシンボリックリンクをたどらない）。消せない（`OSError`）ときは、状態ディレクトリの中に残るだけで対象を汚さないので、結果を変えない。
 			  6. 標準エラーは UTF-8（`errors="replace"`）で読み、末尾 4000 文字を `stderr_tail` にする。バックエンドに起因する誤り（D-02 の写しと、プレビューの `save_plan` の `BACKEND_PROTOCOL_ERROR`・`BACKEND_RACE` を含む）は、どれも `details.backend = {"language", "stderr_tail", "returncode"}` を持つ（`returncode` は時間切れで null）。
 			- 戻り値 `BackendReply(request: dict, response: dict, language: str, stderr_tail: str, returncode: int)` と、`details.backend` の値を返す `backend_details()`。`request` はプレビューが `save_plan` に渡し、`plan.json` の `request` になる。
@@ -67,7 +67,7 @@ design: {
 			- 決まった言語に合わない引数があれば `INVALID_ARGUMENT`（`details.option`、`details.language`）。doctor で `--language` がないときは、各言語に自分の引数だけを渡す（合わない引数は誤りにしない）。
 
 			応答の検証（標準出力のバイト列から）:
-			1. UTF-8 で読めない、`json.loads` できない（前後の空白は許す。2つ目の JSON や余分な文字は誤り）、オブジェクトでない → `BACKEND_PROTOCOL_ERROR`（`details.field`）。標準出力が空なら `details.field: "stdout"`。
+			1. UTF-8 で読めない、`json.loads` できない（前後の空白は許す。2つ目の JSON や余分な文字は誤り。`NaN`・`Infinity`・`-Infinity` は `parse_constant` で誤りにする）、応答の中のどこかの文字列（鍵を含む）が UTF-8 に符号化できない（孤立したサロゲート）、オブジェクトでない → `BACKEND_PROTOCOL_ERROR`（`details.field`）。標準出力が空なら `details.field: "stdout"`。
 			2. `protocol` が `"sem-refactor.backend/v1"`、`ok` が真偽値。`ok: true` の鍵はちょうど `{protocol, ok, plan}`（doctor は `{protocol, ok, checks}`）、`ok: false` はちょうど `{protocol, ok, error}`。違えば `BACKEND_PROTOCOL_ERROR`。
 			3. `ok: true` で終了の状態（`returncode`）が0でなければ `BACKEND_PROTOCOL_ERROR`（`details.field: "returncode"`）。`ok: false` は終了の状態を問わない（誤りの応答の後に0以外で終わってよい）。
 			4. `ok: false` の `error` はオブジェクトで、`code` と `message` は文字列、`details` はオブジェクト（なければ `{}`）、ほかの鍵は誤り。`code` が epic D-09 のバックエンドの行
@@ -80,7 +80,7 @@ design: {
 			  `UNSUPPORTED_ENGINE`「Run `sem-refactor doctor` and install a supported engine version.」、`ENGINE_ERROR`「See details and stderr_tail; report the engine error if it persists.」、`BACKEND_RACE`「Files changed while the plan was computed; run the command again.」、
 			  `SYMBOL_NOT_FOUND`・`SYMBOL_AMBIGUOUS`・`NAME_CONFLICT`・`DESTINATION_EXISTS`・`UNSUPPORTED_SYNTAX`・`UNSUPPORTED_TARGET`・`INVALID_REQUEST`「Check the command arguments against the target code.」。統合核の `BACKEND_*` も同じく決まった文を持つ（D-07 の表）。
 			バックエンドの義務（epic-00003・epic-00004 が従う、epic D-03 の意味を変えない細部）:
-			- 応答の後、終了する前に、自分が起動した子孫を止め、標準出力・標準エラーを持つ子孫を残さない（残すと D-01 の手順4で `BACKEND_PROTOCOL_ERROR`）。
+			- 応答の後、終了する前に、自分が起動した子孫を止め、標準出力・標準エラーを持つ子孫を残さない（統合核は子の終了の後に同じグループを止めるが、それでも `GRACE` の間に標準出力・標準エラーが閉じない（別のセッションの子孫が持つ）と、D-01 の手順4で `BACKEND_PROTOCOL_ERROR`）。
 			- 成功の応答（`ok: true`）の後は終了の状態0で終わる。応答の鍵は上の決めたものだけを持つ。
 			"""
 		satisfies: ["R-01", "F-01"]
@@ -94,19 +94,19 @@ design: {
 			- 絶対パスは、`posixpath.normpath` の後、親ディレクトリの `os.path.realpath` に葉の名前を足し、`fsrules.relative_within(…, root_real)` で `--root` からの相対にする。外なら `PATH_OUTSIDE_ROOT`（`reason: "outside_root"`）。
 			- 相対パスは `posixpath.normpath` で `.`・重なった `/`・末尾の `/` を除く。
 			- どちらも、結果が `.`（`--root` 自身）なら `INVALID_ARGUMENT`（`details.argument`）。
-			- 結果に `boundary.check_paths(root_real, git_tops, [rel], pre_paths=<前パスに当たるもの>)` を当てる（`.git` の下、リンクの解決後に外、前パスに当たる `--from`・`--file` がシンボリックリンクそのもの）。違反はバックエンドを起動する前に止まる（F-03）。
+			- 結果に `boundary.check_paths(root_real, git_tops, [rel], pre_paths=[rel])` を当てる（`.git` の下、リンクの解決後に外、そして、どの引数のパスも、葉そのものがシンボリックリンクなら `PATH_IS_SYMLINK`。move-symbol の `--to` のようにバックエンドが読む既存のファイルも、移動先の `--to` も、リンクを通して外を読ませない）。違反はバックエンドを起動する前に止まる（F-03）。
 			- rename-symbol の `--symbol`・`--to`、move-symbol の `--symbol` は空でなく NUL を含まない文字列（違えば `INVALID_ARGUMENT`）。意味はバックエンドが確かめる。
 
 			言語の振り分け `detect_language(root_real, git_tops, rel, explicit) -> str`:
 			- `explicit`（`--language`）があればそれ（argparse の `choices` で python・typescript に限る）。
 			- 拡張子の表 `EXTENSIONS = {".py": "python", ".ts": "typescript", ".tsx": "typescript", ".js": "typescript", ".jsx": "typescript", ".mts": "typescript", ".cts": "typescript"}`（init-00001 の design のとおり。大文字・小文字を区別する）。
-			- `rel` が `os.lstat` でディレクトリ（リンクでない）なら、`listing.list_files(root_real, git_tops, under=rel)` の各ファイルの拡張子を表で引き、見つかった言語の集合が1つならその言語。空、または2つなら `LANGUAGE_AMBIGUOUS`（`details: {path, languages: [見つかった言語の並べたもの]}`）。
+			- `rel` が `os.lstat` でディレクトリ（リンクでない）なら、ディレクトリの実パスの `--root` からの相対 `under_real = relative_within(os.path.realpath(root_real / rel), root_real)`（対象の中のリンクの別名 `alias/sub` を `actual/sub` にする）を求め、`listing.list_files(root_real, git_tops)` のうち、畳んだ名前（`fold_name`、`is_case_insensitive(root_real)`）で `under_real + "/"` で始まるファイルの拡張子を表で引き、見つかった言語の集合が1つならその言語。空、または2つなら `LANGUAGE_AMBIGUOUS`（`details: {path, languages: [見つかった言語の並べたもの]}`）。
 			  一覧が取れない（下の `ListingUnavailable`）ときも `LANGUAGE_AMBIGUOUS`（`details.reason: "listing_unavailable"`、`hint` に `--language` の指定）。
 			- それ以外（ファイル、まだないパス）は `rel` の拡張子を表で引き、なければ `LANGUAGE_AMBIGUOUS`（`details: {path, languages: []}`、`hint` に `--language` の指定）。
 
-			対象のファイルの一覧 `list_files(root_real, git_tops, *, under=None) -> list[str]`（`--root` からの相対の POSIX 表記、並べたもの）:
-			- `git_tops` が空でなければ `git --literal-pathspecs -C <root_real> ls-files -z --cached --others --exclude-standard [-- <under>]`（`GIT_DIR`・`GIT_WORK_TREE` を外した環境。`under` の `*` などを glob として解釈させない。`-C` の下の相対パスで出る）。Git がない・失敗する（終了の状態が0でない）ときは、下の歩みに切り替えず `ListingUnavailable` を投げる（Git の worktree の探索の集合（無視されたファイルを除く）を、既知の除外の歩みで置き換えると上位の契約と違う集合になるため）。
-			- `git_tops` が空なら `os.walk(root_real / under, followlinks=False)` で、成分が既知の除外（`.git`、`.venv`、`venv`、`node_modules`、`__pycache__`、`.tox`、`.nox`、`build`、`dist`）のディレクトリに入らず、シンボリックリンクでない通常のファイルを集める。
+			対象のファイルの一覧 `list_files(root_real, git_tops) -> list[str]`（`--root` からの相対の POSIX 表記、並べたもの）:
+			- `git_tops` が空でなければ `git -C <root_real> ls-files -z --cached --others --exclude-standard`（`GIT_DIR`・`GIT_WORK_TREE` を外した環境。pathspec は渡さず、絞り込みは呼ぶ側が畳んだ名前で行う。`-C` の下の相対パスで出る）。Git がない・失敗する（終了の状態が0でない）ときは、下の歩みに切り替えず `ListingUnavailable` を投げる（Git の worktree の探索の集合（無視されたファイルを除く）を、既知の除外の歩みで置き換えると上位の契約と違う集合になるため）。
+			- `git_tops` が空なら `os.walk(root_real, followlinks=False)` で、成分が既知の除外（`.git`、`.venv`、`venv`、`node_modules`、`__pycache__`、`.tox`、`.nox`、`build`、`dist`）のディレクトリに入らず、シンボリックリンクでない通常のファイルを集める。
 			- どちらも、`boundary.check_lexical_path` に通らないもの（`.git` の下など）を除く。存在しない（index にだけある）もの、通常のファイルでないものは、読む側（D-06）が飛ばす。
 			"""
 		satisfies: ["R-01", "F-03"]
@@ -211,7 +211,7 @@ design: {
 			- `apply` の前検証は、すでに開いている `--root` の記述子を `root_fd` で渡す（なければ `validate_plan` が自分で開いて閉じる）。
 			- 境界の検査（`check_sources` など）、条件2〜4、move-file の先の検査の並びと code は iss-00006 のとおり変えない。
 			E4（plan.json を非ブロック・通常ファイルとして開く）:
-			- `load_plan` は `os.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)` で開き、`os.fstat` が通常のファイルでなければ `BACKEND_PROTOCOL_ERROR`（`details.field: "plan"`）。`ELOOP`（シンボリックリンク）、`ENXIO`・`EOPNOTSUPP` も `BACKEND_PROTOCOL_ERROR`。
+			- `load_plan` は、iss-00006 の `check_state_dir`（plan.json の道筋の実パスが対象の外か）を今のとおり先に行い（plan.json が対象の中へのリンクなら、先に `STATE_DIR_INSIDE_TARGET`）、その後 `os.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)` で開き、`os.fstat` が通常のファイルでなければ `BACKEND_PROTOCOL_ERROR`（`details.field: "plan"`）。`ELOOP`（シンボリックリンク）、`ENXIO`・`EOPNOTSUPP` も `BACKEND_PROTOCOL_ERROR`。
 			  `ENOENT`・`ENOTDIR` は今のとおり `PLAN_NOT_FOUND`。開いた記述子から読み、UTF-8 と JSON として解釈する（読み取りの後の扱いは今のとおり）。
 			"""
 		satisfies: ["R-05", "F-03"]

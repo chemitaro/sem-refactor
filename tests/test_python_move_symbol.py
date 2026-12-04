@@ -468,3 +468,25 @@ raise SystemExit(protocol.main())
 """
     error = move_error(target, move_request(target), script=script)
     assert (error.code, error.details) == ("BACKEND_RACE", {"paths": ["a.py"]})
+
+
+@pytest.mark.parametrize(
+    ("source", "symbol", "exception"),
+    [
+        ("ｖａｌｕｅ = 1\n", "value", "RefactoringError"),
+        ("def ｖａｌｕｅ():\n    return 1\n", "value", "MismatchedTokenError"),
+        ("class Ｖａｌｕｅ:\n    pass\n", "Value", "MismatchedTokenError"),
+    ],
+)
+def test_move_symbol_reports_rope_failure_on_non_nfkc_spelling(
+    target: Path, source: str, symbol: str, exception: str
+) -> None:
+    put(target, "a.py", source)
+    put(target, "b.py", "keep = 2\n")
+
+    error = move_error(target, move_request(target, symbol=symbol))
+
+    assert error.code == "ENGINE_ERROR"
+    assert error.details["exception"] == exception
+    assert (target / "a.py").read_bytes() == source.encode("utf-8")
+    assert (target / "b.py").read_bytes() == b"keep = 2\n"

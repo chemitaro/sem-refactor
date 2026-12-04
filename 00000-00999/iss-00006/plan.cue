@@ -14,19 +14,19 @@ steps: {
 }
 
 tests: {
-	"T-01": {title: "単体: 誤りの表が epic D-09 の全 code（INTERNAL_ERROR を含む）と終了コードを持ち、表にない code の SemRefactorError は ValueError", verifies: ["R-01"]}
+	"T-01": {title: "単体: 誤りの表が epic D-09 の全 code（INTERNAL_ERROR、NAME_CONFLICT を含む）と終了コードを持ち、表にない code の SemRefactorError は ValueError", verifies: ["R-01"]}
 	"T-02": {title: "CLI（`main(argv)` と、子プロセスの `sem-refactor`）: 引数なし、知らないサブコマンド、`apply` の必須の引数の欠け、知らない引数が INVALID_ARGUMENT・終了コード2の封筒1つだけ。`--help` は終了コード0。予期しない例外（apply_plan を差し替えて投げる）は INTERNAL_ERROR・終了コード1の封筒で、traceback は標準エラーだけ", verifies: ["R-01"]}
 	"T-03": {title: "開発基盤: `uv run sem-refactor --help` が0。pyproject の dependencies が空、dev の group に ruff・pyright・pytest。ci.yml に両 OS と 3.11・3.14 と5つのコマンドがある（テキストの検査）。README に開発の節。CI そのものは PR の checks で確かめる", verifies: ["R-02"]}
 	"T-04": {title: "保存: 正しいプランの plan.json の項目と plan_id の形、保存の前後で対象の木（隠しファイルを含む内容と一覧）が同じ。形の誤り・条件1・base_hashes のキーの不一致・知らない language／operation・request の形の誤り（operation と args がない、move-file の args.from／args.to が文字列でない）が BACKEND_PROTOCOL_ERROR、ハッシュの違い（なし、ディレクトリを含む）が BACKEND_RACE で、plans/ に何も増えない", verifies: ["R-04"]}
-	"T-05": {title: "境界（保存の時点）: absolute、parent_reference、not_normalized（`./a`、`a//b`、`a/`、`a\\\\b`）、git_directory（`.git/x`、`sub/.GIT/x`）、前パスがシンボリックリンク（PATH_IS_SYMLINK）、途中のディレクトリのリンクが --root の外（outside_root）、move-file の request.args.to が `../x`（parent_reference）。どれも保存しない", verifies: ["F-02"]}
+	"T-05": {title: "境界（保存の時点）: absolute、parent_reference、not_normalized（`./a`、`a//b`、`a/`、`a\\\\b`）、git_directory（`.git/x`、`sub/.GIT/x`）、前パスがシンボリックリンク（PATH_IS_SYMLINK）、途中のディレクトリのリンクが --root の外（outside_root）、move-file の request.args.to が `../x`（parent_reference）、対象の中の `.git` を指すシンボリックリンクを経由した `alias/config`（git_directory）。どれも保存しない", verifies: ["F-02"]}
 	"T-06": {title: "衝突（保存の時点）: 先が存在する、後パスの重複（区別しないファイルシステムでは大文字・小文字違いも）、ファイルとディレクトリの衝突、conflicts が空でない、入れ替えと連鎖、途中の位置にファイル、move-file の request.args.to（ディレクトリ）がすでにある、区別しないファイルシステムでディレクトリの名前の大文字・小文字だけの変更（reason case_only_directory_rename）。どれも PLAN_CONFLICT と details.conflicts（[{path, reason}]。バックエンドの conflicts は reason backend_conflict と backend に元の要素）で保存しない。ファイルの大文字・小文字だけの改名（moves と move-file の args）は衝突しない", verifies: ["F-03"]}
-	"T-07": {title: "状態ディレクトリ: SEM_REFACTOR_STATE_DIR → XDG_STATE_HOME → HOME の順。--root の中、--root を含む Git worktree の中、リンク経由で中を指すときは STATE_DIR_INSIDE_TARGET で状態ディレクトリが作られない（保存と apply の両方）。作れないときは STATE_DIR_UNWRITABLE", verifies: ["F-06"]}
+	"T-07": {title: "状態ディレクトリ: SEM_REFACTOR_STATE_DIR → XDG_STATE_HOME → HOME の順。--root の中、--root を含む Git worktree の中、リンク経由で中を指すとき、Git のコマンドが使えない（PATH から外す）ときの worktree の中（--root が worktree の下のディレクトリ）は STATE_DIR_INSIDE_TARGET で状態ディレクトリが作られない（保存と apply の両方）。作れないときは STATE_DIR_UNWRITABLE", verifies: ["F-06"]}
 	"T-08": {title: "apply の正常（CLI の子プロセスで）: 編集・移動（編集あり・なし）・作成・削除の結果のバイト列と一覧、result の一覧、親ディレクトリの作成と空になったディレクトリの削除、実行ビット（umask 077 の下での移動を含む）・CRLF・UTF-8 の保持、Git の index の不変、対象に余計なファイルが残らない、2回目は PLAN_ALREADY_APPLIED、PLAN_NOT_FOUND、形の誤った plan_id と root の不一致は INVALID_ARGUMENT", verifies: ["R-01", "R-03"]}
 	"T-09": {title: "大文字・小文字だけの改名（編集あり・なし）が反映され、一覧に新しい名前だけが現れる。区別するファイルシステムでは skip", verifies: ["R-03"]}
 	"T-10": {title: "apply の前検証の拒否: 保存の後の編集・削除で PLAN_STALE（違うファイルの全部が details.paths）、保存の後に先（moves.to、creates.path、move-file の request.args.to のディレクトリ）が現れて PLAN_CONFLICT、保存の後にリンクへ置き換え・plan.json の書き換えで PATH_IS_SYMLINK・PATH_OUTSIDE_ROOT、状態ディレクトリが中で STATE_DIR_INSIDE_TARGET。どれも対象の木が変わらず、status は ready のまま", verifies: ["F-01", "F-02", "F-03", "F-06"]}
-	"T-11": {title: "書き込みの途中の照合: FileOps の差し替えで、最初の書き込みの後に別の前パスを書き換えると PLAN_STALE（終了コード3）で、テストが書き換えたファイルはその内容のまま、ほかのファイルと一覧は適用前と同じ。排他的に作る直前に先を作ると PLAN_CONFLICT で戻る", verifies: ["F-01", "F-03"]}
+	"T-11": {title: "書き込みの途中の照合: FileOps の差し替えで、最初の書き込みの後に別の前パスを書き換えると PLAN_STALE（終了コード3）で、テストが書き換えたファイルはその内容のまま、ほかのファイルと一覧は適用前と同じ。排他的に作る直前に先を作ると PLAN_CONFLICT で戻る。移動の先を書いた後、元を消す前に元を書き換えると PLAN_STALE で戻り、書き換えた元の内容が残り、先は消える。最初の書き込みの後、次に触るパスの途中のディレクトリを --root の外を指すシンボリックリンクに置き換えると PATH_OUTSIDE_ROOT（終了コード3）で戻り、外のディレクトリに何も書かれない", verifies: ["F-01", "F-02", "F-03"]}
 	"T-12": {title: "戻し: 書き込みの各操作の位置（大文字・小文字だけの改名の後の操作を含む）で OSError と KeyboardInterrupt を起こすと APPLY_FAILED_ROLLED_BACK（終了コード5）で対象の木が適用前と同じ（作ったディレクトリも消える）。戻しの操作も失敗させると APPLY_FAILED_PARTIAL（終了コード6）と details.unrestored・details.backup_dir、退避に元の内容がある", verifies: ["F-04"]}
-	"T-13": {title: "排他: テストがロックを持つ間の apply は APPLY_LOCKED（終了コード3）で対象に何も書かず、ロックを外した後の apply は成功する", verifies: ["F-07"]}
+	"T-13": {title: "排他: テストが --root のディレクトリの記述子に flock を持つ間の apply は APPLY_LOCKED（終了コード3）で対象に何も書かず、ロックを外した後の apply は成功する。別の状態ディレクトリ（SEM_REFACTOR_STATE_DIR が違う）に保存した同じ --root のプランでも APPLY_LOCKED になる。対象の中にロックのファイルができない", verifies: ["F-07"]}
 }
 
 verification: """

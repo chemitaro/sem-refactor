@@ -63,7 +63,7 @@ requirements: {
 			"`uv sync --locked` の後、`uv run sem-refactor --help` が終了コード0で、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest` がすべて通る",
 			"GitHub Actions のワークフローが、pull request と main への push で、`ubuntu-latest` と `macos-latest` の両方で、Python 3.11 と 3.14 について上の4つのコマンドと、変更の範囲の `git diff --check`（design D-02）を走らせる",
 			"実行時の依存が空（`[project] dependencies` が空のリスト）で、開発の依存（ruff、pyright、pytest）は `[dependency-groups]` の `dev` にだけある",
-			"README に「開発」の節があり、上のコマンドと、テストが状態ディレクトリを一時ディレクトリに向けることと、置き換え直前の照合の後の競合が保証の対象外であることが書かれている",
+			"README に「開発」の節があり、上のコマンドと、テストが状態ディレクトリを一時ディレクトリに向けることと、置き換え直前の照合（内容と境界）の後の競合が保証の対象外であることが書かれている",
 		]
 	}
 	"R-03": {
@@ -74,7 +74,7 @@ requirements: {
 			"移動先・作成先の親ディレクトリがなければ作られ、プランの移動と削除だけで空になった元のディレクトリ（`--root` 自身を除く）は消える。移動と削除の後も中身が残るディレクトリは消えない",
 			"大文字・小文字を区別しないファイルシステムで、同じファイルの大文字・小文字だけの改名（`foo.py` → `Foo.py`、編集ありを含む）が反映され、ディレクトリの一覧に新しい名前だけが現れる（区別するファイルシステムでは、このテストを飛ばす）",
 			"編集と移動の後も、ファイルの実行ビットが保たれ、改行コード（CRLF を含む）と UTF-8 の内容がバイト列のまま変わらない",
-			"Git の worktree の対象で、`apply` の前後で Git の index が変わらない（`git ls-files --stage` が同じ）。対象の中に、一時ファイル、退避、ロック、プランが残らない",
+			"Git の worktree の対象で、`apply` の前後で Git の index が変わらない（`git ls-files --stage` が同じ）。対象の中に、一時ファイル、退避、プランが残らず、ロックのためのファイルも作られない",
 			"存在しない `plan_id` は `PLAN_NOT_FOUND`（終了コード2）、形の誤った `plan_id`（`../` を含むなど）と、プランの `root` が `--root` の実パスと違うときは `INVALID_ARGUMENT`（終了コード2）で、どちらも対象に何も書かない",
 		]
 	}
@@ -101,9 +101,9 @@ failures: {
 		recovery: "終了コード3、`PLAN_STALE` と、違うファイルの一覧（`error.details.paths`）。各ファイルを置き換える直前にも照合する。戻せないファイルがあれば F-04 の終了コード6。利用者はプランを作り直す"
 	}
 	"F-02": {
-		title:    "プランのパスが、正規化した相対の POSIX 表記でない、絶対パス、`..` を含む、`.git` の下を指す、前パスがシンボリックリンクそのもの、途中のシンボリックリンクの解決後に `--root` かその Git worktree の外を指すときは、保存でも適用でも拒否する"
+		title:    "プランのパスが、正規化した相対の POSIX 表記でない、絶対パス、`..` を含む、`.git` の下を指す（対象の中のシンボリックリンクの解決後を含む）、前パスがシンボリックリンクそのもの、途中のシンボリックリンクの解決後に `--root` かその Git worktree の外を指すときは、保存でも適用でも拒否する。適用では、各ファイルを置き換える直前にも、そのパスの境界を確かめ直す"
 		impact:   "対象外のファイルや別のリポジトリを読み書きする、リンクを普通のファイルに置き換える"
-		recovery: "終了コード3、`PATH_OUTSIDE_ROOT`（`error.details.reason` に理由）か `PATH_IS_SYMLINK` と、そのパス。何も書かない。利用者は正しい `--root` でプランを作り直す"
+		recovery: "終了コード3、`PATH_OUTSIDE_ROOT`（`error.details.reason` に理由）か `PATH_IS_SYMLINK` と、そのパス。保存と前検証では何も書かず、書き込みの途中で見つけたら戻して止まる（戻せないファイルがあれば F-04 の終了コード6）。利用者は正しい `--root` でプランを作り直す"
 	}
 	"F-03": {
 		title:    "移動・作成の先、または move-file の移動先（`request.args.to`。ディレクトリの移動を含む）がすでにある、操作どうしが同じパス（大文字・小文字を区別しないファイルシステムでは畳んだ名前）で衝突する、`conflicts` が空でないプランは保存しない。`apply` の時点で先が現れていても、何も書かずに、または戻して止まる"
@@ -116,14 +116,14 @@ failures: {
 		recovery: "書く前に、すべての前パスの内容とモードを状態ディレクトリの `plans/<plan_id>/backup/` の下に退避する。戻せれば終了コード5 `APPLY_FAILED_ROLLED_BACK`（原因が F-01・F-03 ならその code と終了コード3）、戻せないファイルがあれば終了コード6 `APPLY_FAILED_PARTIAL` と、その一覧と退避先"
 	}
 	"F-06": {
-		title:    "状態ディレクトリの実パスが、対象の `--root` の中、または `--root` を含む Git worktree の最上位の中にあるときは、状態ディレクトリを作る前に、何も書かずに止まる"
+		title:    "状態ディレクトリの実パスが、対象の `--root` の中、または `--root` を含む Git worktree の最上位の中にあるときは（Git のコマンドが使えないときも）、状態ディレクトリを作る前に、何も書かずに止まる"
 		impact:   "対象リポジトリに、プランや退避した元のソース、ロックが入り込む（init-00001 R-01 の違反）"
 		recovery: "終了コード3、`STATE_DIR_INSIDE_TARGET` と、状態ディレクトリと対象の実パス。利用者は `SEM_REFACTOR_STATE_DIR` を対象の外に向ける。状態ディレクトリを作れない・書けないときは終了コード4 `STATE_DIR_UNWRITABLE`"
 	}
 	"F-07": {
-		title:    "同じ `--root` に対する `apply` が同時に2つ走ったら、後のほうは対象に何も書かずに止まる"
+		title:    "同じ `--root` に対する `apply` が同時に2つ走ったら（状態ディレクトリが違っても）、後のほうは対象に何も書かずに止まる"
 		impact:   "2つの適用が交互に書き、戻しも壊れる"
-		recovery: "状態ディレクトリの `locks/<--root の実パスの SHA-256 の16進>.lock` の排他ロック（`fcntl.flock`、待たない）で止める。終了コード3、`APPLY_LOCKED`。先の適用が終われば、もう一度実行できる"
+		recovery: "`--root` の実パスのディレクトリそのものを `os.open(root, O_RDONLY | O_DIRECTORY)` で開いた記述子への `fcntl.flock(LOCK_EX | LOCK_NB)`（epic D-06 手順1）で止める。対象の中にファイルを作らない。終了コード3、`APPLY_LOCKED`。先の適用が終われば、もう一度実行できる"
 	}
 }
 
@@ -131,7 +131,7 @@ constraints: [
 	"Python 3.11 以上。統合核は標準ライブラリだけで書き、実行時の依存を持たない",
 	"対象のファイルの読み書きはバイト列で行う。`new_content` と `content` は UTF-8 に符号化して書き、改行コードを変えない",
 	"サポートする OS は macOS と Linux（`fcntl`、`O_NOFOLLOW` を使う）。Windows は対象外（init-00001 の excludes）",
-	"sem-refactor 以外のプロセスが、置き換え直前の照合の後の極めて短い間に同じファイルを書く競合は、保証の対象外とし、README に明記する（epic の constraints）",
+	"sem-refactor 以外のプロセスが、置き換え直前の照合（内容と境界）の後の極めて短い間に、同じファイルを書く、またはその途中のディレクトリをシンボリックリンクなどに置き換える競合は、保証の対象外とし、README に明記する（epic の constraints）。`flock` は助言的なロックで、sem-refactor 以外の書き込みは止めない",
 	"テストは一時ディレクトリの中だけで対象と状態ディレクトリを作り、`SEM_REFACTOR_STATE_DIR` を一時ディレクトリに向け、`XDG_STATE_HOME` と利用者のホームの下に書かない",
 	"公開 OSS。秘密情報と機械固有の絶対パスをコード、テスト、文書に入れない",
 	"epic-00002 の design.cue の契約（D-02〜D-06、D-09）を変えない。契約の解釈が必要なところは、この Issue の design.cue に、意味を変えない解釈として書く",

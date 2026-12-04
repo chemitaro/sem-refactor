@@ -12,6 +12,9 @@ ID: "iss-00037"
 
 ## Outcome
 
+- epic-00026 の R-17（`--version`）、R-18（README と Skill の `BACKUP_CORRUPT`）、R-19（置き換え直前の照合の退行テスト、退避の読み込みの大きさの上限、作成直後の控えの失敗の片付け、バックエンドの TMPDIR）を実装した。R-20 は統括が行う。
+- コミット: S-01 e57e0bc、S-02 793c9c8、S-03 0ed26a2、S-04 a00d309、S-05 2da0166（実装担当、Codex GPT-6.2 Sol / medium、dispatch ctx_c2629db5680a）、S-06 b1fbd21（タスク担当）、origin/main 3e7cac7 の取り込み 58bb876（衝突なし）。
+
 ## Verification
 
 - 開始コミット `0c2e6b1ca1fa8a37800c232acf4075518c277b15` の指定9コマンドが合格。Python の全テストは 997 件成功、3 件スキップ。README の E2E は別実行で1件成功。ログは `.workbench/implement/iss-00037/baseline.log`。
@@ -27,7 +30,13 @@ ID: "iss-00037"
 
 - 最終 HEAD `2da016695325dc2beae7083501fccad3294303f4` で担当者指定の再実行を完了。Node 24.14.0 で `CI=1 uv run pytest` は1011件成功、3件スキップ。`SEM_REFACTOR_E2E=1 uv run pytest tests/e2e -v` は1件成功。ログは `.workbench/implement/iss-00037/final-pytest.log` と `final-e2e.log`。作業ツリーはクリーン。要件・設計と、S-01〜S-05 の status を除く計画がレビュー合格時の SHA-256 と一致。
 
+- S-06 `b1fbd21`。Red: `tests/test_docs.py::test_docs_explain_backup_corrupt` の2件が失敗（README と SKILL.md に行がない）。Green: `uv run pytest tests/test_docs.py tests/test_readme_e2e_support.py tests/test_skill_installer.py` は84件成功、1件スキップ。ruff・format・`git diff --check` が通過。
+
 ## Residual Risks / Follow-ups
+
+- CLI そのものが SIGKILL で止まると、バックエンドの作業ディレクトリ（`sem-refactor-ts-*` を含む）が状態ディレクトリの `tmp/` に残りうる（requirement の excludes。システムの TMPDIR には残らない）。次の実行が片付ける仕組みは、必要なら次の Issue の候補。
+- 控えの取得の失敗から `os.rmdir` までの窓に同じ名前へ別の空のディレクトリが置かれると、それを消しうる（design の risks。空のディレクトリだけ）。
+- 高負荷（1分平均 200 超）のとき、既存の TypeScript の直接起動のテストが15秒の上限で時間切れになることがある（S-01 の記録）。
 
 ## レビュー記録
 
@@ -35,6 +44,10 @@ ID: "iss-00037"
   - 経過：round 1 は合格（P0・P1 0、P2 2）。2件とも実装担当が止まる原因になるので直し（D-04 で更新してよい既存テスト2件を名指し、fstat の事前検査をやめる。D-05 の部品が `make_state_directory` を通して T-13 の注入点を保つ）、round 2 で同じレビュアーが確かめた。分析は `review-response.md`。
   - 固定（sha256）：requirement.cue `4746da46e392e5d502ee545851cccdcd4d61edc0eff761951b039c142ba194c4`、design.cue `60a91f8bcb66ccf74e0874d8d036fb65b849d272844071ad3198ce3622577b89`、plan.cue `1e9bb649a3be5e51a479b0fbe9592bc56daeaeb663a0c7ad16ca72ef3e679d59`。
 
+- 最終品質ゲート iss-00037-fqg1：attempt 01 で合格（2026-12-05）。合格のコミットは 58bb876。主レビュー（quality-gate-reviewer、Opus 5.5 / medium）は pass、P0〜P3 0、coverage_complete。テストは全部 0（pytest 1084 passed・3 skipped、e2e 1 passed）。1回目のテストの列は pnpm の TTY の確認による機械的な失敗で、node_modules を整えて同じコミットでやり直した。記録は worktree の `.workbench/final-quality-gate/iss-00037-fqg1/closure.md`。
+
 ## 逸脱と判断
+
+- S-01 の全体テストで、既存の TypeScript の直接起動のテストが高負荷で15秒の上限を超えた。S-01 は TypeScript の経路に触れないので、負荷による揺れとして扱い、個別の再実行の成功を確かめて進めた（タスク担当の回答 msg_9c6d3ed84c02）。最終品質ゲートの全体テストは通った。
 
 - 保証レベルは standard のまま（requirement.cue の assurance.reason と decisions）。strict にすると coding-task の merge の規則でエージェントのマージができないため。

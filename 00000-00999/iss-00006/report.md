@@ -19,6 +19,7 @@ ID: "iss-00006"
 ## Verification
 
 - 合格のコミット c4718a8 で `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`（0件）、`uv run pytest`（191件成功、T-09 は macOS で実行され skip 0）、`git diff --check 03e2675` がすべて終了コード0（macOS、Python 3.11.10 と 3.14.10）。Linux は PR の CI で確かめる。
+- PR #16（https://github.com/chemitaro/sem-refactor/pull/16）の CI（run 47270090634、pull_request、head c4718a8）は4つのジョブすべて success。macos-latest は Python 3.11・3.14 とも 191 passed（skip 0。T-09 が実行された）、ubuntu-latest は 179 passed・12 skipped（大文字・小文字を区別しないファイルシステムだけのテスト）。GitHub の状態は MERGEABLE・CLEAN。
 - 最終品質ゲート（キャンペーン iss-00006-fqg1、3回目で合格）。詳細は下の `## レビュー記録`。
 
 ## Residual Risks / Follow-ups

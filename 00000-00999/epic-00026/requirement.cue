@@ -89,7 +89,7 @@ requirements: {
 	}
 	"R-11": {
 		title: "`install-skill --force` が、大文字小文字の別名の入れ子も拒む"
-		acceptance: ["大文字小文字を区別しないファイルシステムで、導入先と状態ディレクトリが大文字小文字だけ違う別名で入れ子になるとき、`SKILL_TARGET_UNSAFE` で止まる"]
+		acceptance: ["大文字小文字を区別しないファイルシステムで、導入先と状態ディレクトリが大文字小文字だけ違う別名で入れ子になるとき、既存の入れ子と同じ `STATE_DIR_INSIDE_TARGET`（終了コード 3）で止まる"]
 	}
 	"R-12": {
 		title: "README が、既に `~/.claude/skills/semantic-refactoring` があるときの手順を案内する"

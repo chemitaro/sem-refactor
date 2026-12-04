@@ -243,7 +243,7 @@ export function mergeContextEdits(
   return { edits, creates, base_hashes: Object.fromEntries(hashes), conflicts };
 }
 
-type Context = {
+export type Context = {
   tsconfig: string;
   projectConfig: string;
   externalProject: string;
@@ -443,6 +443,18 @@ export async function contextContains(
   return fileNames.some((file) => equivalentConfig(absolutePath, file));
 }
 
+export async function openContext(
+  session: TsServer,
+  context: Context,
+): Promise<void> {
+  await session.request("openExternalProject", {
+    projectFileName: context.externalProject,
+    rootFiles: [{ fileName: context.projectConfig }],
+    options: {},
+  });
+  await verifyContext(session, context);
+}
+
 export function unexpectedContextProjects(
   projects: ProjectList,
   allowed: readonly string[],
@@ -539,12 +551,7 @@ export async function runInContexts(
   for (const context of contexts) {
     const session = await TsServer.start(engine, root);
     try {
-      await session.request("openExternalProject", {
-        projectFileName: context.externalProject,
-        rootFiles: [{ fileName: context.projectConfig }],
-        options: {},
-      });
-      await verifyContext(session, context);
+      await openContext(session, context);
       const files = await compute(session, context);
       await verifyIsolation(session, engine, root, context);
       results.push({

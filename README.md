@@ -305,9 +305,8 @@ See the [CLI reference](docs/reference.md) for options and output fields.
   independently against those of each referenced project.
 - Invalid or uninspectable tsconfig files can stop a preview, including when
   `tsc --showConfig` fails for an unrelated config. A project with many configs
-  may take longer because each context starts a server. A single tsserver
-  request times out after 100 seconds even if the CLI's `--timeout` is larger.
-  Import checks on renames have limited coverage for multiline imports.
+  may take longer because each context starts a server. The CLI's `--timeout`
+  controls how long tsserver requests can run.
 - When moving a directory, empty subdirectories can remain at the old path
   with an `EMPTY_DIRECTORY_NOT_MOVED` warning.
 - Symbol moves cover a single top-level declaration into an existing or new
@@ -318,9 +317,13 @@ See the [CLI reference](docs/reference.md) for options and output fields.
   export can make that reference visible to the engine.
 - Symbol moves accept tsserver's changes, which can add exports to remaining
   declarations and introduce circular imports. This operation does not run a
-  leftover text scan for the moved name. References through an `export *`
-  barrel can break even when the preview succeeds. Verify each affected
-  configuration with the type checker and tests.
+  leftover text scan for the moved name. A move that introduces an error in a
+  remaining reference, including through an `export *` barrel, is rejected
+  with `MOVE_BREAKS_BARREL`. A file the engine could not verify is reported
+  with `BARREL_NOT_VERIFIED`. For a newly created destination file, the check
+  ignores unresolved-module diagnostics TS2307 and TS2792. A file with both a
+  rewritten direct import and a namespace use through a barrel can escape
+  this check. Verify each affected configuration with `tsc --noEmit` and tests.
 
 ## Troubleshooting
 

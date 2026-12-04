@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import math
 import os
 import secrets
 import selectors
@@ -33,6 +34,10 @@ HINTS = {
     "SYMBOL_AMBIGUOUS": _ARGUMENT_HINT,
     "DESTINATION_EXISTS": _ARGUMENT_HINT,
     "NAME_CONFLICT": _ARGUMENT_HINT,
+    "MOVE_BREAKS_BARREL": (
+        "Update the imports that use the moved name through a barrel, "
+        "or re-export it from the destination, then preview again."
+    ),
     "UNSUPPORTED_SYNTAX": _ARGUMENT_HINT,
     "UNSUPPORTED_TARGET": _ARGUMENT_HINT,
     "INVALID_REQUEST": _ARGUMENT_HINT,
@@ -326,12 +331,21 @@ def run_backend(
         try:
             with _defer_sigint():
                 try:
+                    remaining = deadline - time.monotonic()
+                    milliseconds = remaining * 1000
+                    # The CLI accepts finite timeouts even if conversion to milliseconds overflows.
+                    rounded = (
+                        math.ceil(milliseconds)
+                        if math.isfinite(milliseconds)
+                        else int(remaining) * 1000
+                    )
                     process = subprocess.Popen(
                         command,
                         stdin=subprocess.PIPE,
                         stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE,
                         cwd=work_dir,
+                        env={**os.environ, "SEM_REFACTOR_BACKEND_TIMEOUT_MS": str(max(1, rounded))},
                         start_new_session=True,
                     )
                 except OSError as exc:

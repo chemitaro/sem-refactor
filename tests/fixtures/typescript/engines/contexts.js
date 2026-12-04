@@ -127,8 +127,30 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           : [{ name: "Move to file", actions: [{ name: "Move to file" }] }],
       });
       break;
-    case "references":
-      respond(req, { body: { refs: [] } });
+    case "references": {
+      const refs = ["reject-diagnostics", "malformed-diagnostics"].includes(mode)
+        ? ["nsall.ts", "viaall.ts"].map((name) => ({
+          file: path.join(process.cwd(), "src", name),
+          start: { line: 2, offset: 3 },
+          end: { line: 2, offset: 7 },
+          isWriteAccess: false,
+        }))
+        : [];
+      respond(req, { body: { refs } });
+      break;
+    }
+    case "updateOpen":
+      respond(req, {});
+      break;
+    case "semanticDiagnosticsSync":
+      if (mode === "malformed-diagnostics") {
+        respond(req, { body: [{}] });
+      } else {
+        respond(req, {
+          success: false,
+          message: "Unrecognized JSON command: semanticDiagnosticsSync",
+        });
+      }
       break;
     case "getEditsForRefactor": {
       const fileName = req.arguments.interactiveRefactorArguments.targetFile;

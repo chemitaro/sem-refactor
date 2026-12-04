@@ -145,7 +145,9 @@ class FileOps:
     def lstat(self, parent_fd: int, leaf: str) -> os.stat_result:
         return os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
 
-    def read_file(self, parent_fd: int, leaf: str, rel: str) -> tuple[bytes, int] | None:
+    def read_file(
+        self, parent_fd: int, leaf: str, rel: str, *, max_bytes: int = -1
+    ) -> tuple[bytes, int] | None:
         try:
             fd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
         except OSError as exc:
@@ -159,7 +161,7 @@ class FileOps:
             if not stat.S_ISREG(mode):
                 return None
             with os.fdopen(fd, "rb", closefd=False) as stream:
-                return stream.read(), stat.S_IMODE(mode)
+                return stream.read(max_bytes), stat.S_IMODE(mode)
         finally:
             os.close(fd)
 

@@ -32,6 +32,7 @@ from .fsrules import (
     is_case_insensitive,
     relative_within,
 )
+from .leftover import find_leftovers
 from .preview import render_diff
 
 SCHEMA = "sem-refactor.changeplan/v1"
@@ -271,12 +272,15 @@ def save_plan(
 
     request_data, request_paths = _request_paths(language, operation, request)
     parsed = parse_change_plan(plan)
+    warnings = [dict(warning) for warning in parsed.warnings]
     root_fd = os.open(root_real, DIRECTORY_FLAGS)
     try:
         contents = validate_plan(
             root_real, git_tops, parsed, request_paths, stale_code="BACKEND_RACE", root_fd=root_fd
         )
         patch = render_diff(parsed, contents) if preview else None
+        if preview:
+            warnings.extend(find_leftovers(root_real, git_tops, root_fd, parsed, contents))
     finally:
         os.close(root_fd)
 
@@ -286,8 +290,8 @@ def save_plan(
         "files_moved": len(parsed.moves),
         "files_created": len(parsed.creates),
         "files_deleted": len(parsed.deletes),
-        "warnings": [dict(warning) for warning in parsed.warnings[:_WARNING_LIMIT]],
-        "warnings_truncated": max(0, len(parsed.warnings) - _WARNING_LIMIT),
+        "warnings": warnings[:_WARNING_LIMIT],
+        "warnings_truncated": max(0, len(warnings) - _WARNING_LIMIT),
         "diff_path": None,
     }
     data = {

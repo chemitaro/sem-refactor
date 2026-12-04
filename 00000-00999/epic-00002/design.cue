@@ -67,8 +67,10 @@ design: {
 			  TypeScript は `["node", <同梱の backend.mjs>]`。作業ディレクトリは対象の外（状態ディレクトリの `tmp/`）。対象の場所は要求の `root` で渡す。
 			- 要求（標準入力に JSON 1つ）: `{"protocol": "sem-refactor.backend/v1", "operation": "move-file" | "move-symbol" | "rename-symbol" | "doctor", "root": "<実パス>", "args": {...}, "options": {...}, "started_at_ns": <整数>}`。
 			  `args` は操作ごと: move-file `{from, to}`、move-symbol `{from, symbol, to}`、rename-symbol `{file, symbol, new_name}`、doctor `{}`。
+			  `options` の鍵（指定されたものだけ。値は CLI に渡された文字列のまま）: Python は `source_roots: [str]`（`--source-root`、指定の順）と `python_venv: str`（`--python-venv`）、TypeScript は `tsconfigs: [str]`（`--tsconfig`）。
 			- 応答（標準出力に JSON 1つ）: 成功 `{"protocol": ..., "ok": true, "plan": <D-02>}`（doctor は `"checks": [...]`）、失敗 `{"protocol": ..., "ok": false, "error": {"code", "message", "details"}}`。
-			  バックエンドが返してよい code は D-09 の「バックエンド」の行だけ。
+			  バックエンドが返してよい code は D-09 の「バックエンド」の行だけ。応答の鍵はちょうど上のもの（`error` は `{code, message, details}`、doctor の `checks` の各要素は `{id, status: ok|warning|error, message, hint?}`）。
+			  成功の応答の後は終了の状態0で終わり、応答の前に自分が起動した子孫（tsserver など）を止めて、標準出力・標準エラーを持つ子孫を残さない。検証の細部（JSON の読み方、誤りの写し、`hint`）は iss-00007 の design.cue D-02。
 			- 内容の一致: バックエンドは、計算に使った内容と `base_hashes` が同じバイト列から出たことを保証する。保証できない変化（計算の途中で、前パスのファイルの `st_mtime_ns` または `st_ctime_ns` が `started_at_ns` 以後になった）を見つけたら `BACKEND_RACE` を返す。
 			  `st_ctime_ns` は内容の置き換えや改名で必ず更新され、利用者の操作（`touch` など）で戻せないので、mtime を保ったままの置き換えも検出できる。統合核も、受け取った直後に前パスのハッシュを再計算し、違えば `BACKEND_RACE` で止まる。
 			- バックエンドは対象のファイルに書かず、対象の中にファイルを作らず、対象のコードを import・実行しない。統合核の保存や適用の部品を import しない（契約の型と D-02 の「存在」の規則の小さな部品だけは共有してよい）。

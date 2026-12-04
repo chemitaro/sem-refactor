@@ -23,6 +23,9 @@ ID: "iss-00009"
   - 固定（sha256）：requirement.cue `5b776e25c9c9b283c6a58ab470a3983ec0fb3b911ab2f0969ae4799b537656bf`、design.cue `e554784f385bed1f133b94dcf5140ab3696bb844a7ba3ff1b6dd6087ed138584`、plan.cue `888080581a0922493b117f8eb8f8e62e94b2b4b444299aa8da70f8a10353d17a`。
   - round 2 の P2・P3 の解釈（意味を変えない。実装担当の依頼書で指示）：(1) `source_folder_is_package` の適用範囲は design.cue D-05 手順4a（S と、P != S' のときの S'）に従う（requirement F-02 の要約より具体的な design を優先。P == S' のときも Q を含む S の確かめで足りる）。(2) S-03 の README の制限には、source folder の直下への移動と `__init__.py` のない途中のディレクトリをまたぐ移動の制限も書く。
 
+- 仕様の変更と再レビュー（2026-12-04）：実装担当が S-02 の途中で、Rope 1.16 が関数の中の相対 import を書き換えず、壊れたプランが警告なしに通ることを再現した（S-02 の途中のコミット 3679f74）。タスク担当が「検出して止める」に決め、移動の後の import の事後の検査（requirement F-04、design D-08、plan T-12）を足した。round 3 は不合格（P1 1：移動で上がりすぎになる相対 import を飛ばす。P2 1、P3 1）、直して round 4 で合格（P0〜P3 0）。結果は `.workbench/spec-review/iss-00009/round-4.json`（`round-4.check.json` は exit 0）、経過は `review-response.md`。
+  - 新しい固定（sha256）：requirement.cue `f0bd3f619ac14f76a1ffdc070a8102d6a86668e6435484b6945aa15db29ed3b6`、design.cue `051bc33e6a57a4ea4f99c4ccc7f1b6e1ff836bd380a20352ca65d8a6f50ed97f`、plan.cue `62c0e2ce086140880aeaf1e7c9866b2d948bf011e4c0bb143fc366dc51545206`（plan.cue は status の更新を除く）。セッションの値と手順の割り当ては変わらない。round 2 の P2・P3 の解釈は、この変更で文書に入った。
+
 ## 実装記録
 
 - S-01 `7a9d9dc4377958b88d550f0f6c55d312ef051160`。move-file の要求検証、移動先と中間パスの存在判定、モジュールの移動・改名、空の `__init__.py` 作成、旧モジュールパスの報告を実装した。T-01〜T-05 を検証。移動と改名は影で順に実行し、元のファイル単位の変更プランへ変換する。Rope が選ぶ絶対・相対 import の形をテストで確認した。

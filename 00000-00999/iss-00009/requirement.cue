@@ -119,7 +119,7 @@ failures: {
 			`from` または `to` がどの source folder にも入らない（`outside_source_folders`）、移動するパッケージの中の写す集合にシンボリックリンクがある（`symlink_in_package`、`details.path`）。
 			移動（`from` と `to` の親が違う）のときはさらに、移動先の親 Q が source folder そのもの、または source folder より下の Q までのディレクトリに、`__init__.py` が写す集合になく、この移動で作る新しいディレクトリでもないものがある（`destination_not_in_package`）、
 			移動元の親 P が source folder でなく、source folder より下の P までのディレクトリに `__init__.py` が写す集合にないものがある（`source_not_in_package`）、
-			P または Q を含む source folder のディレクトリそのものに `__init__.py` がある（`source_folder_is_package`）。どれも `details.path` に当たったディレクトリを入れる。
+			Q を含む source folder、または（P が source folder そのものでないとき）P を含む source folder のディレクトリそのものに `__init__.py` がある（`source_folder_is_package`）。どれも `details.path` に当たったディレクトリを入れる。
 			"""
 	}
 	"F-04": {
@@ -128,7 +128,8 @@ failures: {
 			Rope 1.16 は、関数・クラスの本体の中の相対 import を絶対 import に変えず、関数の中の `from pkg import a` を書き換えないことがある（実装担当が再現: パッケージの中の関数の `from ..shared import value` が、移動の後に `ModuleNotFoundError` になるプランが警告なしに通った。2026-12-04）。
 			移動・改名を影に適用した後、影のすべての Python のファイルの、すべての階層の import の文を確かめ、次のどれかがあれば `UNSUPPORTED_TARGET` で止まる（`details` に `path`（影の最終の場所、root からの相対）と `line`）。
 			- 旧名の参照が残る（`import_not_rewritten`）: 文が指すモジュールパス（`import A.B` の `A.B`、`from M import n` の `M` と `M.n`。相対の `M` は、そのファイルの最終の場所で解決した名前）が、移動元の旧モジュールパスと同じか、その下（`<旧>.` で始まる）で、新しいモジュールパスと同じでもその下でもない（`pkg/a.py` → `pkg/a/b.py` の `pkg.a.b` を旧名の参照とみなさない）。
-			- 相対 import の先が変わる（`relative_import_not_rewritten`）: 最終の内容の相対 import（level 1 以上）の、最終の場所で解決した `M` が、同じファイルの元の内容・元の場所の import の文が指していた `M` を移動の写像（旧モジュールパスとその下を新しいモジュールパスに置き換える）で写した名前のどれとも一致しない。
+			- 相対 import の先が変わる（`relative_import_not_rewritten`）: 最終の内容の相対 import（level 1 以上）が、最終の場所で解決できない（パッケージより上へ上がりすぎる）か、解決した `M` が、同じファイルの元の内容・元の場所の import の文が指していた `M` を移動の写像（旧モジュールパスとその下を新しいモジュールパスに置き換える）で写した名前のどれとも一致しない。
+			  ただし、同じ文が元の内容・元の場所でもすでに解決できなかった（移動の前から壊れていた）場合は止めない。
 			これは計算の誤りではなく、この Issue で扱わない書き換えなので `UNSUPPORTED_TARGET` とし、`ENGINE_ERROR` にしない。
 			"""
 	}

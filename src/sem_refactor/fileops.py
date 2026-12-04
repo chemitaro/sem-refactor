@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .boundary import checked_parent, outside, symlink_source
 from .errors import SemRefactorError
+from .fsrules import NON_FILE_OPEN_ERRORS
 
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
@@ -35,7 +36,7 @@ class FileOps:
 
     @contextmanager
     def open_parent(
-        self, rel: str, *, on_create: Callable[[str], None] | None = None
+        self, rel: str, *, on_create: Callable[[str, int], None] | None = None
     ) -> Generator[tuple[int, str], None, None]:
         parent = checked_parent(self.root, self.git_tops, rel)
         directory_fd = os.dup(self.root_fd)
@@ -55,7 +56,7 @@ class FileOps:
                         except FileExistsError:
                             pass
                         else:
-                            on_create(prefix.as_posix())
+                            on_create(prefix.as_posix(), directory_fd)
                     try:
                         child_fd = os.open(name, DIRECTORY_FLAGS, dir_fd=directory_fd)
                     except OSError as exc:
@@ -83,16 +84,17 @@ class FileOps:
             raise outside(rel, "changed_during_apply") from exc
         raise outside(rel, "changed_during_apply")
 
-    def discard_owned_file(self, parent_fd: int, leaf: str, fd: int) -> None:
-        # A previously opened directory may have moved. Clean only our own scratch inode.
+    def is_open_file(self, parent_fd: int, leaf: str, fd: int) -> bool:
         try:
             current = self.lstat(parent_fd, leaf)
         except FileNotFoundError:
-            return
-        if os.path.samestat(current, os.fstat(fd)):
+            return False
+        return stat.S_ISREG(current.st_mode) and os.path.samestat(current, os.fstat(fd))
+
+    def discard_owned_file(self, parent_fd: int, leaf: str, fd: int) -> None:
+        # A previously opened directory may have moved. Clean only our own scratch inode.
+        if self.is_open_file(parent_fd, leaf, fd):
             self.unlink(parent_fd, leaf)
-        else:
-            raise FileExistsError(errno.EEXIST, "Scratch file was replaced", leaf)
 
     def open_exclusive(self, parent_fd: int, leaf: str, mode: int) -> int:
         flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
@@ -133,11 +135,11 @@ class FileOps:
     def read_file(self, parent_fd: int, leaf: str, rel: str) -> tuple[bytes, int] | None:
         try:
             fd = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent_fd)
-        except FileNotFoundError:
-            return None
         except OSError as exc:
             if exc.errno == errno.ELOOP:
                 raise symlink_source(rel) from exc
+            if exc.errno in NON_FILE_OPEN_ERRORS:
+                return None
             raise
         try:
             mode = os.fstat(fd).st_mode

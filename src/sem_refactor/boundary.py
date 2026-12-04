@@ -12,6 +12,8 @@ def resolve_root(root: str | os.PathLike[str]) -> Path:
     if not os.fspath(root) or "\x00" in os.fspath(root):
         raise SemRefactorError("INVALID_ARGUMENT", "Invalid root directory")
     resolved = Path(os.path.realpath(root))
+    if _has_git(resolved.parts):
+        raise outside(os.fspath(root), "git_directory")
     if not resolved.is_dir():
         raise SemRefactorError("INVALID_ARGUMENT", "Root must be an existing directory")
     return resolved

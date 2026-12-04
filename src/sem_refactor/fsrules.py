@@ -5,6 +5,11 @@ import stat
 import unicodedata
 from pathlib import Path
 
+# A filesystem can reject the open before its non-regular mode can be inspected.
+NON_FILE_OPEN_ERRORS = frozenset(
+    {errno.ENOENT, errno.ENOTDIR, errno.EISDIR, errno.ENXIO, errno.EOPNOTSUPP}
+)
+
 
 def is_case_insensitive(directory: Path) -> bool:
     for path in (directory, *directory.parents):
@@ -95,7 +100,7 @@ def sha256_of_file(root: Path, rel: str) -> str | None:
     try:
         fd = os.open(root / rel, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as exc:
-        if exc.errno in {errno.ENOENT, errno.ENOTDIR, errno.ELOOP, errno.EISDIR}:
+        if exc.errno == errno.ELOOP or exc.errno in NON_FILE_OPEN_ERRORS:
             return None
         raise
     try:

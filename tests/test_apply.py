@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from typing import cast
 import pytest
 
 from sem_refactor import cli, state
+from sem_refactor.errors import SemRefactorError
 from sem_refactor.fileops import FileOps
 from sem_refactor.state import SavedPlan, save_plan
 
@@ -909,7 +911,7 @@ def test_rollback_will_not_touch_identical_bytes_at_a_retargeted_alias(
     assert status == 6
     assert error_code(envelope) == "APPLY_FAILED_PARTIAL"
     assert details(envelope)["unrestored"] == [
-        {"path": "alias/file.py", "reason": "modified_after_write"}
+        {"path": "alias/file.py", "reason": "parent_changed"}
     ]
     assert (root / "alternate/file.py").read_bytes() == b"updated"
     assert (root / "actual/file.py").read_bytes() == b"updated"
@@ -999,3 +1001,202 @@ def test_move_file_reserves_one_request_directory_for_multiple_files(tmp_path: P
         "new/destination/sub": None,
         "new/destination/sub/b.py": b"second",
     }
+
+
+@pytest.mark.parametrize("operation", ["unlinked", "renamed", "removed_tmp"])
+def test_rollback_rejects_a_retargeted_parent_for_every_source_restore(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    operation: str,
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    write(root, "actual/file.py", b"original")
+    (root / "alternate").mkdir()
+    alias = root / "alias"
+    alias.symlink_to("actual", target_is_directory=True)
+    hashes = base_hashes(root, "alias/file.py")
+
+    def retarget_and_fail(*_args: object, **_kwargs: object) -> None:
+        alias.unlink()
+        alias.symlink_to("alternate", target_is_directory=True)
+        raise OSError("retargeted")
+
+    if operation == "unlinked":
+        saved = save(root, deletes=[{"path": "alias/file.py"}], base_hashes=hashes)
+        monkeypatch.setattr(state, "mark_applied", retarget_and_fail)
+    else:
+        if not (root / "actual/FILE.py").is_file():
+            pytest.skip("Filesystem distinguishes case")
+        saved = save(
+            root,
+            moves=[{"from": "alias/file.py", "to": "alias/File.py"}],
+            base_hashes=hashes,
+        )
+        if operation == "renamed":
+            open_exclusive = FileOps.open_exclusive
+
+            def interrupt_after_rename(self: FileOps, fd: int, leaf: str, mode: int) -> int:
+                if leaf == "File.py":
+                    retarget_and_fail()
+                return open_exclusive(self, fd, leaf, mode)
+
+            monkeypatch.setattr(FileOps, "open_exclusive", interrupt_after_rename)
+        else:
+            monkeypatch.setattr(state, "mark_applied", retarget_and_fail)
+
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+    assert status == 6
+    assert error_code(envelope) == "APPLY_FAILED_PARTIAL"
+    unrestored = cast(list[dict[str, str]], details(envelope)["unrestored"])
+    assert any(item["reason"] == "parent_changed" for item in unrestored)
+    assert any(item["path"] == "alias/file.py" for item in unrestored)
+    if operation == "removed_tmp":
+        assert any(item["path"].startswith("alias/.file.py.") for item in unrestored)
+    assert list((root / "alternate").iterdir()) == []
+    assert json.loads(saved.path.read_text(encoding="utf-8"))["status"] == "ready"
+
+
+def test_rollback_restores_files_below_recreated_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    write(root, "gone/sub/file.py", b"original")
+    (root / "gone").chmod(0o751)
+    (root / "gone/sub").chmod(0o750)
+    before = tree(root)
+    saved = save(
+        root,
+        deletes=[{"path": "gone/sub/file.py"}],
+        base_hashes=base_hashes(root, "gone/sub/file.py"),
+    )
+
+    def fail_mark(*_args: object, **_kwargs: object) -> None:
+        assert tree(root) == {}
+        raise OSError("failed to record status")
+
+    monkeypatch.setattr(state, "mark_applied", fail_mark)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+    assert status == 5
+    assert error_code(envelope) == "APPLY_FAILED_ROLLED_BACK"
+    assert tree(root) == before
+    assert stat.S_IMODE((root / "gone").stat().st_mode) == 0o751
+    assert stat.S_IMODE((root / "gone/sub").stat().st_mode) == 0o750
+
+
+@pytest.mark.parametrize("phase", ["apply", "rollback"])
+@pytest.mark.parametrize("replacement", ["file", "symlink"])
+def test_replace_refuses_a_substituted_temporary_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    phase: str,
+    replacement: str,
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    payload = write(tmp_path, "payload", b"foreign")
+    write(root, "edit.py", b"original")
+    saved = save(
+        root,
+        edits=[{"path": "edit.py", "new_content": "updated"}],
+        base_hashes=base_hashes(root, "edit.py"),
+    )
+    write_all = FileOps.write_all
+    count = 0
+
+    def substitute(self: FileOps, fd: int, content: bytes) -> None:
+        nonlocal count
+        write_all(self, fd, content)
+        count += 1
+        if count != (1 if phase == "apply" else 2):
+            return
+        (scratch,) = root.glob(".edit.py.sem-refactor-*.tmp")
+        scratch.unlink()
+        if replacement == "symlink":
+            scratch.symlink_to(payload)
+        else:
+            scratch.write_bytes(b"foreign replacement")
+
+    def fail_mark(*_args: object, **_kwargs: object) -> None:
+        raise OSError("failed to record status")
+
+    monkeypatch.setattr(FileOps, "write_all", substitute)
+    if phase == "rollback":
+        monkeypatch.setattr(state, "mark_applied", fail_mark)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+    if phase == "apply":
+        assert status == 3
+        assert error_code(envelope) == "PATH_OUTSIDE_ROOT"
+        assert details(envelope) == {"path": "edit.py", "reason": "changed_during_apply"}
+        assert (root / "edit.py").read_bytes() == b"original"
+    else:
+        assert status == 6
+        assert error_code(envelope) == "APPLY_FAILED_PARTIAL"
+        assert details(envelope)["unrestored"] == [
+            {"path": "edit.py", "reason": "changed_during_apply"}
+        ]
+        assert (root / "edit.py").read_bytes() == b"updated"
+    assert not (root / "edit.py").is_symlink()
+    (scratch,) = root.glob(".edit.py.sem-refactor-*.tmp")
+    if replacement == "symlink":
+        assert scratch.readlink() == payload
+    else:
+        assert scratch.read_bytes() == b"foreign replacement"
+    assert payload.read_bytes() == b"foreign"
+    assert json.loads(saved.path.read_text(encoding="utf-8"))["status"] == "ready"
+
+
+@pytest.mark.parametrize("path", [".git", ".git/hooks", ".GIT", "link"])
+def test_save_and_apply_reject_roots_in_git_metadata(tmp_path: Path, path: str) -> None:
+    checkout = tmp_path / "checkout"
+    write(checkout, ".git/hooks/guard", b"original")
+    write(checkout, ".GIT/index", b"original")
+    (checkout / "link").symlink_to(".git/hooks", target_is_directory=True)
+    selected = checkout / path
+    normal = save(checkout)
+    before = tree(checkout)
+    before_plans = list(normal.path.parent.parent.iterdir())
+
+    with pytest.raises(SemRefactorError) as rejection:
+        save(selected)
+    assert rejection.value.code == "PATH_OUTSIDE_ROOT"
+    assert rejection.value.details["reason"] == "git_directory"
+    status, envelope = invoke(selected, normal.plan_id)
+    assert status == 3
+    assert error_code(envelope) == "PATH_OUTSIDE_ROOT"
+    assert details(envelope)["reason"] == "git_directory"
+    assert tree(checkout) == before
+    assert list(normal.path.parent.parent.iterdir()) == before_plans
+    assert json.loads(normal.path.read_text(encoding="utf-8"))["status"] == "ready"
+
+
+@pytest.mark.parametrize("phase", ["save", "apply"])
+def test_socket_source_is_a_stale_nonregular_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    monkeypatch.chdir(root)
+    original = write(root, "source.py", b"original")
+    plan = {"deletes": [{"path": "source.py"}], "base_hashes": base_hashes(root, "source.py")}
+    saved = save(root, **plan) if phase == "apply" else None
+    original.unlink()
+
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind("source.py")
+        if saved is None:
+            with pytest.raises(SemRefactorError) as rejection:
+                save(root, **plan)
+            assert rejection.value.code == "BACKEND_RACE"
+            assert rejection.value.details == {"paths": ["source.py"]}
+            assert not Path(os.environ["SEM_REFACTOR_STATE_DIR"]).exists()
+        else:
+            status, envelope = invoke(root, saved.plan_id)
+            assert status == 3
+            assert error_code(envelope) == "PLAN_STALE"
+            assert details(envelope) == {"paths": ["source.py"]}
+            assert json.loads(saved.path.read_text(encoding="utf-8"))["status"] == "ready"
+        assert original.is_socket()

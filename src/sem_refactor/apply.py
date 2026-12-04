@@ -12,7 +12,7 @@ from pathlib import Path, PurePosixPath
 from typing import Literal, TypedDict
 
 from . import state
-from .boundary import git_worktree_tops, resolve_root
+from .boundary import git_worktree_tops, outside, resolve_root
 from .changeplan import ChangePlan, Move, path_conflict
 from .errors import SemRefactorError
 from .fileops import DIRECTORY_FLAGS, FileOps, defer_interrupt, hash_bytes
@@ -55,10 +55,15 @@ class JournalEntry:
         "removed_dir",
     ]
     path: str
+    parent_identity: tuple[int, int]
     written_hash: str | None = None
     identity: os.stat_result | None = None
     related: str | None = None
     mode: int | None = None
+
+
+def _identity(info: os.stat_result) -> tuple[int, int]:
+    return info.st_dev, info.st_ino
 
 
 class RollbackRefused(Exception):
@@ -193,10 +198,8 @@ class Transaction:
                 self.ops.mkdir(parent_fd, leaf, 0o777)
             except FileExistsError as exc:
                 raise path_conflict(path, "request_destination_exists") from exc
-            self.record_directory(path)
-            identity = self.ops.lstat(parent_fd, leaf)
-            self.journal[-1].identity = identity
-            self.request_directory_identity = identity
+            self.record_directory(path, parent_fd)
+            self.request_directory_identity = self.journal[-1].identity
 
     def verify_request_directory(self) -> None:
         path = self.request_directory
@@ -215,8 +218,10 @@ class Transaction:
         ):
             raise path_conflict(path, "request_destination_exists")
 
-    def record_directory(self, path: str) -> None:
-        self.journal.append(JournalEntry("created_dir", path))
+    def record_directory(self, path: str, parent_fd: int) -> None:
+        entry = JournalEntry("created_dir", path, _identity(os.fstat(parent_fd)))
+        self.journal.append(entry)
+        entry.identity = self.ops.lstat(parent_fd, Path(path).name)
         self.result["directories_created"].append(path)
 
     def verify(self, fd: int, leaf: str, path: str) -> None:
@@ -240,7 +245,9 @@ class Transaction:
                     fd = self.ops.open_exclusive(parent_fd, leaf, 0o666 if mode is None else 0o600)
                 except FileExistsError as exc:
                     raise path_conflict(path, "destination_exists") from exc
-                entry = JournalEntry("created_file", path, identity=os.fstat(fd))
+                entry = JournalEntry(
+                    "created_file", path, _identity(os.fstat(parent_fd)), identity=os.fstat(fd)
+                )
                 self.journal.append(entry)
             self.finish_file(fd, content, mode)
             entry.written_hash = hash_bytes(content)
@@ -272,7 +279,9 @@ class Transaction:
             with defer_interrupt():
                 fd, temporary = self.reserve_temporary(parent_fd, leaf, path)
                 relative = Path(path).with_name(temporary).as_posix()
-                entry = JournalEntry("temp_file", relative, identity=os.fstat(fd))
+                entry = JournalEntry(
+                    "temp_file", relative, _identity(os.fstat(parent_fd)), identity=os.fstat(fd)
+                )
                 self.journal.append(entry)
             try:
                 yield fd, temporary
@@ -297,6 +306,12 @@ class Transaction:
                 raise _stale(path) from exc
             yield opened
 
+    def verify_temporary(self, parent_fd: int, leaf: str, fd: int, path: str) -> None:
+        if not self.ops.is_open_file(parent_fd, leaf, fd):
+            # The original inode is still held open, but this name is no longer ours.
+            self.journal.pop()
+            raise outside(path, "changed_during_apply")
+
     def edit(self, path: str, content: bytes) -> None:
         with (
             self.source_parent(path) as (parent_fd, leaf),
@@ -308,10 +323,17 @@ class Transaction:
             self.verify(parent_fd, leaf, path)
             with defer_interrupt():
                 self.ops.recheck_parent(parent_fd, path)
+                self.verify_temporary(parent_fd, temporary, fd, path)
                 self.ops.replace(parent_fd, temporary, leaf)
                 self.journal.pop()
                 self.journal.append(
-                    JournalEntry("replaced", path, written_hash=written_hash, identity=identity)
+                    JournalEntry(
+                        "replaced",
+                        path,
+                        _identity(os.fstat(parent_fd)),
+                        written_hash=written_hash,
+                        identity=identity,
+                    )
                 )
 
     def move(self, move: Move, content: bytes | None) -> None:
@@ -337,15 +359,21 @@ class Transaction:
 
     def move_case_only(self, move: Move, content: bytes, mode: int) -> None:
         with self.source_parent(move.source) as (parent_fd, source):
-            with self.temporary_file(parent_fd, source, move.source) as (_, temporary):
+            with self.temporary_file(parent_fd, source, move.source) as (fd, temporary):
                 temporary_path = Path(move.source).with_name(temporary).as_posix()
                 self.verify(parent_fd, source, move.source)
                 with defer_interrupt():
                     self.ops.recheck_parent(parent_fd, move.source)
+                    self.verify_temporary(parent_fd, temporary, fd, move.source)
                     self.ops.rename(parent_fd, source, temporary)
                     self.journal.pop()
                     self.journal.append(
-                        JournalEntry("renamed", move.source, related=temporary_path)
+                        JournalEntry(
+                            "renamed",
+                            move.source,
+                            _identity(os.fstat(parent_fd)),
+                            related=temporary_path,
+                        )
                     )
             self.create_file(
                 parent_fd, Path(move.destination).name, move.destination, content, mode
@@ -359,7 +387,12 @@ class Transaction:
                 self.ops.recheck_parent(parent_fd, temporary_path)
                 self.ops.unlink(parent_fd, temporary)
                 self.journal.append(
-                    JournalEntry("removed_tmp", temporary_path, related=move.source)
+                    JournalEntry(
+                        "removed_tmp",
+                        temporary_path,
+                        _identity(os.fstat(parent_fd)),
+                        related=move.source,
+                    )
                 )
 
     def delete(self, path: str) -> None:
@@ -368,7 +401,7 @@ class Transaction:
             with defer_interrupt():
                 self.ops.recheck_parent(parent_fd, path)
                 self.ops.unlink(parent_fd, leaf)
-                self.journal.append(JournalEntry("unlinked", path))
+                self.journal.append(JournalEntry("unlinked", path, _identity(os.fstat(parent_fd))))
 
     def remove_empty_directories(self, paths: set[str]) -> None:
         parents = {parent for path in paths for parent in Path(path).parents if parent != Path(".")}
@@ -376,14 +409,20 @@ class Transaction:
             path = parent.as_posix()
             try:
                 with self.ops.open_parent(path) as (parent_fd, leaf):
-                    mode = self.ops.lstat(parent_fd, leaf).st_mode
-                    if not stat.S_ISDIR(mode):
+                    identity = self.ops.lstat(parent_fd, leaf)
+                    if not stat.S_ISDIR(identity.st_mode):
                         continue
                     with defer_interrupt():
                         self.ops.recheck_parent(parent_fd, path)
                         self.ops.rmdir(parent_fd, leaf)
                         self.journal.append(
-                            JournalEntry("removed_dir", path, mode=stat.S_IMODE(mode))
+                            JournalEntry(
+                                "removed_dir",
+                                path,
+                                _identity(os.fstat(parent_fd)),
+                                identity=identity,
+                                mode=stat.S_IMODE(identity.st_mode),
+                            )
                         )
             except OSError as exc:
                 if exc.errno in (errno.ENOENT, errno.ENOTEMPTY, errno.EEXIST):
@@ -436,6 +475,8 @@ class Transaction:
             self.finish_file(fd, content, self.backup.files[entry.path].mode)
             self.require_written_file(parent_fd, leaf, entry)
             self.ops.recheck_parent(parent_fd, entry.path)
+            if not self.ops.is_open_file(parent_fd, temporary, fd):
+                raise outside(entry.path, "changed_during_apply")
             self.ops.replace(parent_fd, temporary, leaf)
         except (Exception, KeyboardInterrupt):
             self.ops.discard_owned_file(parent_fd, temporary, fd)
@@ -443,8 +484,13 @@ class Transaction:
         finally:
             os.close(fd)
 
-    def undo_entry(self, entry: JournalEntry) -> None:
+    def undo_entry(
+        self, entry: JournalEntry, recreated_directories: dict[tuple[int, int], tuple[int, int]]
+    ) -> None:
         with self.ops.open_parent(entry.path) as (parent_fd, leaf):
+            expected = recreated_directories.get(entry.parent_identity, entry.parent_identity)
+            if _identity(os.fstat(parent_fd)) != expected:
+                raise RollbackRefused("parent_changed")
             match entry.kind:
                 case "temp_file":
                     assert entry.identity is not None
@@ -486,19 +532,22 @@ class Transaction:
                     self.ops.rmdir(parent_fd, leaf)
                 case "removed_dir":
                     assert entry.mode is not None
+                    assert entry.identity is not None
                     self.ops.recheck_parent(parent_fd, entry.path)
                     self.ops.mkdir(parent_fd, leaf, entry.mode)
                     fd = os.open(leaf, DIRECTORY_FLAGS, dir_fd=parent_fd)
                     try:
+                        recreated_directories[_identity(entry.identity)] = _identity(os.fstat(fd))
                         self.ops.fchmod(fd, entry.mode)
                     finally:
                         os.close(fd)
 
     def rollback(self, exc: BaseException) -> SemRefactorError:
         unrestored: list[dict[str, str]] = []
+        recreated_directories: dict[tuple[int, int], tuple[int, int]] = {}
         for entry in reversed(self.journal):
             try:
-                self.undo_entry(entry)
+                self.undo_entry(entry, recreated_directories)
             except (Exception, KeyboardInterrupt) as failure:
                 if isinstance(failure, RollbackRefused):
                     reason = str(failure)

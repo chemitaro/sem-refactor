@@ -67,6 +67,25 @@ def check_lexical_path(rel: str) -> None:
         raise outside(rel, "git_directory")
 
 
+def checked_parent(root_real: Path, git_tops: Iterable[Path], rel: str) -> Path:
+    check_lexical_path(rel)
+    parent = resolved_parent(root_real, rel)
+    relative = relative_within(parent, root_real)
+    if relative is None:
+        raise outside(rel, "outside_root")
+    if any(relative_within(parent, top) is None for top in git_tops):
+        raise outside(rel, "outside_worktree")
+    if _has_git(relative.parts):
+        raise outside(rel, "git_directory")
+    return relative
+
+
+def symlink_source(rel: str) -> SemRefactorError:
+    return SemRefactorError(
+        "PATH_IS_SYMLINK", "Source path is a symbolic link", details={"path": rel}
+    )
+
+
 def check_paths(
     root_real: Path,
     git_tops: Iterable[Path],
@@ -77,21 +96,11 @@ def check_paths(
     pre = set(pre_paths)
     tops = tuple(git_tops)
     for rel in paths:
-        check_lexical_path(rel)
-        parent = resolved_parent(root_real, rel)
-        relative = relative_within(parent, root_real)
-        if relative is None:
-            raise outside(rel, "outside_root")
-        if any(relative_within(parent, top) is None for top in tops):
-            raise outside(rel, "outside_worktree")
-        if _has_git(relative.parts):
-            raise outside(rel, "git_directory")
+        checked_parent(root_real, tops, rel)
         if rel in pre:
             try:
                 mode = (root_real / rel).lstat().st_mode
             except (FileNotFoundError, NotADirectoryError):
                 continue
             if stat.S_ISLNK(mode):
-                raise SemRefactorError(
-                    "PATH_IS_SYMLINK", "Source path is a symbolic link", details={"path": rel}
-                )
+                raise symlink_source(rel)

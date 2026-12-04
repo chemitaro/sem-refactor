@@ -3,8 +3,9 @@ import json
 import sys
 import traceback
 from collections.abc import Sequence
-from typing import NoReturn
+from typing import NoReturn, cast
 
+from .apply import apply_plan
 from .errors import SemRefactorError
 
 
@@ -16,6 +17,8 @@ class ArgumentParser(argparse.ArgumentParser):
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     command = "apply" if args[:1] == ["apply"] else None
+    result: object = None
+    error: SemRefactorError | None = None
     try:
         parser = ArgumentParser(prog="sem-refactor", allow_abbrev=False)
         commands = parser.add_subparsers(dest="command", required=True)
@@ -23,8 +26,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         apply.add_argument("--root", required=True)
         apply.add_argument("--plan", required=True)
         apply.add_argument("--json", action="store_true")
-        parser.parse_args(args)
-        raise NotImplementedError("Plan application is not implemented yet")
+        namespace = parser.parse_args(args)
+        result = apply_plan(cast(str, namespace.root), cast(str, namespace.plan))
     except SystemExit as exc:
         if exc.code == 0:
             return 0
@@ -42,9 +45,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     envelope = {
         "schema": "sem-refactor.cli/v1",
         "command": command,
-        "ok": False,
-        "result": None,
-        "error": {
+        "ok": error is None,
+        "result": result,
+        "error": None
+        if error is None
+        else {
             "code": error.code,
             "message": error.message,
             "hint": error.hint,
@@ -52,7 +57,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         },
     }
     print(json.dumps(envelope, ensure_ascii=False, sort_keys=False))
-    return error.exit_code
+    return 0 if error is None else error.exit_code
 
 
 def entrypoint() -> None:

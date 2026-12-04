@@ -100,6 +100,20 @@ def state_unwritable(path: Path, exc: OSError) -> SemRefactorError:
     )
 
 
+def make_state_directory(
+    path: Path, root: Path, git_tops: tuple[Path, ...], *, exist_ok: bool = True
+) -> None:
+    check_state_dir(path, root, git_tops)
+    try:
+        path.mkdir(parents=True, mode=0o700, exist_ok=exist_ok)
+    except FileExistsError as exc:
+        if not exist_ok:
+            raise
+        raise state_unwritable(path, exc) from exc
+    except OSError as exc:
+        raise state_unwritable(path, exc) from exc
+
+
 def _request_paths(
     language: object, operation: object, request: object
 ) -> tuple[dict[str, object], tuple[str, str] | None]:
@@ -257,11 +271,7 @@ def save_plan(
     }
     _encode(data)
     for directory in (state_dir, plans):
-        check_state_dir(directory, root_real, git_tops)
-        try:
-            directory.mkdir(parents=True, mode=0o700, exist_ok=True)
-        except OSError as exc:
-            raise state_unwritable(directory, exc) from exc
+        make_state_directory(directory, root_real, git_tops)
 
     while True:
         plan_id = timestamp.strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(4)

@@ -171,6 +171,7 @@ A successful command exits with code 0.
 | `SYMBOL_AMBIGUOUS` | 3 | More than one declaration matched. |
 | `DESTINATION_EXISTS` | 3 | The destination path or declaration is already occupied. |
 | `NAME_CONFLICT` | 3 | The new name would conflict with an existing name. |
+| `MOVE_BREAKS_BARREL` | 3 | A TypeScript symbol move introduces a type error in a remaining reference. Details identify the file, line, diagnostic code and text, and tsconfig. |
 | `UNSUPPORTED_SYNTAX` | 3 | Source syntax is unsupported by the engine. |
 | `UNSUPPORTED_TARGET` | 3 | The engine cannot safely perform this operation on the target. |
 | `INVALID_REQUEST` | 3 | The backend rejected the requested inputs. |
@@ -207,6 +208,7 @@ Review each warning before applying a preview. Warnings do not prevent applicati
 | `EMPTY_DIRECTORY_NOT_MOVED` | A TypeScript directory move leaves an empty directory behind. |
 | `TSCONFIG_NOT_SEARCHED` | A discovered TypeScript configuration was excluded by the explicit selection. |
 | `TSCONFIG_NOT_UPDATED` | Review the TypeScript configuration for file membership after a move. |
+| `BARREL_NOT_VERIFIED` | TypeScript could not verify remaining references in the reported file. |
 | `SKILL_OLD_COPY_LEFT` | The Skill was installed but cleanup of the previous copy failed. |
 | `SKILL_RECORD_INVALID` | The installer could not use the existing Skill record. |
 

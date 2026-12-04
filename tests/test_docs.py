@@ -68,7 +68,9 @@ SCOPE_TERMS = (
     "export *",
     "NFKC",
     "BOM",
-    "100 seconds",
+    "MOVE_BREAKS_BARREL",
+    "BARREL_NOT_VERIFIED",
+    "--timeout",
     "advisory lock",
 )
 
@@ -107,6 +109,9 @@ def test_readme_supported_scope() -> None:
     scope = tail.partition("\n## ")[0]
     for term in SCOPE_TERMS:
         assert term in scope
+    assert "100 seconds" not in scope
+    assert "can break even when the preview succeeds" not in scope
+    assert "limited coverage for multiline imports" not in scope
 
 
 def test_docs_have_no_machine_specific_paths() -> None:
@@ -149,6 +154,9 @@ def test_reference_matches_cli_help_and_errors() -> None:
             if status.strip().isdecimal():
                 codes[code.strip(" `")] = int(status)
     assert codes == ERROR_EXIT_CODES
+    assert codes["MOVE_BREAKS_BARREL"] == 3
+    warnings = reference.split("\n## Warnings\n", 1)[1].split("\n## ", 1)[0]
+    assert "| `BARREL_NOT_VERIFIED` |" in warnings
 
 
 def test_reference_documents_envelope_and_preview_keys() -> None:

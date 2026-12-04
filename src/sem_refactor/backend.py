@@ -33,6 +33,10 @@ HINTS = {
     "SYMBOL_AMBIGUOUS": _ARGUMENT_HINT,
     "DESTINATION_EXISTS": _ARGUMENT_HINT,
     "NAME_CONFLICT": _ARGUMENT_HINT,
+    "MOVE_BREAKS_BARREL": (
+        "Update the imports that use the moved name through a barrel, "
+        "or re-export it from the destination, then preview again."
+    ),
     "UNSUPPORTED_SYNTAX": _ARGUMENT_HINT,
     "UNSUPPORTED_TARGET": _ARGUMENT_HINT,
     "INVALID_REQUEST": _ARGUMENT_HINT,

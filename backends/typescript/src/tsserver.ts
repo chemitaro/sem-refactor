@@ -67,6 +67,8 @@ type Args = {
   getApplicableRefactors: server.protocol.GetApplicableRefactorsRequestArgs;
   getEditsForRefactor: server.protocol.GetEditsForRefactorRequestArgs;
   references: server.protocol.FileLocationRequestArgs;
+  updateOpen: server.protocol.UpdateOpenRequestArgs;
+  semanticDiagnosticsSync: server.protocol.SemanticDiagnosticsSyncRequestArgs;
   synchronizeProjectList: { knownProjects: [] };
   exit: undefined;
 };
@@ -95,6 +97,48 @@ function isProjectList(body: unknown): body is ProjectList {
   );
 }
 
+export type SemanticDiagnostic = server.protocol.Diagnostic & { code: number };
+
+function isLocation(value: unknown): value is server.protocol.Location {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "line" in value &&
+    typeof value.line === "number" &&
+    Number.isInteger(value.line) &&
+    value.line > 0 &&
+    "offset" in value &&
+    typeof value.offset === "number" &&
+    Number.isInteger(value.offset) &&
+    value.offset > 0
+  );
+}
+
+function isSemanticDiagnostics(body: unknown): body is SemanticDiagnostic[] {
+  return (
+    Array.isArray(body) &&
+    body.every((entry: unknown) => {
+      return (
+        typeof entry === "object" &&
+        entry !== null &&
+        "start" in entry &&
+        isLocation(entry.start) &&
+        "end" in entry &&
+        isLocation(entry.end) &&
+        "code" in entry &&
+        Number.isInteger(entry.code) &&
+        "text" in entry &&
+        typeof entry.text === "string" &&
+        "category" in entry &&
+        (entry.category === "error" ||
+          entry.category === "warning" ||
+          entry.category === "suggestion" ||
+          entry.category === "message")
+      );
+    })
+  );
+}
+
 type ResponseBodies = {
   configure: undefined;
   openExternalProject: undefined;
@@ -108,6 +152,8 @@ type ResponseBodies = {
   >;
   getEditsForRefactor: server.protocol.RefactorEditInfo;
   references: server.protocol.ReferencesResponseBody;
+  updateOpen: undefined;
+  semanticDiagnosticsSync: SemanticDiagnostic[];
   synchronizeProjectList: ProjectList;
 };
 
@@ -235,10 +281,19 @@ export class TsServer {
     const { command } = entry;
     if (frame.success) {
       const body = "body" in frame ? frame.body : undefined;
-      if (command === "configure" || command === "openExternalProject") {
+      if (
+        command === "configure" ||
+        command === "openExternalProject" ||
+        command === "updateOpen"
+      ) {
         entry.resolve(undefined);
       } else if (command === "synchronizeProjectList" && !isProjectList(body)) {
         entry.reject(protocolError("Invalid tsserver project list"));
+      } else if (
+        command === "semanticDiagnosticsSync" &&
+        !isSemanticDiagnostics(body)
+      ) {
+        entry.reject(protocolError("Invalid tsserver semantic diagnostics"));
       } else if (
         typeof body !== "object" ||
         body === null ||

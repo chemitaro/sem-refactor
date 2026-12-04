@@ -629,6 +629,14 @@ function isProjectList(body) {
     return typeof info === "object" && info !== null && "projectName" in info && typeof info.projectName === "string" && "isInferred" in info && typeof info.isInferred === "boolean";
   });
 }
+function isLocation(value) {
+  return typeof value === "object" && value !== null && "line" in value && typeof value.line === "number" && Number.isInteger(value.line) && value.line > 0 && "offset" in value && typeof value.offset === "number" && Number.isInteger(value.offset) && value.offset > 0;
+}
+function isSemanticDiagnostics(body) {
+  return Array.isArray(body) && body.every((entry) => {
+    return typeof entry === "object" && entry !== null && "start" in entry && isLocation(entry.start) && "end" in entry && isLocation(entry.end) && "code" in entry && Number.isInteger(entry.code) && "text" in entry && typeof entry.text === "string" && "category" in entry && (entry.category === "error" || entry.category === "warning" || entry.category === "suggestion" || entry.category === "message");
+  });
+}
 var TsServer = class _TsServer {
   constructor(engine, root, requestTimeoutMs) {
     this.requestTimeoutMs = requestTimeoutMs;
@@ -729,10 +737,12 @@ var TsServer = class _TsServer {
     const { command } = entry;
     if (frame.success) {
       const body = "body" in frame ? frame.body : void 0;
-      if (command === "configure" || command === "openExternalProject") {
+      if (command === "configure" || command === "openExternalProject" || command === "updateOpen") {
         entry.resolve(void 0);
       } else if (command === "synchronizeProjectList" && !isProjectList(body)) {
         entry.reject(protocolError("Invalid tsserver project list"));
+      } else if (command === "semanticDiagnosticsSync" && !isSemanticDiagnostics(body)) {
+        entry.reject(protocolError("Invalid tsserver semantic diagnostics"));
       } else if (typeof body !== "object" || body === null || (command === "getEditsForFileRename" || command === "selectionRange" || command === "getApplicableRefactors") && !Array.isArray(body)) {
         entry.reject(
           protocolError(`Missing tsserver response body for ${command}`)
@@ -1110,6 +1120,14 @@ async function contextContains(session, { projectConfig }, absolutePath2) {
   }
   return fileNames.some((file) => equivalentConfig(absolutePath2, file));
 }
+async function openContext(session, context) {
+  await session.request("openExternalProject", {
+    projectFileName: context.externalProject,
+    rootFiles: [{ fileName: context.projectConfig }],
+    options: {}
+  });
+  await verifyContext(session, context);
+}
 function unexpectedContextProjects(projects, allowed) {
   return projects.filter(
     ({ info }) => info.isInferred || !allowed.some((config) => equivalentConfig(config, info.projectName))
@@ -1181,12 +1199,7 @@ async function runInContexts(engine, root, contexts, compute) {
   for (const context of contexts) {
     const session = await TsServer.start(engine, root);
     try {
-      await session.request("openExternalProject", {
-        projectFileName: context.externalProject,
-        rootFiles: [{ fileName: context.projectConfig }],
-        options: {}
-      });
-      await verifyContext(session, context);
+      await openContext(session, context);
       const files = await compute(session, context);
       await verifyIsolation(session, engine, root, context);
       results.push({
@@ -1700,6 +1713,71 @@ async function rename({
   return plan;
 }
 
+// src/verifyreferences.ts
+function diagnosticKey({ code, text }) {
+  return JSON.stringify([code, text]);
+}
+function firstNewError(before, after, createsFile) {
+  const counts = /* @__PURE__ */ new Map();
+  for (const diagnostic of before) {
+    const key = diagnosticKey(diagnostic);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const ordered = [...after].sort(
+    (a, b) => a.start.line - b.start.line || a.start.offset - b.start.offset
+  );
+  for (const diagnostic of ordered) {
+    const key = diagnosticKey(diagnostic);
+    const count = counts.get(key) ?? 0;
+    if (count > 0) {
+      counts.set(key, count - 1);
+    } else if (diagnostic.category === "error" && // tsserver cannot resolve a virtual file in a directory that does not yet exist.
+    !(createsFile && (diagnostic.code === 2307 || diagnostic.code === 2792))) {
+      return diagnostic;
+    }
+  }
+}
+async function verifyRemainingReferences(engine, root, context, files, contents, createsFile) {
+  let session;
+  try {
+    const active = await TsServer.start(engine, root);
+    session = active;
+    const diagnostics = (file) => active.request("semanticDiagnosticsSync", {
+      file,
+      projectFileName: context.projectConfig,
+      includeLinePosition: false
+    });
+    await openContext(session, context);
+    const before = /* @__PURE__ */ new Map();
+    for (const file of files) before.set(file, await diagnostics(file));
+    await session.request("updateOpen", {
+      openFiles: Array.from(contents, ([file, fileContent]) => ({
+        file,
+        fileContent,
+        projectRootPath: root
+      }))
+    });
+    let broken;
+    for (const file of files) {
+      const after = await diagnostics(file);
+      const diagnostic = firstNewError(
+        before.get(file) ?? [],
+        after,
+        createsFile
+      );
+      if (diagnostic) broken ??= { status: "broken", file, diagnostic };
+    }
+    return broken ?? { status: "verified" };
+  } catch (error) {
+    if (error instanceof BackendError && (error.code === "ENGINE_ERROR" || error.code === "UNSUPPORTED_ENGINE")) {
+      return { status: "unverified" };
+    }
+    throw error;
+  } finally {
+    await session?.stop();
+  }
+}
+
 // src/movesymbol.ts
 function validateMoveSymbol(root, { from, to, symbol }) {
   for (const [field, path] of Object.entries({ from, to })) {
@@ -1803,12 +1881,35 @@ function rejectDefaultExport(head) {
     );
   }
 }
+function overlaps(change, span) {
+  return compare(change.start, change.end) < 0 && compare(change.start, span.end) < 0 && compare(span.start, change.end) < 0;
+}
+function remainingReferenceFiles(root, sources, candidates, files) {
+  const remaining = /* @__PURE__ */ new Set();
+  for (const { file, contextStart, contextEnd } of candidates) {
+    if (remaining.has(file)) continue;
+    const changes = files.filter(({ fileName }) => equivalentConfig(file, fileName)).flatMap(({ textChanges }) => textChanges);
+    if (changes.length === 0) {
+      remaining.add(file);
+      continue;
+    }
+    if (!contextStart || !contextEnd) continue;
+    const { text } = sources.read(relativeEditPath(root, file));
+    const declaration = withoutComments(
+      text.slice(toOffset(text, contextStart), toOffset(text, contextEnd))
+    ).trimStart();
+    if (/^(?:import|export)\b/.test(declaration) && !changes.some(
+      (change) => overlaps(change, { start: contextStart, end: contextEnd })
+    )) {
+      remaining.add(file);
+    }
+  }
+  return [...remaining].sort();
+}
 function verifyUpdatedReferences(references, files) {
   for (const ref of references) {
     const updated = files.some(
-      ({ fileName, textChanges }) => equivalentConfig(ref.file, fileName) && textChanges.some(
-        (change) => compare(change.start, change.end) < 0 && compare(change.start, ref.end) < 0 && compare(ref.start, change.end) < 0
-      )
+      ({ fileName, textChanges }) => equivalentConfig(ref.file, fileName) && textChanges.some((change) => overlaps(change, ref))
     );
     if (!updated) {
       throw new BackendError(
@@ -1859,7 +1960,7 @@ async function moveSymbol({
     options.tsconfigs
   );
   await assertConfigsWithoutPlugins(engine, root, configs);
-  const plan = await withContextDirectory(root, async (tempDir) => {
+  const result = await withContextDirectory(root, async (tempDir) => {
     const contexts = [];
     for (const [index, tsconfig] of selected.entries()) {
       contexts.push(
@@ -1868,6 +1969,7 @@ async function moveSymbol({
     }
     const sources = new SourceFiles(root);
     const references = /* @__PURE__ */ new Map();
+    const candidates = /* @__PURE__ */ new Map();
     let containsSource = false;
     const results = await runInContexts(
       engine,
@@ -1960,9 +2062,13 @@ async function moveSymbol({
             { reason: "protocol" }
           );
         }
+        const contextCandidates = refs.filter(
+          (ref) => !equivalentConfig(file, ref.file) && !equivalentConfig(target, ref.file)
+        );
+        candidates.set(context.tsconfig, contextCandidates);
         const contextReferences = [];
-        for (const ref of refs) {
-          if (ref.isDefinition !== false || !ref.contextStart || !ref.contextEnd || equivalentConfig(file, ref.file) || equivalentConfig(target, ref.file))
+        for (const ref of contextCandidates) {
+          if (ref.isDefinition !== false || !ref.contextStart || !ref.contextEnd)
             continue;
           const path = relativeEditPath(root, ref.file);
           const { text } = sources.read(path);
@@ -2036,16 +2142,77 @@ async function moveSymbol({
         }
       );
     }
+    let barrelError2;
+    const unverifiedPaths = /* @__PURE__ */ new Set();
+    if (changes.conflicts.length === 0) {
+      const contents = new Map(
+        changes.edits.map(({ path, new_content }) => [
+          join8(root, path),
+          new_content
+        ])
+      );
+      for (const { path, content } of changes.creates)
+        contents.set(join8(root, path), content);
+      for (const [index, { tsconfig, files }] of results.entries()) {
+        const remaining = remainingReferenceFiles(
+          root,
+          sources,
+          candidates.get(tsconfig) ?? [],
+          files
+        );
+        if (remaining.length === 0) continue;
+        const verification = await verifyRemainingReferences(
+          engine,
+          root,
+          contexts[index],
+          remaining,
+          contents,
+          changes.creates.length > 0
+        );
+        if (verification.status === "broken") {
+          const { file: file2, diagnostic } = verification;
+          barrelError2 = new BackendError(
+            "MOVE_BREAKS_BARREL",
+            "The move introduces a TypeScript error in a remaining reference",
+            {
+              path: relativeEditPath(root, file2),
+              line: diagnostic.start.line,
+              code: diagnostic.code,
+              message: diagnostic.text,
+              tsconfig
+            }
+          );
+          break;
+        }
+        if (verification.status === "unverified") {
+          for (const file2 of remaining)
+            unverifiedPaths.add(relativeEditPath(root, file2));
+        }
+      }
+    }
     return {
-      ...changes,
-      moves: [],
-      deletes: [],
-      warnings: existing ? warnings : [...warnings, ...contexts.flatMap((context) => context.warnings)],
-      leftover_patterns: [],
-      engine: { name: "tsserver", version: engine.version }
+      plan: {
+        ...changes,
+        moves: [],
+        deletes: [],
+        warnings: [
+          ...warnings,
+          ...existing ? [] : contexts.flatMap((context) => context.warnings),
+          ...Array.from(unverifiedPaths, (path) => ({
+            code: "BARREL_NOT_VERIFIED",
+            message: `TypeScript could not verify remaining references in ${path}`,
+            path
+          }))
+        ],
+        leftover_patterns: [],
+        engine: { name: "tsserver", version: engine.version }
+      },
+      barrelError: barrelError2
     };
   });
+  const { plan, barrelError } = result;
   assertUnchanged(root, Object.keys(plan.base_hashes), startedAtNs);
+  if (barrelError) throw barrelError;
   return plan;
 }
 

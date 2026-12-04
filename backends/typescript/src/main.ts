@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { doctor } from "./doctor.js";
 import { BackendError, invalid } from "./errors.js";
+import { rename } from "./rename.js";
 import { parseRequest, protocol } from "./request.js";
 
 async function main(): Promise<void> {
@@ -16,6 +17,8 @@ async function main(): Promise<void> {
     const request = parseRequest(input);
     if (request.operation === "doctor") {
       response = { protocol, ok: true, checks: await doctor(request) };
+    } else if (request.operation === "rename-symbol") {
+      response = { protocol, ok: true, plan: await rename(request) };
     } else {
       throw new BackendError(
         "UNSUPPORTED_TARGET",

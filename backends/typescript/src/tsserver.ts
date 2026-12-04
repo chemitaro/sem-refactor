@@ -1,0 +1,298 @@
+import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import type { server } from "typescript";
+import { type Engine, engineEnvironment } from "./engine.js";
+import { BackendError } from "./errors.js";
+
+function protocolError(message: string): BackendError {
+  return new BackendError("ENGINE_ERROR", message, { reason: "protocol" });
+}
+
+export class FrameReader {
+  private header: Buffer = Buffer.alloc(0);
+  private chunks: Buffer[] = [];
+  private remaining = 0;
+
+  push(chunk: Buffer): unknown[] {
+    const frames: unknown[] = [];
+    while (chunk.length > 0) {
+      if (this.remaining === 0) {
+        const input = Buffer.concat([this.header, chunk]);
+        const split = input.indexOf("\r\n\r\n");
+        if (split < 0) {
+          if (input.length > 64)
+            throw protocolError("Invalid tsserver frame header");
+          this.header = input;
+          break;
+        }
+        const header = input.subarray(0, split).toString("latin1");
+        const length = /^Content-Length: (\d+)$/.exec(header);
+        this.remaining = Number(length?.[1]);
+        if (!Number.isSafeInteger(this.remaining) || this.remaining <= 0) {
+          throw protocolError("Invalid tsserver Content-Length");
+        }
+        this.header = Buffer.alloc(0);
+        chunk = input.subarray(split + 4);
+      }
+
+      const used = Math.min(chunk.length, this.remaining);
+      this.chunks.push(chunk.subarray(0, used));
+      this.remaining -= used;
+      chunk = chunk.subarray(used);
+      if (this.remaining === 0) {
+        const body = Buffer.concat(this.chunks);
+        this.chunks = [];
+        try {
+          frames.push(
+            JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)),
+          );
+        } catch {
+          throw protocolError("Invalid tsserver frame body");
+        }
+      }
+    }
+    return frames;
+  }
+}
+
+type Args = {
+  configure: server.protocol.ConfigureRequest["arguments"];
+  open: server.protocol.OpenRequest["arguments"];
+  projectInfo: server.protocol.ProjectInfoRequest["arguments"];
+  navtree: server.protocol.NavTreeRequest["arguments"];
+  rename: server.protocol.RenameRequest["arguments"];
+  exit: undefined;
+};
+
+type ResponseBodies = {
+  configure: undefined;
+  projectInfo: NonNullable<server.protocol.ProjectInfoResponse["body"]>;
+  navtree: NonNullable<server.protocol.NavTreeResponse["body"]>;
+  rename: NonNullable<server.protocol.RenameResponse["body"]>;
+};
+
+type Pending = {
+  command: keyof ResponseBodies;
+  resolve: (body: unknown) => void;
+  reject: (error: BackendError) => void;
+  timer: ReturnType<typeof setTimeout>;
+};
+
+export class TsServer {
+  private readonly child: ChildProcessWithoutNullStreams;
+  private readonly exited: Promise<void>;
+  private readonly pending = new Map<number, Pending>();
+  private readonly frames = new FrameReader();
+  private sequence = 0;
+  private stderr = "";
+  private failure: BackendError | undefined;
+  private stopping: Promise<void> | undefined;
+
+  private constructor(
+    engine: Engine,
+    root: string,
+    private readonly requestTimeoutMs: number,
+  ) {
+    const child = spawn(
+      process.execPath,
+      [
+        engine.tsserverPath,
+        "--disableAutomaticTypingAcquisition",
+        "--suppressDiagnosticEvents",
+        "--noGetErrOnBackgroundUpdate",
+        "--locale",
+        "en",
+      ],
+      { cwd: root, env: engineEnvironment(), stdio: ["pipe", "pipe", "pipe"] },
+    );
+    this.child = child;
+    this.exited = new Promise((resolve) => {
+      child.once("exit", () => {
+        this.fail(this.exitError());
+        resolve();
+      });
+      child.once("close", () => {
+        this.fail(this.exitError());
+        resolve();
+      });
+    });
+    child.on("error", () => this.fail(this.exitError()));
+    child.stdin.on("error", () => this.fail(this.exitError()));
+    child.stdout.on("end", () => this.fail(this.exitError()));
+    child.stdout.on("error", () => this.fail(this.exitError()));
+    child.stdout.on("data", (data: Buffer) => {
+      if (this.failure) return;
+      try {
+        for (const frame of this.frames.push(data)) this.accept(frame);
+      } catch (error) {
+        this.fail(
+          error instanceof BackendError ? error : protocolError(String(error)),
+        );
+      }
+    });
+    child.stderr.setEncoding("utf8").on("data", (data: string) => {
+      this.stderr = (this.stderr + data).slice(-4000);
+    });
+  }
+
+  static async start(
+    engine: Engine,
+    root: string,
+    requestTimeoutMs = 100_000,
+  ): Promise<TsServer> {
+    const server = new TsServer(engine, root, requestTimeoutMs);
+    try {
+      await server.request("configure", {
+        preferences: {
+          providePrefixAndSuffixTextForRename: true,
+          allowTextChangesInNewFiles: true,
+        },
+      });
+      return server;
+    } catch (error) {
+      await server.stop();
+      throw error;
+    }
+  }
+
+  private exitError(): BackendError {
+    return new BackendError("ENGINE_ERROR", "tsserver exited", {
+      reason: "exited",
+      exit_code: this.child.exitCode,
+      signal: this.child.signalCode,
+      stderr_tail: this.stderr,
+    });
+  }
+
+  private fail(error: BackendError): void {
+    this.failure ??= error;
+    for (const entry of this.pending.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(this.failure);
+    }
+    this.pending.clear();
+  }
+
+  private accept(frame: unknown): void {
+    if (typeof frame !== "object" || frame === null || !("type" in frame)) {
+      throw protocolError("Invalid tsserver message");
+    }
+    if (frame.type === "event") return;
+    if (
+      frame.type !== "response" ||
+      !("request_seq" in frame) ||
+      typeof frame.request_seq !== "number" ||
+      !("success" in frame) ||
+      typeof frame.success !== "boolean"
+    ) {
+      throw protocolError("Invalid tsserver response");
+    }
+    const seq = frame.request_seq;
+    const entry = this.pending.get(seq);
+    if (!entry) return;
+    this.pending.delete(seq);
+    clearTimeout(entry.timer);
+    const { command } = entry;
+    if (frame.success) {
+      const body = "body" in frame ? frame.body : undefined;
+      if (
+        command !== "configure" &&
+        (typeof body !== "object" || body === null)
+      ) {
+        entry.reject(
+          protocolError(`Missing tsserver response body for ${command}`),
+        );
+      } else {
+        entry.resolve(body);
+      }
+    } else {
+      const message =
+        "message" in frame && typeof frame.message === "string"
+          ? frame.message
+          : "";
+      const unsupported = message.startsWith("Unrecognized JSON command");
+      entry.reject(
+        unsupported
+          ? new BackendError(
+              "UNSUPPORTED_ENGINE",
+              "tsserver does not recognize the command",
+              {
+                reason: "unsupported_command",
+                command,
+              },
+            )
+          : new BackendError("ENGINE_ERROR", "tsserver rejected the command", {
+              command,
+              message,
+            }),
+      );
+    }
+  }
+
+  private write<K extends keyof Args>(
+    seq: number,
+    command: K,
+    args: Args[K],
+  ): void {
+    this.child.stdin.write(
+      `${JSON.stringify({ seq, type: "request", command, arguments: args })}\n`,
+    );
+  }
+
+  open(args: Args["open"]): void {
+    if (this.failure) throw this.failure;
+    this.write(++this.sequence, "open", args);
+  }
+
+  request<K extends keyof ResponseBodies>(
+    command: K,
+    args: Args[K],
+  ): Promise<ResponseBodies[K]> {
+    return new Promise<unknown>((resolve, reject) => {
+      if (this.failure || this.stopping) {
+        reject(this.failure ?? this.exitError());
+        return;
+      }
+      const seq = ++this.sequence;
+      const timer = setTimeout(() => {
+        this.pending.delete(seq);
+        reject(
+          new BackendError("ENGINE_ERROR", "tsserver did not respond", {
+            reason: "no_response",
+            command,
+          }),
+        );
+      }, this.requestTimeoutMs);
+      this.pending.set(seq, { command, resolve, reject, timer });
+      this.write(seq, command, args);
+    }) as Promise<ResponseBodies[K]>;
+  }
+
+  stop(): Promise<void> {
+    this.stopping ??= this.stopChild();
+    return this.stopping;
+  }
+
+  private async stopChild(): Promise<void> {
+    if (
+      this.child.exitCode !== null ||
+      this.child.signalCode !== null ||
+      this.child.pid === undefined
+    ) {
+      await this.exited;
+      return;
+    }
+    if (this.child.stdin.writable)
+      this.write(++this.sequence, "exit", undefined);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      this.exited,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, 2000);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (this.child.exitCode === null && this.child.signalCode === null)
+      this.child.kill("SIGKILL");
+    await this.exited;
+  }
+}

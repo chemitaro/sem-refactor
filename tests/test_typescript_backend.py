@@ -1,6 +1,10 @@
+import hashlib
 import json
+import os
 import re
+import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +19,7 @@ from sem_refactor import backend
 PROTOCOL = "sem-refactor.backend/v1"
 SCRIPT = Path(backend.__file__).resolve().parent / "backends/typescript/backend.mjs"
 __all__ = ["node_fixture", "typescript_packages"]
+FIXTURES = Path(__file__).resolve().parent / "fixtures/typescript"
 
 
 def backend_request(
@@ -43,6 +48,321 @@ def tree_snapshot(root: Path) -> dict[str, tuple[int, bytes | None]]:
         )
         for path in root.rglob("*")
     }
+
+
+@pytest.fixture
+def rename_root(tmp_path: Path, typescript_packages: dict[str, Path]) -> Path:
+    root = shutil.copytree(FIXTURES / "rename", tmp_path / "project")
+    install_typescript(root, typescript_packages["6.0"])
+    return root
+
+
+def rename_request(
+    node: str,
+    root: Path,
+    *,
+    file: str = "src/api.ts",
+    symbol: str = "measure",
+    new_name: str = "lengthOf",
+    **values: object,
+) -> tuple[int, dict[str, Any]]:
+    request: dict[str, object] = {
+        "args": {"file": file, "symbol": symbol, "new_name": new_name},
+        "started_at_ns": time.time_ns() + 5_000_000_000,
+        **values,
+    }
+    return backend_request(node, root, "rename-symbol", **request)
+
+
+def test_rename_returns_cross_file_plan(node_fixture: str, rename_root: Path) -> None:
+    status, reply = rename_request(node_fixture, rename_root)
+    assert status == 0 and reply["ok"] is True
+    plan = reply["plan"]
+    assert plan["engine"] == {"name": "tsserver", "version": "6.0.3"}
+    assert plan["leftover_patterns"] == ["measure"]
+    assert plan["edits"] == [
+        {
+            "path": "src/api.ts",
+            "new_content": "export function lengthOf(value: string): number {\n"
+            "  return value.length;\n}\n",
+        },
+        {
+            "path": "src/consumer.ts",
+            "new_content": 'import { lengthOf } from "./api";\n\n'
+            'export const measured = lengthOf("abc");\n',
+        },
+    ]
+    assert plan["base_hashes"] == {
+        edit["path"]: "sha256:"
+        + hashlib.sha256((rename_root / edit["path"]).read_bytes()).hexdigest()
+        for edit in plan["edits"]
+    }
+
+
+def assert_rename_error(
+    node: str, root: Path, code: str, reason: str | None = None, **arguments: str
+) -> dict[str, Any]:
+    status, reply = rename_request(node, root, **arguments)
+    assert status == 1 and reply["ok"] is False, reply
+    assert set(reply) == {"protocol", "ok", "error"}
+    error = reply["error"]
+    assert error["code"] == code, error
+    if reason is not None:
+        assert error["details"]["reason"] == reason, error
+    return error["details"]
+
+
+@pytest.mark.parametrize(
+    ("file", "symbol", "code", "reason"),
+    [
+        ("src/api.ts", "absent", "SYMBOL_NOT_FOUND", None),
+        ("src/api.ts", "Absent.same", "SYMBOL_NOT_FOUND", None),
+        ("src/api.ts", "Owner.same", "SYMBOL_AMBIGUOUS", None),
+        ("src/consumer.ts", "measure", "UNSUPPORTED_TARGET", "alias"),
+        ("src/api.ts", "Owner.constructor", "UNSUPPORTED_TARGET", "constructor"),
+        ("src/alias.ts", "measure", "INVALID_REQUEST", None),
+        ("src/missing.ts", "measure", "INVALID_REQUEST", None),
+        ("node_modules/pkg/index.d.ts", "External", "UNSUPPORTED_TARGET", "outside_project"),
+    ],
+)
+def test_rename_symbol_rejects_unsupported_requests(
+    node_fixture: str, rename_root: Path, file: str, symbol: str, code: str, reason: str | None
+) -> None:
+    api = rename_root / "src/api.ts"
+    with api.open("a", encoding="utf-8") as stream:
+        stream.write("\nexport class Owner {\n  static same() {}\n  same() {}\n}\n")
+    (rename_root / "src/alias.ts").symlink_to(api)
+    package = rename_root / "node_modules/pkg"
+    package.mkdir()
+    (package / "index.d.ts").write_text("export declare class External {}\n", encoding="utf-8")
+    (rename_root / "tsconfig.json").write_text(
+        '{"files":["src/api.ts","src/consumer.ts","node_modules/pkg/index.d.ts"]}', encoding="utf-8"
+    )
+    details = assert_rename_error(node_fixture, rename_root, code, reason, file=file, symbol=symbol)
+    if code == "SYMBOL_AMBIGUOUS":
+        assert details["candidates"] == [
+            {"kind": "method", "kindModifiers": "static", "line": 6},
+            {"kind": "method", "kindModifiers": "", "line": 7},
+        ]
+    if code == "INVALID_REQUEST":
+        assert details["field"] == "file"
+
+
+@pytest.mark.parametrize("name", ["1abc", "a-b", " ", "class", "await", "measure"])
+def test_invalid_new_name(node_fixture: str, rename_root: Path, name: str) -> None:
+    details = assert_rename_error(node_fixture, rename_root, "INVALID_REQUEST", new_name=name)
+    assert details["field"] == "new_name"
+
+
+@pytest.mark.parametrize(
+    ("symbol", "new_name", "kind"),
+    [
+        ("measure", "taken", "function"),
+        ("measure", "imported", "alias"),
+        ("Owner.same", "local", "method"),
+    ],
+)
+def test_rename_detects_name_conflicts(
+    node_fixture: str, rename_root: Path, symbol: str, new_name: str, kind: str
+) -> None:
+    with (rename_root / "src/api.ts").open("a", encoding="utf-8") as stream:
+        stream.write(
+            "\nimport { measured as imported } from './consumer';\n"
+            "function taken() {}\n"
+            "class Owner { same() {} local() {} }\n"
+        )
+    details = assert_rename_error(
+        node_fixture, rename_root, "NAME_CONFLICT", symbol=symbol, new_name=new_name
+    )
+    assert details["existing"]["kind"] == kind
+    assert details["existing"]["line"] in {5, 6, 7}
+
+
+def test_rename_conflict_does_not_save_plan(
+    rename_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with (rename_root / "src/api.ts").open("a", encoding="utf-8") as stream:
+        stream.write("\nfunction taken() {}\n")
+    state = tmp_path / "state"
+    monkeypatch.setenv("SEM_REFACTOR_STATE_DIR", str(state))
+    status, reply = invoke(
+        capsys,
+        "rename-symbol",
+        "--root",
+        str(rename_root),
+        "--language",
+        "typescript",
+        "--file",
+        "src/api.ts",
+        "--symbol",
+        "measure",
+        "--to",
+        "taken",
+    )
+    assert status != 0 and reply["error"]["code"] == "NAME_CONFLICT"
+    assert not list(state.rglob("plan.json"))
+
+
+def test_rename_ignores_names_in_other_classes(node_fixture: str, rename_root: Path) -> None:
+    source = rename_root / "src/api.ts"
+    addition = (
+        "\nclass Owner { before() {} }\n"
+        "class Other { after() {} }\n"
+        "new Owner().before();\n"
+        "new Other().after();\n"
+    )
+    original = source.read_text(encoding="utf-8")
+    source.write_text(original + addition, encoding="utf-8")
+    status, reply = rename_request(
+        node_fixture, rename_root, symbol="Owner.before", new_name="after"
+    )
+    assert status == 0 and reply["ok"] is True
+    assert reply["plan"]["edits"] == [
+        {"path": "src/api.ts", "new_content": original + addition.replace("before", "after")}
+    ]
+
+
+def test_rename_race_checks_ctime_even_when_mtime_was_restored(
+    node_fixture: str, rename_root: Path
+) -> None:
+    consumer = rename_root / "src/consumer.ts"
+    original = consumer.stat()
+    started = time.time_ns()
+    consumer.write_text(consumer.read_text(encoding="utf-8") + "// Changed\n", encoding="utf-8")
+    os.utime(consumer, ns=(original.st_atime_ns, original.st_mtime_ns))
+    assert consumer.stat().st_mtime_ns == original.st_mtime_ns
+    status, reply = rename_request(node_fixture, rename_root, started_at_ns=started)
+    assert status == 1 and reply["error"]["code"] == "BACKEND_RACE", reply
+    assert reply["error"]["details"]["path"] == "src/consumer.ts"
+    status, reply = rename_request(node_fixture, rename_root)
+    assert status == 0 and reply["ok"] is True
+
+
+def test_rename_rejects_non_utf8_references(node_fixture: str, rename_root: Path) -> None:
+    consumer = rename_root / "src/consumer.ts"
+    consumer.write_bytes(consumer.read_bytes() + b"// \xff\n")
+    details = assert_rename_error(node_fixture, rename_root, "UNSUPPORTED_TARGET", "not_utf8")
+    assert details["path"] == "src/consumer.ts"
+
+
+def wrap_tsserver(root: Path, marker: Path) -> None:
+    server = root / "node_modules/typescript/lib/tsserver.js"
+    original = server.with_name("original-tsserver.js")
+    server.rename(original)
+    server.write_text(
+        f"require('node:fs').writeFileSync({json.dumps(str(marker))}, "
+        "JSON.stringify({pid: process.pid, log: Object.hasOwn(process.env, 'TSS_LOG')}));\n"
+        "require('./original-tsserver.js');\n",
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize("symbol", ["measure", "absent"])
+def test_rename_waits_for_tsserver_exit(
+    node_fixture: str,
+    rename_root: Path,
+    symbol: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    marker = tmp_path / "tsserver.json"
+    monkeypatch.setenv("TSS_LOG", f"-file {tmp_path / 'tsserver.log'} -level verbose")
+    wrap_tsserver(rename_root, marker)
+    status, reply = rename_request(node_fixture, rename_root, symbol=symbol)
+    if symbol == "measure":
+        assert status == 0 and reply["ok"] is True
+    else:
+        assert status == 1 and reply["error"]["code"] == "SYMBOL_NOT_FOUND"
+    process = json.loads(marker.read_bytes())
+    assert process["log"] is False
+    assert not (tmp_path / "tsserver.log").exists()
+    with pytest.raises(ProcessLookupError):
+        os.kill(process["pid"], 0)
+
+
+@pytest.mark.parametrize(
+    ("engine_file", "expected", "reason"),
+    [
+        ("exits.js", "ENGINE_ERROR", "exited"),
+        ("unsupported.js", "UNSUPPORTED_ENGINE", "unsupported_command"),
+    ],
+)
+def test_rename_translates_tsserver_failures(
+    node_fixture: str, rename_root: Path, engine_file: str, expected: str, reason: str
+) -> None:
+    server = rename_root / "node_modules/typescript/lib/tsserver.js"
+    server.unlink()
+    shutil.copyfile(FIXTURES / "engines" / engine_file, server)
+    assert_rename_error(node_fixture, rename_root, expected, reason)
+
+
+@pytest.mark.parametrize(
+    ("mode", "reason"),
+    [
+        ("direct", "language_service_plugins"),
+        ("extends", "language_service_plugins"),
+        ("references", "language_service_plugins"),
+        ("single_quotes", "tsconfig_unverifiable"),
+        ("no_inputs", "tsconfig_unverifiable"),
+        ("missing", "no_tsconfig"),
+        ("mixed", "language_service_plugins"),
+        ("linked_standard", "language_service_plugins"),
+    ],
+)
+def test_rename_preflight_does_not_launch_tsserver(
+    node_fixture: str, rename_root: Path, mode: str, reason: str, tmp_path: Path
+) -> None:
+    marker = tmp_path / "tsserver.json"
+    wrap_tsserver(rename_root, marker)
+    plugin_marker = rename_root / "marker"
+    if mode == "missing":
+        (rename_root / "tsconfig.json").unlink()
+    elif mode == "linked_standard":
+        plugin_marker = configure_plugin_fixture(rename_root, "direct")
+        standard = rename_root / "src/tsconfig.json"
+        base = standard.with_name("base.json")
+        base.write_text(
+            '{"compilerOptions":{"plugins":[{"name":"probe-plugin"}]},"files":["api.ts"]}',
+            encoding="utf-8",
+        )
+        standard.symlink_to(base.name)
+        (rename_root / "tsconfig.json").write_text('{"include":["src"]}', encoding="utf-8")
+    else:
+        plugin_marker = configure_plugin_fixture(rename_root, "direct" if mode == "mixed" else mode)
+        if mode == "mixed":
+            (rename_root / "tsconfig.other.json").write_text(
+                '{"include":["missing"]}', encoding="utf-8"
+            )
+    details = assert_rename_error(node_fixture, rename_root, "UNSUPPORTED_TARGET", reason)
+    if mode != "missing":
+        assert details["configs"]
+        if mode == "mixed":
+            assert sorted(config["verified"] for config in details["configs"]) == [False, True]
+    assert not marker.exists()
+    assert not plugin_marker.exists()
+
+
+@pytest.mark.parametrize(
+    ("scenario", "reason"),
+    [
+        ("none", "not_found"),
+        ("ancestor", "outside_root"),
+        ("5.0.4", "version"),
+        ("7.0.2", "version"),
+        ("no_server", "tsserver_missing"),
+    ],
+)
+def test_rename_preflight_rejects_unusable_engines(
+    tmp_path: Path, node_fixture: str, scenario: str, reason: str
+) -> None:
+    root = shutil.copytree(FIXTURES / "rename", tmp_path / "project")
+    marker = tmp_path / "started"
+    install_fake_engine(root, marker, scenario)
+    assert_rename_error(node_fixture, root, "UNSUPPORTED_ENGINE", reason)
+    assert not marker.exists()
 
 
 def test_doctor_reports_target_typescript_without_writing(
@@ -98,8 +418,19 @@ def test_doctor_explains_unusable_engines(
     root = tmp_path / "target"
     root.mkdir()
     marker = tmp_path / "started"
+    install_fake_engine(root, marker, scenario)
+    status, reply = backend_request(node_fixture, root, "doctor")
+    assert status == 0 and reply["ok"] is True
+    engine, config, plugins = reply["checks"][1:]
+    assert engine["status"] == "error" and reason in engine["message"] and engine["hint"]
+    assert config["status"] == "warning" and config["hint"]
+    assert plugins["status"] == "warning" and plugins["hint"]
+    assert not marker.exists()
+
+
+def install_fake_engine(root: Path, marker: Path, scenario: str) -> None:
     if scenario != "none":
-        package = (tmp_path if scenario == "ancestor" else root) / "node_modules/typescript"
+        package = (root.parent if scenario == "ancestor" else root) / "node_modules/typescript"
         (package / "lib").mkdir(parents=True)
         version = "6.0.3" if scenario in {"ancestor", "no_server"} else scenario
         (package / "package.json").write_text(
@@ -110,13 +441,6 @@ def test_doctor_explains_unusable_engines(
                 f"require('node:fs').writeFileSync({json.dumps(str(marker))}, 'started');",
                 encoding="utf-8",
             )
-    status, reply = backend_request(node_fixture, root, "doctor")
-    assert status == 0 and reply["ok"] is True
-    engine, config, plugins = reply["checks"][1:]
-    assert engine["status"] == "error" and reason in engine["message"] and engine["hint"]
-    assert config["status"] == "warning" and config["hint"]
-    assert plugins["status"] == "warning" and plugins["hint"]
-    assert not marker.exists()
 
 
 def configure_plugin_fixture(root: Path, mode: str) -> Path:

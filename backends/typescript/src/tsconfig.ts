@@ -66,7 +66,9 @@ export function defaultConfigFor(
   while (isWithin(root, directory)) {
     for (const name of ["tsconfig.json", "jsconfig.json"]) {
       const path = join(directory, name);
-      if (!isRegularFile(path)) continue;
+      // tsserver follows a standard config's file symlink. Include that
+      // config in preflight even when the directory walk excludes the link.
+      if (!statSync(path, { throwIfNoEntry: false })?.isFile()) continue;
       const tsconfig = relative(root, path);
       if (
         explicit &&

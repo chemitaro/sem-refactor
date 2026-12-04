@@ -1,7 +1,7 @@
 // Generated file. Rebuild with pnpm run build in backends/typescript.
 
 // src/main.ts
-import { readFileSync as readFileSync2 } from "node:fs";
+import { readFileSync as readFileSync3 } from "node:fs";
 
 // src/doctor.ts
 import { relative as relative3 } from "node:path";
@@ -151,6 +151,36 @@ function discoverConfigs(root, explicit = []) {
     }
   }
   return [.../* @__PURE__ */ new Set([...checked, ...configs.sort()])];
+}
+function defaultConfigFor(root, file, explicit) {
+  let directory = dirname(resolve2(root, file));
+  while (isWithin(root, directory)) {
+    for (const name of ["tsconfig.json", "jsconfig.json"]) {
+      const path = join2(directory, name);
+      if (!statSync2(path, { throwIfNoEntry: false })?.isFile()) continue;
+      const tsconfig = relative2(root, path);
+      if (explicit && !explicit.some((value) => resolve2(root, value) === path)) {
+        throw new BackendError(
+          "UNSUPPORTED_TARGET",
+          "The standard configuration must be selected",
+          {
+            reason: "tsconfig_context_not_supported",
+            tsconfigs: explicit
+          }
+        );
+      }
+      return tsconfig;
+    }
+    if (directory === root) break;
+    directory = dirname(directory);
+  }
+  throw new BackendError(
+    "UNSUPPORTED_TARGET",
+    "No standard TypeScript configuration",
+    {
+      reason: "no_tsconfig"
+    }
+  );
 }
 async function showConfig(engine, root, path) {
   const child = spawn(
@@ -318,9 +348,660 @@ async function checkPlugins(engine, root, configs) {
   }
 }
 
+// src/rename.ts
+import { lstatSync as lstatSync3, realpathSync as realpathSync4 } from "node:fs";
+import { isAbsolute as isAbsolute2, join as join4, relative as relative4, sep as sep3 } from "node:path";
+
+// src/changes.ts
+import { createHash } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync as lstatSync2,
+  openSync,
+  readFileSync as readFileSync2,
+  realpathSync as realpathSync3
+} from "node:fs";
+import { join as join3 } from "node:path";
+function readSource(root, rel) {
+  const path = join3(root, rel);
+  let bytes;
+  try {
+    if (!isWithin(root, realpathSync3(path)))
+      throw new Error("Source is outside root");
+    const fd = openSync(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+    );
+    try {
+      if (!fstatSync(fd).isFile())
+        throw new Error("Source is not a regular file");
+      bytes = readFileSync2(fd);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    throw new BackendError(
+      "UNSUPPORTED_TARGET",
+      "Cannot read a regular source file",
+      {
+        reason: "not_regular_file",
+        path: rel
+      }
+    );
+  }
+  try {
+    const contents = new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: true
+    }).decode(bytes);
+    const bom = contents.startsWith("\uFEFF") ? "\uFEFF" : "";
+    return { text: contents.slice(bom.length), bom, bytes };
+  } catch {
+    throw new BackendError("UNSUPPORTED_TARGET", "Source is not UTF-8", {
+      reason: "not_utf8",
+      path: rel
+    });
+  }
+}
+function lineBounds(text) {
+  const lines = [];
+  let start = 0;
+  for (const match of text.matchAll(/\r\n|[\r\n\u2028\u2029]/g)) {
+    lines.push({ start, end: match.index });
+    start = match.index + match[0].length;
+  }
+  lines.push({ start, end: text.length });
+  return lines;
+}
+function offsetAt(lines, { line, offset }) {
+  const range = lines[line - 1];
+  if (!Number.isInteger(line) || !Number.isInteger(offset) || !range || offset < 1 || offset > range.end - range.start + 1) {
+    throw new BackendError(
+      "ENGINE_ERROR",
+      "tsserver location is outside the source",
+      {
+        reason: "bad_location",
+        line,
+        offset
+      }
+    );
+  }
+  return range.start + offset - 1;
+}
+function applyEdits(text, edits) {
+  const lines = lineBounds(text);
+  const offsets = edits.map(({ start, end, newText }) => ({
+    start: offsetAt(lines, start),
+    end: offsetAt(lines, end),
+    newText
+  })).sort((a, b) => a.start - b.start || a.end - b.end);
+  const parts = [];
+  let previous;
+  let position = 0;
+  for (const edit of offsets) {
+    const sameRange = previous?.start === edit.start && previous.end === edit.end;
+    if (sameRange && previous?.newText === edit.newText) continue;
+    if (edit.end < edit.start) {
+      throw new BackendError(
+        "ENGINE_ERROR",
+        "tsserver edit has a reversed range",
+        { reason: "bad_location" }
+      );
+    }
+    if (sameRange || position > edit.start) {
+      throw new BackendError("ENGINE_ERROR", "tsserver edits overlap", {
+        reason: "overlapping_edits"
+      });
+    }
+    parts.push(text.slice(position, edit.start), edit.newText);
+    position = edit.end;
+    previous = edit;
+  }
+  parts.push(text.slice(position));
+  return parts.join("");
+}
+var SourceFiles = class {
+  constructor(root) {
+    this.root = root;
+  }
+  root;
+  sources = /* @__PURE__ */ new Map();
+  read(path) {
+    const cached = this.sources.get(path);
+    if (cached) return cached;
+    const source = readSource(this.root, path);
+    this.sources.set(path, source);
+    return source;
+  }
+  buildEdits(fileEdits) {
+    const edits = [];
+    const hashes = [];
+    for (const path of [...fileEdits.keys()].sort()) {
+      const file = this.read(path);
+      const editsForFile = fileEdits.get(path) ?? [];
+      const contents = applyEdits(file.text, editsForFile);
+      if (contents === file.text) continue;
+      edits.push({ path, new_content: file.bom + contents });
+      hashes.push([
+        path,
+        `sha256:${createHash("sha256").update(file.bytes).digest("hex")}`
+      ]);
+    }
+    return { edits, base_hashes: Object.fromEntries(hashes) };
+  }
+};
+function assertUnchanged(root, paths, startedAtNs) {
+  for (const path of paths) {
+    try {
+      const stat = lstatSync2(join3(root, path), { bigint: true });
+      if (stat.isFile() && stat.mtimeNs < startedAtNs && stat.ctimeNs < startedAtNs)
+        continue;
+    } catch {
+    }
+    throw new BackendError(
+      "BACKEND_RACE",
+      "Source changed while planning the edit",
+      { path }
+    );
+  }
+}
+
+// src/tsserver.ts
+import { spawn as spawn2 } from "node:child_process";
+function protocolError(message) {
+  return new BackendError("ENGINE_ERROR", message, { reason: "protocol" });
+}
+var FrameReader = class {
+  header = Buffer.alloc(0);
+  chunks = [];
+  remaining = 0;
+  push(chunk) {
+    const frames = [];
+    while (chunk.length > 0) {
+      if (this.remaining === 0) {
+        const input = Buffer.concat([this.header, chunk]);
+        const split = input.indexOf("\r\n\r\n");
+        if (split < 0) {
+          if (input.length > 64)
+            throw protocolError("Invalid tsserver frame header");
+          this.header = input;
+          break;
+        }
+        const header = input.subarray(0, split).toString("latin1");
+        const length = /^Content-Length: (\d+)$/.exec(header);
+        this.remaining = Number(length?.[1]);
+        if (!Number.isSafeInteger(this.remaining) || this.remaining <= 0) {
+          throw protocolError("Invalid tsserver Content-Length");
+        }
+        this.header = Buffer.alloc(0);
+        chunk = input.subarray(split + 4);
+      }
+      const used = Math.min(chunk.length, this.remaining);
+      this.chunks.push(chunk.subarray(0, used));
+      this.remaining -= used;
+      chunk = chunk.subarray(used);
+      if (this.remaining === 0) {
+        const body = Buffer.concat(this.chunks);
+        this.chunks = [];
+        try {
+          frames.push(
+            JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body))
+          );
+        } catch {
+          throw protocolError("Invalid tsserver frame body");
+        }
+      }
+    }
+    return frames;
+  }
+};
+var TsServer = class _TsServer {
+  constructor(engine, root, requestTimeoutMs) {
+    this.requestTimeoutMs = requestTimeoutMs;
+    const child = spawn2(
+      process.execPath,
+      [
+        engine.tsserverPath,
+        "--disableAutomaticTypingAcquisition",
+        "--suppressDiagnosticEvents",
+        "--noGetErrOnBackgroundUpdate",
+        "--locale",
+        "en"
+      ],
+      { cwd: root, env: engineEnvironment(), stdio: ["pipe", "pipe", "pipe"] }
+    );
+    this.child = child;
+    this.exited = new Promise((resolve3) => {
+      child.once("exit", () => {
+        this.fail(this.exitError());
+        resolve3();
+      });
+      child.once("close", () => {
+        this.fail(this.exitError());
+        resolve3();
+      });
+    });
+    child.on("error", () => this.fail(this.exitError()));
+    child.stdin.on("error", () => this.fail(this.exitError()));
+    child.stdout.on("end", () => this.fail(this.exitError()));
+    child.stdout.on("error", () => this.fail(this.exitError()));
+    child.stdout.on("data", (data) => {
+      if (this.failure) return;
+      try {
+        for (const frame of this.frames.push(data)) this.accept(frame);
+      } catch (error) {
+        this.fail(
+          error instanceof BackendError ? error : protocolError(String(error))
+        );
+      }
+    });
+    child.stderr.setEncoding("utf8").on("data", (data) => {
+      this.stderr = (this.stderr + data).slice(-4e3);
+    });
+  }
+  requestTimeoutMs;
+  child;
+  exited;
+  pending = /* @__PURE__ */ new Map();
+  frames = new FrameReader();
+  sequence = 0;
+  stderr = "";
+  failure;
+  stopping;
+  static async start(engine, root, requestTimeoutMs = 1e5) {
+    const server = new _TsServer(engine, root, requestTimeoutMs);
+    try {
+      await server.request("configure", {
+        preferences: {
+          providePrefixAndSuffixTextForRename: true,
+          allowTextChangesInNewFiles: true
+        }
+      });
+      return server;
+    } catch (error) {
+      await server.stop();
+      throw error;
+    }
+  }
+  exitError() {
+    return new BackendError("ENGINE_ERROR", "tsserver exited", {
+      reason: "exited",
+      exit_code: this.child.exitCode,
+      signal: this.child.signalCode,
+      stderr_tail: this.stderr
+    });
+  }
+  fail(error) {
+    this.failure ??= error;
+    for (const entry of this.pending.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(this.failure);
+    }
+    this.pending.clear();
+  }
+  accept(frame) {
+    if (typeof frame !== "object" || frame === null || !("type" in frame)) {
+      throw protocolError("Invalid tsserver message");
+    }
+    if (frame.type === "event") return;
+    if (frame.type !== "response" || !("request_seq" in frame) || typeof frame.request_seq !== "number" || !("success" in frame) || typeof frame.success !== "boolean") {
+      throw protocolError("Invalid tsserver response");
+    }
+    const seq = frame.request_seq;
+    const entry = this.pending.get(seq);
+    if (!entry) return;
+    this.pending.delete(seq);
+    clearTimeout(entry.timer);
+    const { command } = entry;
+    if (frame.success) {
+      const body = "body" in frame ? frame.body : void 0;
+      if (command !== "configure" && (typeof body !== "object" || body === null)) {
+        entry.reject(
+          protocolError(`Missing tsserver response body for ${command}`)
+        );
+      } else {
+        entry.resolve(body);
+      }
+    } else {
+      const message = "message" in frame && typeof frame.message === "string" ? frame.message : "";
+      const unsupported = message.startsWith("Unrecognized JSON command");
+      entry.reject(
+        unsupported ? new BackendError(
+          "UNSUPPORTED_ENGINE",
+          "tsserver does not recognize the command",
+          {
+            reason: "unsupported_command",
+            command
+          }
+        ) : new BackendError("ENGINE_ERROR", "tsserver rejected the command", {
+          command,
+          message
+        })
+      );
+    }
+  }
+  write(seq, command, args) {
+    this.child.stdin.write(
+      `${JSON.stringify({ seq, type: "request", command, arguments: args })}
+`
+    );
+  }
+  open(args) {
+    if (this.failure) throw this.failure;
+    this.write(++this.sequence, "open", args);
+  }
+  request(command, args) {
+    return new Promise((resolve3, reject) => {
+      if (this.failure || this.stopping) {
+        reject(this.failure ?? this.exitError());
+        return;
+      }
+      const seq = ++this.sequence;
+      const timer = setTimeout(() => {
+        this.pending.delete(seq);
+        reject(
+          new BackendError("ENGINE_ERROR", "tsserver did not respond", {
+            reason: "no_response",
+            command
+          })
+        );
+      }, this.requestTimeoutMs);
+      this.pending.set(seq, { command, resolve: resolve3, reject, timer });
+      this.write(seq, command, args);
+    });
+  }
+  stop() {
+    this.stopping ??= this.stopChild();
+    return this.stopping;
+  }
+  async stopChild() {
+    if (this.child.exitCode !== null || this.child.signalCode !== null || this.child.pid === void 0) {
+      await this.exited;
+      return;
+    }
+    if (this.child.stdin.writable)
+      this.write(++this.sequence, "exit", void 0);
+    let timer;
+    await Promise.race([
+      this.exited,
+      new Promise((resolve3) => {
+        timer = setTimeout(resolve3, 2e3);
+      })
+    ]);
+    clearTimeout(timer);
+    if (this.child.exitCode === null && this.child.signalCode === null)
+      this.child.kill("SIGKILL");
+    await this.exited;
+  }
+};
+
+// src/rename.ts
+var topLevelKinds = /* @__PURE__ */ new Set([
+  "class",
+  "interface",
+  "type",
+  "enum",
+  "function",
+  "const",
+  "let",
+  "var",
+  "module"
+]);
+var ownerKinds = /* @__PURE__ */ new Set(["class", "interface", "enum"]);
+var memberKinds = /* @__PURE__ */ new Set([
+  "method",
+  "property",
+  "getter",
+  "setter",
+  "enum member"
+]);
+var kindsByScope = {
+  top: topLevelKinds,
+  owner: ownerKinds,
+  member: memberKinds
+};
+var reserved = new Set(
+  "await break case catch class const continue debugger default delete do else enum export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield".split(" ")
+);
+function isIdentifier(name) {
+  return /^[\p{ID_Start}$_][\p{ID_Continue}$\u200C\u200D]*$/u.test(name) && !reserved.has(name);
+}
+function describe(node) {
+  return { kind: node.kind, line: node.spans[0].start.line };
+}
+function select(items, name, scope) {
+  const kinds = kindsByScope[scope];
+  const matches = items.filter(
+    (item) => item.text === name && kinds.has(item.kind)
+  );
+  if (matches.length === 1) return matches[0];
+  if (matches.length === 2 && scope === "member" && matches.some((item) => item.kind === "getter") && matches.some((item) => item.kind === "setter")) {
+    return matches[0];
+  }
+  if (matches.length > 1) {
+    throw new BackendError(
+      "SYMBOL_AMBIGUOUS",
+      "Multiple TypeScript declarations match the symbol",
+      {
+        candidates: matches.map((item) => ({
+          ...describe(item),
+          kindModifiers: item.kindModifiers
+        }))
+      }
+    );
+  }
+  if (scope !== "owner" && items.some((item) => item.text === name && item.kind === "alias")) {
+    throw new BackendError(
+      "UNSUPPORTED_TARGET",
+      "TypeScript aliases are not rename targets",
+      {
+        reason: "alias"
+      }
+    );
+  }
+  throw new BackendError(
+    "SYMBOL_NOT_FOUND",
+    "TypeScript symbol was not found",
+    { symbol: name }
+  );
+}
+function renameLocation(tree, names, newName) {
+  let scope = tree.childItems ?? [];
+  if (names.length === 2) {
+    scope = select(scope, names[0], "owner").childItems ?? [];
+    if (names[1] === "constructor") {
+      throw new BackendError(
+        "UNSUPPORTED_TARGET",
+        "A constructor cannot be renamed",
+        {
+          reason: "constructor"
+        }
+      );
+    }
+  }
+  const target = select(
+    scope,
+    names[names.length - 1],
+    names.length === 2 ? "member" : "top"
+  );
+  if (!target.nameSpan) {
+    throw new BackendError(
+      "UNSUPPORTED_TARGET",
+      "TypeScript did not report a name location",
+      {
+        reason: "no_name_span"
+      }
+    );
+  }
+  const existing = scope.find((item) => item.text === newName);
+  if (existing) {
+    throw new BackendError(
+      "NAME_CONFLICT",
+      "New name already exists in the declaration scope",
+      {
+        existing: describe(existing)
+      }
+    );
+  }
+  return target.nameSpan.start;
+}
+function requestedFile(root, file) {
+  if (isAbsolute2(file) || file.split(sep3).includes("..")) invalid("file");
+  const path = join4(root, file);
+  try {
+    if (lstatSync3(path).isFile() && isWithin(root, realpathSync4(path)))
+      return path;
+  } catch {
+    return invalid("file");
+  }
+  return invalid("file");
+}
+function equivalentConfig(expected, actual) {
+  if (expected === actual) return true;
+  if (expected.toLowerCase() !== actual.toLowerCase()) return false;
+  try {
+    return realpathSync4.native(expected) === realpathSync4.native(actual);
+  } catch {
+    return false;
+  }
+}
+function editsFromRename(root, locations, name) {
+  const edits = /* @__PURE__ */ new Map();
+  for (const group of locations) {
+    const path = relative4(root, group.file);
+    if (!isAbsolute2(group.file) || !path || path.startsWith("..") || isAbsolute2(path) || path.split(sep3).includes("node_modules")) {
+      throw new BackendError(
+        "UNSUPPORTED_TARGET",
+        "Rename would edit outside the project",
+        {
+          reason: "outside_project",
+          path: group.file
+        }
+      );
+    }
+    const file = edits.get(path) ?? [];
+    for (const location of group.locs) {
+      file.push({
+        start: location.start,
+        end: location.end,
+        newText: (location.prefixText ?? "") + name + (location.suffixText ?? "")
+      });
+    }
+    edits.set(path, file);
+  }
+  return edits;
+}
+async function rename({
+  root,
+  args,
+  options,
+  startedAtNs
+}) {
+  const file = requestedFile(root, args.file);
+  const rel = relative4(root, file);
+  const names = args.symbol.split(".");
+  if (names.length > 2 || names.some((name) => name === "")) invalid("symbol");
+  const oldName = names[names.length - 1];
+  if (!isIdentifier(args.new_name) || args.new_name === oldName)
+    invalid("new_name");
+  if (rel.split(sep3).includes("node_modules")) {
+    throw new BackendError(
+      "UNSUPPORTED_TARGET",
+      "Source is in a dependency directory",
+      {
+        reason: "outside_project",
+        path: file
+      }
+    );
+  }
+  const engine = resolveEngine(root);
+  const configs = discoverConfigs(root, options.tsconfigs);
+  const selected = defaultConfigFor(root, rel, options.tsconfigs);
+  const declarations = await findPluginDeclarations(
+    engine,
+    root,
+    configs.includes(selected) ? configs : [selected, ...configs]
+  );
+  if (declarations.length) {
+    const declared = declarations.some((config) => config.verified);
+    throw new BackendError(
+      "UNSUPPORTED_TARGET",
+      declared ? "TypeScript language service plugins are declared" : "TypeScript configuration could not be verified",
+      {
+        reason: declared ? "language_service_plugins" : "tsconfig_unverifiable",
+        configs: declarations
+      }
+    );
+  }
+  const sources = new SourceFiles(root);
+  const source = sources.read(rel);
+  const session = await TsServer.start(engine, root);
+  let changes;
+  try {
+    session.open({ file, fileContent: source.text, projectRootPath: root });
+    const project = await session.request("projectInfo", {
+      file,
+      needFileNameList: false
+    });
+    const expected = join4(root, selected);
+    if (!equivalentConfig(expected, project.configFileName)) {
+      throw new BackendError(
+        "ENGINE_ERROR",
+        "tsserver selected an unexpected project",
+        {
+          reason: "unexpected_project",
+          expected,
+          actual: project.configFileName
+        }
+      );
+    }
+    const tree = await session.request("navtree", { file });
+    const position = renameLocation(tree, names, args.new_name);
+    const result = await session.request("rename", {
+      file,
+      ...position,
+      findInStrings: false,
+      findInComments: false
+    });
+    if (!result.info.canRename) {
+      throw new BackendError(
+        "UNSUPPORTED_TARGET",
+        "TypeScript cannot rename the symbol",
+        {
+          reason: "cannot_rename",
+          message: result.info.localizedErrorMessage
+        }
+      );
+    }
+    changes = sources.buildEdits(
+      editsFromRename(root, result.locs, args.new_name)
+    );
+  } finally {
+    await session.stop();
+  }
+  const plan = {
+    ...changes,
+    moves: [],
+    creates: [],
+    deletes: [],
+    conflicts: [],
+    warnings: configs.filter((path) => path !== selected).sort().map((path) => ({
+      code: "TSCONFIG_NOT_SEARCHED",
+      message: `References from ${path} were not searched`,
+      path
+    })),
+    leftover_patterns: [oldName],
+    engine: { name: "tsserver", version: engine.version }
+  };
+  assertUnchanged(root, Object.keys(plan.base_hashes), startedAtNs);
+  return plan;
+}
+
 // src/request.ts
-import { realpathSync as realpathSync3, statSync as statSync3 } from "node:fs";
-import { isAbsolute as isAbsolute2 } from "node:path";
+import { realpathSync as realpathSync5, statSync as statSync3 } from "node:fs";
+import { isAbsolute as isAbsolute3 } from "node:path";
 var protocol = "sem-refactor.backend/v1";
 var argumentKeys = {
   "move-file": ["from", "to"],
@@ -338,9 +1019,9 @@ function isNonemptyString(value) {
   return typeof value === "string" && value.length > 0;
 }
 function validateRoot(root) {
-  if (typeof root !== "string" || !isAbsolute2(root)) invalid("root");
+  if (typeof root !== "string" || !isAbsolute3(root)) invalid("root");
   try {
-    if (realpathSync3(root) === root && statSync3(root).isDirectory())
+    if (realpathSync5(root) === root && statSync3(root).isDirectory())
       return root;
   } catch {
     invalid("root");
@@ -429,13 +1110,15 @@ async function main() {
   try {
     let input;
     try {
-      input = readFileSync2(0);
+      input = readFileSync3(0);
     } catch {
       return invalid("stdin");
     }
     const request = parseRequest(input);
     if (request.operation === "doctor") {
       response = { protocol, ok: true, checks: await doctor(request) };
+    } else if (request.operation === "rename-symbol") {
+      response = { protocol, ok: true, plan: await rename(request) };
     } else {
       throw new BackendError(
         "UNSUPPORTED_TARGET",

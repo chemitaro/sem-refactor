@@ -1,0 +1,166 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import { FrameReader, TsServer } from "../src/tsserver.js";
+
+function frame(message: object): Buffer {
+  const contents = Buffer.from(`${JSON.stringify(message)}\n`);
+  return Buffer.concat([
+    Buffer.from(`Content-Length: ${contents.length}\r\n\r\n`),
+    contents,
+  ]);
+}
+
+test("reads split headers, UTF-8 bytes and adjacent frames", () => {
+  const message = { type: "event", value: "日本語と🙂" };
+  const next = { type: "response", request_seq: 1, success: true };
+  const bytes = Buffer.concat([frame(message), frame(next)]);
+  const split = new FrameReader();
+  const decoded: unknown[] = [];
+  for (const byte of bytes) decoded.push(...split.push(Buffer.of(byte)));
+  expect(decoded).toEqual([message, next]);
+  expect(new FrameReader().push(bytes)).toEqual([message, next]);
+});
+
+test.each([
+  "Content-Length: no",
+  "Content-Length: -1",
+  "Wrong-Length: 1",
+])("rejects an invalid frame header %s", (header) =>
+  expect(() =>
+    new FrameReader().push(Buffer.from(`${header}\r\n\r\n{}`)),
+  ).toThrow(
+    expect.objectContaining({
+      code: "ENGINE_ERROR",
+      details: { reason: "protocol" },
+    }),
+  ));
+
+let root: string;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "sem-server-"));
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+function fakeServer(onRequest: string, timeout?: number): Promise<TsServer> {
+  const tsserverPath = join(root, "server.cjs");
+  writeFileSync(
+    tsserverPath,
+    String.raw`
+    const readline = require("node:readline");
+    const emit = (frame) => {
+      const body = JSON.stringify(frame) + "\n";
+      process.stdout.write("Content-Length: " + Buffer.byteLength(body) + "\r\n\r\n" + body);
+    };
+    const respond = (req, fields) => emit({
+      type: "response", request_seq: req.seq, success: true, ...fields,
+    });
+    const pending = [];
+    readline.createInterface({ input: process.stdin }).on("line", (line) => {
+      const req = JSON.parse(line);
+      if (req.command === "exit") process.exit(0);
+      else if (req.command === "configure") respond(req);
+      else { ${onRequest} }
+    });
+  `,
+  );
+  return TsServer.start(
+    { tsserverPath, packageDir: root, version: "6.0.3" },
+    root,
+    timeout,
+  );
+}
+
+test("resolves interleaved responses by sequence and ignores events", async () => {
+  const child = await fakeServer(`
+    pending.push(req);
+    if (pending.length === 2) {
+      emit({ type: "event", request_seq: pending[0].seq, body: { configFileName: "ignored" } });
+      for (const request of pending.reverse()) {
+        respond(request, { body: { configFileName: request.arguments.file } });
+      }
+    }
+  `);
+  try {
+    await expect(
+      Promise.all([
+        child.request("projectInfo", {
+          file: "first",
+          needFileNameList: false,
+        }),
+        child.request("projectInfo", {
+          file: "second",
+          needFileNameList: false,
+        }),
+      ]),
+    ).resolves.toEqual([
+      { configFileName: "first" },
+      { configFileName: "second" },
+    ]);
+  } finally {
+    await child.stop();
+    await child.stop();
+  }
+});
+
+test.each([
+  [
+    "Unrecognized JSON command: navtree",
+    "UNSUPPORTED_ENGINE",
+    "unsupported_command",
+  ],
+  ["Unexpected diagnostic", "ENGINE_ERROR", undefined],
+])("reports a rejected command (%s)", async (message, code, reason) => {
+  const child = await fakeServer(
+    `respond(req, { success: false, message: ${JSON.stringify(message)} });`,
+  );
+  try {
+    await expect(
+      child.request("navtree", { file: "source" }),
+    ).rejects.toMatchObject({
+      code,
+      details: { command: "navtree", ...(reason ? { reason } : { message }) },
+    });
+  } finally {
+    await child.stop();
+  }
+});
+
+test("rejects all waiting requests if tsserver exits", async () => {
+  const child = await fakeServer(`
+    pending.push(req);
+    if (pending.length === 2) process.exit(4);
+  `);
+  try {
+    const results = await Promise.allSettled([
+      child.request("navtree", { file: "first" }),
+      child.request("navtree", { file: "second" }),
+    ]);
+    expect(results).toMatchObject(
+      Array.from({ length: 2 }, () => ({
+        status: "rejected",
+        reason: {
+          code: "ENGINE_ERROR",
+          details: { reason: "exited" },
+        },
+      })),
+    );
+  } finally {
+    await child.stop();
+  }
+});
+
+test("reports a missing response after the configured deadline", async () => {
+  const child = await fakeServer("", 1000);
+  try {
+    await expect(
+      child.request("navtree", { file: "source" }),
+    ).rejects.toMatchObject({
+      code: "ENGINE_ERROR",
+      details: { reason: "no_response", command: "navtree" },
+    });
+  } finally {
+    await child.stop();
+  }
+});

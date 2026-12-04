@@ -1,17 +1,68 @@
 import hashlib
 import json
+import os
 import subprocess
 from pathlib import Path
+from typing import cast
+from unittest.mock import patch
 
 import pytest
-from test_preview import install_fake, invoke
+from test_preview import install_fake, invoke, isolated_git_environment
 from test_state import payload
+
+from sem_refactor.preview import preview
 
 
 def hashes(root: Path, *paths: str) -> dict[str, str]:
     return {
         path: "sha256:" + hashlib.sha256((root / path).read_bytes()).hexdigest() for path in paths
     }
+
+
+@pytest.mark.parametrize(
+    ("content", "patterns", "matches"),
+    [
+        ("foo_bar\nmyfoo\n$foo2\n", ["foo"], []),
+        ("foo(foo)\nx.foo\nreturn foo", ["foo"], [(1, "foo"), (2, "foo"), (3, "foo")]),
+        ("pkg.mod2\npkg.mod.sub\n", ["pkg.mod"], [(2, "pkg.mod")]),
+        ("path/older\nprefix/pkg/module\n", ["/old", "pkg/mod"], [(1, "/old"), (2, "pkg/mod")]),
+        ("prefix-x\nprefix-x2\n", ["-x"], [(1, "-x")]),
+    ],
+)
+def test_preview_leftover_pattern_boundaries(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    content: str,
+    patterns: list[str],
+    matches: list[tuple[int, str]],
+) -> None:
+    root = tmp_path / "target"
+    root.mkdir()
+    (root / "subject.py").write_bytes(b"foo\n")
+    install_fake(
+        tmp_path,
+        monkeypatch,
+        payload(
+            edits=[{"path": "subject.py", "new_content": content}],
+            base_hashes=hashes(root, "subject.py"),
+            leftover_patterns=patterns,
+        ),
+    )
+    with patch.dict(os.environ, isolated_git_environment(tmp_path), clear=True):
+        result = preview(
+            operation="rename-symbol",
+            root=root,
+            args_raw={"file": "subject.py", "symbol": "foo", "new_name": "foo_bar"},
+            language_explicit="python",
+            options_raw={},
+            timeout=5,
+            env={"SEM_REFACTOR_STATE_DIR": str(tmp_path / "state")},
+        )
+    warnings = cast(list[dict[str, object]], result["warnings"])
+    assert [
+        (warning["code"], warning["path"], warning["line"], warning["pattern"])
+        for warning in warnings
+    ] == [("LEFTOVER_REFERENCE", "subject.py", line, pattern) for line, pattern in matches]
 
 
 @pytest.mark.parametrize("worktree", [False, True])

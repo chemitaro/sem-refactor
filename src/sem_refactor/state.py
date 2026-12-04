@@ -2,6 +2,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import stat
 import tempfile
 from collections.abc import Mapping
@@ -25,7 +26,7 @@ from .changeplan import (
     string_field,
 )
 from .errors import SemRefactorError
-from .fileops import DIRECTORY_FLAGS, FileOps, PreContent, hash_bytes
+from .fileops import DIRECTORY_FLAGS, FileOps, PreContent, defer_interrupt, hash_bytes
 from .fsrules import (
     destination_exists,
     fold_name,
@@ -120,6 +121,24 @@ def make_state_directory(
         raise state_unwritable(path, exc) from exc
     except OSError as exc:
         raise state_unwritable(path, exc) from exc
+
+
+def state_directory_identity(path: Path) -> tuple[int, int]:
+    try:
+        info = os.lstat(path)
+    except OSError as exc:
+        raise state_unwritable(path, exc) from exc
+    return info.st_dev, info.st_ino
+
+
+def remove_owned_state_directory(
+    path: Path, identity: tuple[int, int], root: Path, git_tops: tuple[Path, ...]
+) -> None:
+    with defer_interrupt(), suppress(OSError, SemRefactorError):
+        check_state_dir(path, root, git_tops)
+        current = os.lstat(path)
+        if stat.S_ISDIR(current.st_mode) and (current.st_dev, current.st_ino) == identity:
+            shutil.rmtree(path)
 
 
 def _request_paths(
@@ -225,11 +244,18 @@ def _encode(data: Mapping[str, object]) -> bytes:
 
 def _write_state_file(path: Path, data: bytes, root: Path, git_tops: tuple[Path, ...]) -> None:
     temporary: Path | None = None
+    fd: int | None = None
     try:
         check_state_dir(path.parent, root, git_tops)
-        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".plan-", delete=False) as stream:
-            temporary = Path(stream.name)
-            stream.write(data)
+        try:
+            with defer_interrupt():
+                fd, name = tempfile.mkstemp(dir=path.parent, prefix=".plan-")
+                temporary = Path(name)
+            with os.fdopen(fd, "wb", closefd=False) as stream:
+                stream.write(data)
+        finally:
+            if fd is not None:
+                os.close(fd)
         check_state_dir(path, root, git_tops)
         os.replace(temporary, path)
         temporary = None
@@ -320,33 +346,34 @@ def save_plan(
     for directory in (state_dir, plans):
         make_state_directory(directory, root_real, git_tops)
 
-    while True:
-        plan_id = timestamp.strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(4)
-        directory = plans / plan_id
-        check_state_dir(directory, root_real, git_tops)
-        try:
-            directory.mkdir(mode=0o700, exist_ok=False)
-        except FileExistsError:
-            continue
-        except OSError as exc:
-            raise state_unwritable(directory, exc) from exc
-        break
-
-    path = directory / "plan.json"
-    diff_path = directory / "diff.patch"
+    directory: Path | None = None
+    directory_identity: tuple[int, int] | None = None
     try:
+        while True:
+            plan_id = timestamp.strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(4)
+            candidate = plans / plan_id
+            check_state_dir(candidate, root_real, git_tops)
+            try:
+                with defer_interrupt():
+                    candidate.mkdir(mode=0o700, exist_ok=False)
+                    directory = candidate
+                    directory_identity = state_directory_identity(directory)
+            except FileExistsError:
+                continue
+            except OSError as exc:
+                raise state_unwritable(candidate, exc) from exc
+            break
+
+        path = directory / "plan.json"
+        diff_path = directory / "diff.patch"
         if patch is not None:
             _write_state_file(diff_path, patch, root_real, git_tops)
             summary["diff_path"] = str(diff_path)
         _write_state_file(path, _encode({**data, "plan_id": plan_id}), root_real, git_tops)
         return SavedPlan(plan_id, path, summary)
     except BaseException:
-        with suppress(OSError, SemRefactorError):
-            check_state_dir(directory, root_real, git_tops)
-            path.unlink(missing_ok=True)
-            if patch is not None:
-                diff_path.unlink(missing_ok=True)
-            directory.rmdir()
+        if directory is not None and directory_identity is not None:
+            remove_owned_state_directory(directory, directory_identity, root_real, git_tops)
         raise
 
 

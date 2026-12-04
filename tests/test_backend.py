@@ -15,7 +15,7 @@ from typing import Never
 import pytest
 from fake_backend import HEARTBEAT_LIFETIME_SECONDS, command_for
 
-from sem_refactor import backend, cli
+from sem_refactor import backend, cli, state
 from sem_refactor.errors import SemRefactorError
 
 PROTOCOL = "sem-refactor.backend/v1"
@@ -124,6 +124,120 @@ def test_backend_receives_request_and_runs_outside_target(
     cwd = Path(seen["cwd"])
     assert cwd.parent == state_dir.resolve() / "tmp"
     assert not cwd.exists()
+    assert list(root.iterdir()) == []
+
+
+def test_backend_finishes_work_directory_cleanup_during_sigint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = (tmp_path / "target").resolve()
+    root.mkdir()
+    state_dir = (tmp_path / "state").resolve()
+    temporary = state_dir / "tmp"
+    check_state_dir = state.check_state_dir
+    cleaning = False
+    interrupted = False
+
+    def fail_launch() -> Never:
+        nonlocal cleaning
+        cleaning = True
+        raise OSError("launcher stopped")
+
+    def interrupt_cleanup(path: Path, root: Path, git_tops: tuple[Path, ...]) -> Path:
+        nonlocal interrupted
+        if cleaning and path.parent == temporary and not interrupted:
+            interrupted = True
+            signal.raise_signal(signal.SIGINT)
+        return check_state_dir(path, root, git_tops)
+
+    monkeypatch.setitem(backend.LAUNCHERS, "python", fail_launch)
+    monkeypatch.setattr(state, "check_state_dir", interrupt_cleanup)
+    with pytest.raises(KeyboardInterrupt):
+        backend.run_backend(
+            language="python",
+            operation="doctor",
+            root_real=root,
+            git_tops=(),
+            args={},
+            options={},
+            state_dir=state_dir,
+            timeout=5,
+        )
+
+    assert interrupted
+    assert list(temporary.iterdir()) == []
+
+
+def test_backend_preserves_replacement_directory_on_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = (tmp_path / "target").resolve()
+    root.mkdir()
+    state_dir = (tmp_path / "state").resolve()
+    temporary = state_dir / "tmp"
+    moved = tmp_path / "original-work"
+    failure = OSError("launcher stopped")
+
+    def replace_directory_and_fail() -> Never:
+        (directory,) = temporary.iterdir()
+        directory.rename(moved)
+        directory.mkdir()
+        (directory / "keep").write_bytes(b"replacement content")
+        raise failure
+
+    monkeypatch.setitem(backend.LAUNCHERS, "python", replace_directory_and_fail)
+    with pytest.raises(OSError) as error:
+        backend.run_backend(
+            language="python",
+            operation="doctor",
+            root_real=root,
+            git_tops=(),
+            args={},
+            options={},
+            state_dir=state_dir,
+            timeout=5,
+        )
+
+    assert error.value is failure
+    assert moved.is_dir()
+    (directory,) = temporary.iterdir()
+    assert (directory / "keep").read_bytes() == b"replacement content"
+
+
+def test_backend_cleans_work_directory_after_sigint_during_creation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = (tmp_path / "target").resolve()
+    root.mkdir()
+    state_dir = tmp_path / "state"
+    temporary = state_dir.resolve() / "tmp"
+    make_state_directory = state.make_state_directory
+
+    def mkdir_then_interrupt(
+        path: Path, root: Path, git_tops: tuple[Path, ...], *, exist_ok: bool = True
+    ) -> None:
+        make_state_directory(path, root, git_tops, exist_ok=exist_ok)
+        if path.parent == temporary:
+            signal.raise_signal(signal.SIGINT)
+
+    def unexpected_launch() -> Never:
+        pytest.fail("backend was launched after SIGINT")
+
+    monkeypatch.setattr(state, "make_state_directory", mkdir_then_interrupt)
+    monkeypatch.setitem(backend.LAUNCHERS, "python", unexpected_launch)
+    with pytest.raises(KeyboardInterrupt):
+        backend.run_backend(
+            language="python",
+            operation="doctor",
+            root_real=root,
+            git_tops=(),
+            args={},
+            options={},
+            state_dir=state_dir,
+            timeout=5,
+        )
+
+    assert list(temporary.iterdir()) == []
     assert list(root.iterdir()) == []
 
 

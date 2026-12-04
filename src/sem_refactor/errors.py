@@ -33,6 +33,7 @@ ERROR_EXIT_CODES: Mapping[str, int] = MappingProxyType(
         "STATE_DIR_UNWRITABLE": 4,
         "APPLY_FAILED_ROLLED_BACK": 5,
         "APPLY_FAILED_PARTIAL": 6,
+        "BACKUP_CORRUPT": 6,
     }
 )
 

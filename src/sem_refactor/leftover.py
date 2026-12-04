@@ -1,4 +1,5 @@
-from collections.abc import Mapping
+import re
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from .boundary import check_paths
@@ -9,6 +10,18 @@ from .fsrules import canonical_key, is_case_insensitive
 from .listing import ListingUnavailable, list_files
 
 _MAX_BYTES = 1024 * 1024
+_IDENTIFIER_CHAR = re.compile(r"[A-Za-z0-9_$]")
+
+
+def _matcher(pattern: str) -> Callable[[str], bool]:
+    if "/" in pattern:
+        return lambda line: pattern in line
+
+    character = _IDENTIFIER_CHAR.pattern
+    start = rf"(?<!{character})" if _IDENTIFIER_CHAR.fullmatch(pattern[0]) else ""
+    end = rf"(?!{character})" if _IDENTIFIER_CHAR.fullmatch(pattern[-1]) else ""
+    expression = re.compile(start + re.escape(pattern) + end)
+    return lambda line: expression.search(line) is not None
 
 
 def _read_current(ops: FileOps, rel: str) -> bytes | None:
@@ -30,6 +43,7 @@ def find_leftovers(
     patterns = tuple(dict.fromkeys(pattern for pattern in plan.leftover_patterns if pattern))
     if not patterns:
         return []
+    matchers = [(pattern, _matcher(pattern)) for pattern in patterns]
 
     try:
         listing = list_files(root_real, git_tops)
@@ -84,8 +98,8 @@ def find_leftovers(
             continue
         for number, line in enumerate(text.split("\n"), start=1):
             line = line.removesuffix("\r")
-            for pattern in patterns:
-                if pattern in line:
+            for pattern, matches in matchers:
+                if matches(line):
                     warnings.append(
                         {
                             "code": "LEFTOVER_REFERENCE",

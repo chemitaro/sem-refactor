@@ -20,6 +20,7 @@ from typing import BinaryIO, NoReturn, cast
 from . import state
 from .changeplan import object_field, string_field
 from .errors import SemRefactorError
+from .fileops import defer_interrupt
 
 PROTOCOL = "sem-refactor.backend/v1"
 TYPESCRIPT_BACKEND: Path = Path(__file__).resolve().parent / "backends/typescript/backend.mjs"
@@ -312,8 +313,12 @@ def run_backend(
     state_dir: Path,
     timeout: float,
 ) -> BackendReply:
-    work_dir = _make_work_directory(state_dir, root_real, git_tops)
+    work_dir: Path | None = None
+    work_dir_identity: tuple[int, int] | None = None
     try:
+        with defer_interrupt():
+            work_dir = _make_work_directory(state_dir, root_real, git_tops)
+            work_dir_identity = state.state_directory_identity(work_dir)
         command = LAUNCHERS[language]()
         request: dict[str, object] = {
             "protocol": PROTOCOL,
@@ -389,6 +394,5 @@ def run_backend(
             output.returncode,
         )
     finally:
-        with suppress(OSError, SemRefactorError):
-            state.check_state_dir(work_dir, root_real, git_tops)
-            shutil.rmtree(work_dir)
+        if work_dir is not None and work_dir_identity is not None:
+            state.remove_owned_state_directory(work_dir, work_dir_identity, root_real, git_tops)

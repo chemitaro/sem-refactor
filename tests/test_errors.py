@@ -18,7 +18,7 @@ def test_error_table() -> None:
             "BACKEND_TIMEOUT BACKEND_PROTOCOL_ERROR STATE_DIR_UNWRITABLE"
         ),
         5: "APPLY_FAILED_ROLLED_BACK",
-        6: "APPLY_FAILED_PARTIAL",
+        6: "APPLY_FAILED_PARTIAL BACKUP_CORRUPT",
     }
     table = {code: status for status, codes in expected.items() for code in codes.split()}
     assert table == errors.ERROR_EXIT_CODES

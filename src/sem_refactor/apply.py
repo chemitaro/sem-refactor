@@ -15,7 +15,14 @@ from . import state
 from .boundary import git_worktree_tops, outside, resolve_root
 from .changeplan import ChangePlan, Move, path_conflict
 from .errors import SemRefactorError
-from .fileops import DIRECTORY_FLAGS, FileOps, defer_interrupt, hash_bytes
+from .fileops import (
+    DIRECTORY_FLAGS,
+    FileOps,
+    InterruptGate,
+    defer_interrupt,
+    hash_bytes,
+    interrupt_gate,
+)
 from .fsrules import canonical_key, fold_name, is_case_insensitive
 
 
@@ -34,6 +41,7 @@ class ApplyResult(TypedDict):
 class BackupFile:
     path: Path
     mode: int
+    hash: str
 
 
 @dataclass(frozen=True)
@@ -61,6 +69,14 @@ class JournalEntry:
     related: str | None = None
     mode: int | None = None
 
+    @property
+    def backup_source(self) -> str | None:
+        if self.kind in ("replaced", "unlinked"):
+            return self.path
+        if self.kind == "removed_tmp":
+            return self.related
+        return None
+
 
 def _identity(info: os.stat_result) -> tuple[int, int]:
     return info.st_dev, info.st_ino
@@ -76,47 +92,116 @@ def _stale(path: str) -> SemRefactorError:
     )
 
 
-def _backup(ops: FileOps, loaded: state.LoadedPlan) -> Backup:
+def _rollback_backup_error(
+    details: dict[str, object], corrupt: list[str], unrestored: list[dict[str, str]]
+) -> SemRefactorError:
+    return SemRefactorError(
+        "BACKUP_CORRUPT",
+        "Rollback stopped because a backup could not be verified",
+        details={**details, "corrupt": corrupt, "unrestored": unrestored},
+    )
+
+
+def _backup(ops: FileOps, loaded: state.LoadedPlan, gate: InterruptGate) -> Backup:
     parent = loaded.path.parent / "backup"
-    state.make_state_directory(parent, ops.root, ops.git_tops)
-    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    while True:
-        attempt = parent / (timestamp + "-" + secrets.token_hex(4))
-        try:
-            state.make_state_directory(attempt, ops.root, ops.git_tops, exist_ok=False)
-        except FileExistsError:
-            continue
-        break
+    attempt: Path | None = None
+    attempt_identity: tuple[int, int] | None = None
+    try:
+        state.make_state_directory(parent, ops.root, ops.git_tops)
+        timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        while True:
+            candidate = parent / (timestamp + "-" + secrets.token_hex(4))
+            try:
+                with defer_interrupt():
+                    state.make_state_directory(candidate, ops.root, ops.git_tops, exist_ok=False)
+                    attempt = candidate
+                    attempt_identity = state.state_directory_identity(attempt)
+            except FileExistsError:
+                continue
+            break
 
-    files_dir = attempt / "files"
-    state.make_state_directory(files_dir, ops.root, ops.git_tops)
-    files: dict[str, BackupFile] = {}
-    for path in loaded.plan.pre_paths:
-        try:
-            with ops.open_parent(path) as (parent_fd, leaf):
-                file = ops.read_file(parent_fd, leaf, path)
-        except FileNotFoundError as exc:
-            raise _stale(path) from exc
-        if file is None or hash_bytes(file[0]) != loaded.plan.base_hashes[path]:
-            raise _stale(path)
-        content, mode = file
-        destination = files_dir / path
-        state.make_state_directory(destination.parent, ops.root, ops.git_tops)
-        _write_backup(ops, destination, content)
-        files[path] = BackupFile(destination, mode)
+        files_dir = attempt / "files"
+        state.make_state_directory(files_dir, ops.root, ops.git_tops)
+        files: dict[str, BackupFile] = {}
+        for index, path in enumerate(loaded.plan.pre_paths):
+            gate.checkpoint()
+            expected_hash = loaded.plan.base_hashes[path]
+            try:
+                with ops.open_parent(path) as (parent_fd, leaf):
+                    file = ops.read_file(parent_fd, leaf, path)
+            except FileNotFoundError as exc:
+                raise _stale(path) from exc
+            if file is None or hash_bytes(file[0]) != expected_hash:
+                raise _stale(path)
+            content, mode = file
+            destination = files_dir / str(index)
+            _write_backup(ops, destination, content)
+            files[path] = BackupFile(destination, mode, expected_hash)
 
-    manifest = {"files": [{"path": path, "mode": file.mode} for path, file in files.items()]}
-    _write_backup(ops, attempt / "manifest.json", json.dumps(manifest).encode("utf-8"))
-    return Backup(attempt, files)
+        manifest = {
+            "files": [
+                {
+                    "path": path,
+                    "mode": file.mode,
+                    "sha256": file.hash,
+                    "file": file.path.relative_to(attempt).as_posix(),
+                }
+                for path, file in files.items()
+            ]
+        }
+        gate.checkpoint()
+        _write_backup(ops, attempt / "manifest.json", json.dumps(manifest).encode("utf-8"))
+        gate.checkpoint()
+        return Backup(attempt, files)
+    except BaseException:
+        if attempt is not None and attempt_identity is not None:
+            state.remove_owned_state_directory(attempt, attempt_identity, ops.root, ops.git_tops)
+        with defer_interrupt(), suppress(OSError, SemRefactorError):
+            state.check_state_dir(parent, ops.root, ops.git_tops)
+            parent.rmdir()
+        raise
 
 
 def _write_backup(ops: FileOps, path: Path, content: bytes) -> None:
     state.check_state_dir(path, ops.root, ops.git_tops)
     try:
-        with path.open("xb") as stream:
-            stream.write(content)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        fd = os.open(path, flags, 0o600)
+        try:
+            remaining = memoryview(content)
+            while remaining:
+                written = os.write(fd, remaining)
+                if written == 0:
+                    raise OSError(errno.EIO, "write did not make progress")
+                remaining = remaining[written:]
+        finally:
+            os.close(fd)
     except OSError as exc:
         raise state.state_unwritable(path, exc) from exc
+
+
+def _read_backup(path: Path, expected_hash: str, root: Path, git_tops: tuple[Path, ...]) -> bytes:
+    try:
+        state.check_state_dir(path, root, git_tops)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                reason = "not_regular"
+            else:
+                with os.fdopen(fd, "rb", closefd=False) as stream:
+                    content = stream.read()
+                if hash_bytes(content) == expected_hash:
+                    return content
+                reason = "hash_mismatch"
+        finally:
+            os.close(fd)
+    except (OSError, SemRefactorError):
+        reason = "unreadable"
+    raise SemRefactorError(
+        "BACKUP_CORRUPT",
+        "Cannot read or verify the backup",
+        details={"backup": str(path), "reason": reason},
+    )
 
 
 def _request_directory(
@@ -163,24 +248,30 @@ class Transaction:
             "directories_removed": [],
         }
 
-    def run(self) -> ApplyResult:
+    def run(self, gate: InterruptGate) -> ApplyResult:
+        gate.checkpoint()
         edits = {edit.path: edit.new_content.encode("utf-8") for edit in self.plan.edits}
         moved = {move.source for move in self.plan.moves}
         for path in sorted(edits.keys() - moved):
+            gate.checkpoint()
             self.edit(path, edits[path])
             self.result["edited"].append(path)
         self.reserve_request_directory()
         for move in sorted(self.plan.moves, key=lambda item: item.source):
+            gate.checkpoint()
             self.move(move, edits.get(move.source))
             self.result["moved"].append({"from": move.source, "to": move.destination})
         for create in sorted(self.plan.creates, key=lambda item: item.path):
+            gate.checkpoint()
             self.verify_request_directory()
             with self.ops.open_parent(create.path, on_create=self.record_directory) as (fd, leaf):
                 self.create_file(fd, leaf, create.path, create.content.encode("utf-8"), None)
             self.result["created"].append(create.path)
         for path in sorted(self.plan.deletes):
+            gate.checkpoint()
             self.delete(path)
             self.result["deleted"].append(path)
+        gate.checkpoint()
         self.remove_empty_directories(moved | set(self.plan.deletes))
         self.verify_request_directory()
         return self.result
@@ -229,9 +320,13 @@ class Transaction:
             raise _stale(path)
 
     def read_backup(self, path: str) -> bytes:
-        backup = self.backup.files[path].path
-        state.check_state_dir(backup, self.ops.root, self.ops.git_tops)
-        return backup.read_bytes()
+        backup = self.backup.files[path]
+        try:
+            return _read_backup(backup.path, backup.hash, self.ops.root, self.ops.git_tops)
+        except SemRefactorError as exc:
+            if exc.code == "BACKUP_CORRUPT":
+                exc.details["path"] = path
+            raise
 
     def create_file(
         self, parent_fd: int, leaf: str, path: str, content: bytes, mode: int | None
@@ -306,10 +401,64 @@ class Transaction:
                 raise _stale(path) from exc
             yield opened
 
-    def verify_temporary(self, parent_fd: int, leaf: str, fd: int, path: str) -> None:
+    def verify_temporary(
+        self, parent_fd: int, leaf: str, fd: int, path: str, *, journaled: bool = True
+    ) -> None:
         if not self.ops.is_open_file(parent_fd, leaf, fd):
             # The original inode is still held open, but this name is no longer ours.
-            self.journal.pop()
+            if journaled:
+                self.journal.pop()
+            raise outside(path, "changed_during_apply")
+
+    def write_verified_temporary(
+        self,
+        parent_fd: int,
+        temporary: str,
+        fd: int,
+        path: str,
+        content: bytes,
+        mode: int | None,
+        *,
+        written_hash: str,
+        journaled: bool = True,
+    ) -> os.stat_result:
+        self.ops.write_all(fd, content)
+        self.ops.fsync(fd)
+        snapshot = os.fstat(fd)
+        self.verify_temporary(parent_fd, temporary, fd, path, journaled=journaled)
+        relative = Path(path).with_name(temporary).as_posix()
+        try:
+            file = self.ops.read_file(parent_fd, temporary, relative)
+            if file is None or hash_bytes(file[0]) != written_hash:
+                raise outside(path, "changed_during_apply")
+        finally:
+            self.verify_temporary_unchanged(
+                parent_fd, temporary, fd, path, snapshot, journaled=journaled
+            )
+        if mode is not None:
+            self.ops.fchmod(fd, mode)
+        return snapshot
+
+    def verify_temporary_unchanged(
+        self,
+        parent_fd: int,
+        temporary: str,
+        fd: int,
+        path: str,
+        snapshot: os.stat_result,
+        *,
+        journaled: bool = True,
+    ) -> None:
+        self.verify_temporary(parent_fd, temporary, fd, path, journaled=journaled)
+        try:
+            current = self.ops.lstat(parent_fd, temporary)
+        except FileNotFoundError:
+            current = None
+        if current is None or not os.path.samestat(current, snapshot):
+            if journaled:
+                self.journal.pop()
+            raise outside(path, "changed_during_apply")
+        if (current.st_size, current.st_mtime_ns) != (snapshot.st_size, snapshot.st_mtime_ns):
             raise outside(path, "changed_during_apply")
 
     def edit(self, path: str, content: bytes) -> None:
@@ -317,13 +466,20 @@ class Transaction:
             self.source_parent(path) as (parent_fd, leaf),
             self.temporary_file(parent_fd, leaf, path) as (fd, temporary),
         ):
-            self.finish_file(fd, content, self.backup.files[path].mode)
             written_hash = hash_bytes(content)
-            identity = os.fstat(fd)
+            identity = self.write_verified_temporary(
+                parent_fd,
+                temporary,
+                fd,
+                path,
+                content,
+                self.backup.files[path].mode,
+                written_hash=written_hash,
+            )
             self.verify(parent_fd, leaf, path)
             with defer_interrupt():
                 self.ops.recheck_parent(parent_fd, path)
-                self.verify_temporary(parent_fd, temporary, fd, path)
+                self.verify_temporary_unchanged(parent_fd, temporary, fd, path, identity)
                 self.ops.replace(parent_fd, temporary, leaf)
                 self.journal.pop()
                 self.journal.append(
@@ -469,14 +625,25 @@ class Transaction:
 
     def restore_replaced(self, parent_fd: int, leaf: str, entry: JournalEntry) -> None:
         self.require_written_file(parent_fd, leaf, entry)
+        backup = self.backup.files[entry.path]
         content = self.read_backup(entry.path)
         fd, temporary = self.reserve_temporary(parent_fd, leaf, entry.path)
         try:
-            self.finish_file(fd, content, self.backup.files[entry.path].mode)
+            snapshot = self.write_verified_temporary(
+                parent_fd,
+                temporary,
+                fd,
+                entry.path,
+                content,
+                backup.mode,
+                written_hash=backup.hash,
+                journaled=False,
+            )
             self.require_written_file(parent_fd, leaf, entry)
             self.ops.recheck_parent(parent_fd, entry.path)
-            if not self.ops.is_open_file(parent_fd, temporary, fd):
-                raise outside(entry.path, "changed_during_apply")
+            self.verify_temporary_unchanged(
+                parent_fd, temporary, fd, entry.path, snapshot, journaled=False
+            )
             self.ops.replace(parent_fd, temporary, leaf)
         except (Exception, KeyboardInterrupt):
             self.ops.discard_owned_file(parent_fd, temporary, fd)
@@ -543,12 +710,49 @@ class Transaction:
                         os.close(fd)
 
     def rollback(self, exc: BaseException) -> SemRefactorError:
+        details: dict[str, object] = {
+            "cause": {
+                "code": exc.code if isinstance(exc, SemRefactorError) else type(exc).__name__,
+                "message": str(exc),
+            },
+            "backup_dir": str(self.backup.directory),
+        }
+        sources = dict.fromkeys(
+            source for entry in self.journal if (source := entry.backup_source) is not None
+        )
+        corrupt: dict[str, None] = {}
+        for source in sources:
+            try:
+                self.read_backup(source)
+            except (SemRefactorError, OSError):
+                corrupt[source] = None
+        if corrupt:
+            unrestored = [
+                {
+                    "path": entry.path,
+                    "reason": "backup_corrupt"
+                    if entry.backup_source in corrupt
+                    else "rollback_stopped",
+                }
+                for entry in reversed(self.journal)
+            ]
+            return _rollback_backup_error(details, list(corrupt), unrestored)
+
         unrestored: list[dict[str, str]] = []
         recreated_directories: dict[tuple[int, int], tuple[int, int]] = {}
-        for entry in reversed(self.journal):
+        entries = reversed(self.journal)
+        for entry in entries:
             try:
                 self.undo_entry(entry, recreated_directories)
             except (Exception, KeyboardInterrupt) as failure:
+                if isinstance(failure, SemRefactorError) and failure.code == "BACKUP_CORRUPT":
+                    source = entry.backup_source
+                    assert source is not None
+                    unrestored.append({"path": entry.path, "reason": "backup_corrupt"})
+                    unrestored.extend(
+                        {"path": pending.path, "reason": "rollback_stopped"} for pending in entries
+                    )
+                    return _rollback_backup_error(details, [source], unrestored)
                 if isinstance(failure, RollbackRefused):
                     reason = str(failure)
                 elif isinstance(failure, SemRefactorError):
@@ -557,13 +761,6 @@ class Transaction:
                     reason = type(failure).__name__
                 unrestored.append({"path": entry.path, "reason": reason})
 
-        details: dict[str, object] = {
-            "cause": {
-                "code": exc.code if isinstance(exc, SemRefactorError) else type(exc).__name__,
-                "message": str(exc),
-            },
-            "backup_dir": str(self.backup.directory),
-        }
         if unrestored:
             details["unrestored"] = unrestored
             return SemRefactorError(
@@ -619,22 +816,24 @@ def apply_plan(
             root_fd=root_fd,
         )
         ops = file_ops(root_real, git_tops, root_fd)
-        backup = _backup(ops, loaded)
-        request_directory = _request_directory(root_real, loaded.plan, loaded.request_paths)
-        transaction = Transaction(ops, loaded.plan, backup, plan_id, request_directory)
-        applied = False
-        try:
-            result = transaction.run()
-            with defer_interrupt():
-                state.mark_applied(loaded, root=root_real, git_tops=git_tops)
-                applied = True
-        except (Exception, KeyboardInterrupt) as exc:
-            if applied:
-                return transaction.result
-            error = transaction.rollback(exc)
-            if error is exc:
-                raise
-            raise error from exc
-        return result
+        with interrupt_gate() as gate:
+            backup = _backup(ops, loaded, gate)
+            request_directory = _request_directory(root_real, loaded.plan, loaded.request_paths)
+            transaction = Transaction(ops, loaded.plan, backup, plan_id, request_directory)
+            applied = False
+            try:
+                result = transaction.run(gate)
+                gate.checkpoint()
+                with defer_interrupt():
+                    state.mark_applied(loaded, root=root_real, git_tops=git_tops)
+                    applied = True
+            except (Exception, KeyboardInterrupt) as exc:
+                if applied:
+                    return transaction.result
+                error = transaction.rollback(exc)
+                if error is exc:
+                    raise
+                raise error from exc
+            return result
     finally:
         os.close(root_fd)

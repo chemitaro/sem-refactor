@@ -9,6 +9,35 @@ from .errors import SemRefactorError
 from .fileops import PreContent
 from .language import backend_options, detect_language, normalize_args
 
+_GIT_ESCAPES = {
+    0x07: r"\a",
+    0x08: r"\b",
+    0x09: r"\t",
+    0x0A: r"\n",
+    0x0B: r"\v",
+    0x0C: r"\f",
+    0x0D: r"\r",
+    0x22: r"\"",
+    0x5C: r"\\",
+}
+
+
+def git_quote(name: str) -> str:
+    encoded = name.encode("utf-8")
+    if all(0x20 <= byte < 0x7F and byte not in _GIT_ESCAPES for byte in encoded):
+        return name
+
+    parts = ['"']
+    for byte in encoded:
+        if byte in _GIT_ESCAPES:
+            parts.append(_GIT_ESCAPES[byte])
+        elif 0x20 <= byte < 0x7F:
+            parts.append(chr(byte))
+        else:
+            parts.append(f"\\{byte:03o}")
+    parts.append('"')
+    return "".join(parts)
+
 
 def _lines(text: str) -> list[str]:
     *lines, last = text.split("\n")
@@ -16,6 +45,11 @@ def _lines(text: str) -> list[str]:
     if last:
         terminated.append(last)
     return terminated
+
+
+def _patch_header(marker: str, name: str) -> str:
+    delimiter = "\t" if " " in name else ""
+    return f"{marker} {name}{delimiter}\n"
 
 
 def _patch(
@@ -27,13 +61,14 @@ def _patch(
     added: bool = False,
     deleted: bool = False,
 ) -> Iterator[str]:
-    source = "/dev/null" if added else f"a/{before}"
-    destination = "/dev/null" if deleted else f"b/{after}"
-    yield f"--- {source}\n+++ {destination}\n"
+    source = git_quote(f"a/{before}")
+    destination = git_quote(f"b/{after}")
+    yield _patch_header("---", "/dev/null" if added else source)
+    yield _patch_header("+++", "/dev/null" if deleted else destination)
     try:
         old = previous.decode("utf-8")
     except UnicodeDecodeError:
-        yield f"Binary files a/{before} and b/{after} differ\n"
+        yield f"Binary files {source} and {destination} differ\n"
         return
 
     diff = unified_diff(_lines(old), _lines(updated), n=3, lineterm="")
@@ -46,26 +81,32 @@ def _patch(
                 yield "\\ No newline at end of file\n"
 
 
+def _diff_header(before: str, after: str) -> str:
+    return f"diff --git {git_quote(f'a/{before}')} {git_quote(f'b/{after}')}\n"
+
+
 def render_diff(plan: ChangePlan, contents: Mapping[str, PreContent]) -> bytes:
     def sections() -> Iterator[str]:
         edits = {edit.path: edit.new_content for edit in plan.edits}
         moving = {move.source for move in plan.moves}
         for path in sorted(edits.keys() - moving):
-            yield f"diff --git a/{path} b/{path}\n"
+            yield _diff_header(path, path)
             yield from _patch(path, path, contents[path].data, edits[path])
         for move in sorted(plan.moves, key=lambda item: item.source):
             before, after = move.source, move.destination
-            yield f"diff --git a/{before} b/{after}\nrename from {before}\nrename to {after}\n"
+            yield _diff_header(before, after)
+            yield f"rename from {git_quote(before)}\nrename to {git_quote(after)}\n"
             updated = edits.get(before)
             if updated is not None and updated.encode("utf-8") != contents[before].data:
                 yield from _patch(before, after, contents[before].data, updated)
         for create in sorted(plan.creates, key=lambda item: item.path):
             path = create.path
-            yield f"diff --git a/{path} b/{path}\nnew file mode 100644\n"
+            yield _diff_header(path, path)
+            yield "new file mode 100644\n"
             yield from _patch(path, path, b"", create.content, added=True)
         for path in sorted(plan.deletes):
             previous = contents[path]
-            yield f"diff --git a/{path} b/{path}\n"
+            yield _diff_header(path, path)
             yield f"deleted file mode 100{previous.mode & 0o777:03o}\n"
             yield from _patch(path, path, previous.data, "", deleted=True)
 

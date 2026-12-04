@@ -7,6 +7,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from types import FrameType
 
 from .boundary import checked_parent, outside, symlink_source
 from .errors import SemRefactorError
@@ -19,6 +20,41 @@ DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 class PreContent:
     data: bytes
     mode: int
+
+
+@dataclass
+class InterruptGate:
+    pending: bool = False
+
+    def checkpoint(self) -> None:
+        if self.pending:
+            self.pending = False
+            raise KeyboardInterrupt
+
+
+@contextmanager
+def interrupt_gate() -> Generator[InterruptGate, None, None]:
+    gate = InterruptGate()
+    previous_handler = signal.getsignal(signal.SIGINT)
+    if previous_handler is None or previous_handler == signal.SIG_IGN:
+        yield gate
+        return
+
+    def remember(_signum: int, _frame: FrameType | None) -> None:
+        gate.pending = True
+
+    try:
+        signal.signal(signal.SIGINT, remember)
+    except ValueError:
+        # A worker thread cannot install handlers.
+        yield gate
+        return
+
+    try:
+        yield gate
+    finally:
+        signal.signal(signal.SIGINT, previous_handler)
+        gate.pending = False
 
 
 @contextmanager

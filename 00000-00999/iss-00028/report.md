@@ -33,4 +33,8 @@ ID: "iss-00028"
   - 開始時 pytest 759 passed・128 skipped（TypeScript の依存なし）。実装担当が `pnpm install --frozen-lockfile` で TypeScript のテストの依存を入れた後、S-01 900 passed・1 skipped、S-02 906 passed・1 skipped（skip は既定で無効の e2e）。ほかの test_commands はすべて成功。
   - 判断：計画に関わらない NUL のファイルの確認には、影に写るが Rope が無視するディレクトリの `.py` を使った（通常のディレクトリの `.py` は参照名がなくても Rope が解析するため）。
 - タスク担当の確認（8f79f10、macOS）：CPython 3.11.3 で、NUL の再現の4つの入力（rename-symbol の args.file と別のファイル、move-file、move-symbol）がすべて `UNSUPPORTED_SYNTAX`（修正前は rename-symbol の args.file と move-symbol が `ENGINE_ERROR`）。3.14 でも同じ。BOM の再現（1行目が import の BOM 付き利用側）で rename-symbol、move-file、move-symbol のプレビューが成功し、rename-symbol の `LEFTOVER_REFERENCE` が出なくなった（修正前は move-file・move-symbol が `UNSUPPORTED_TARGET`）。
+- 最終品質ゲート（キャンペーン `iss-00028-fqg1`、standard、second_opinion none）：attempt 1 で合格（2026-12-04）。合格したコミット 8f79f10ccb221be8ff31176ec7e41abf41f4b41e。
+  - 主レビュー（quality-gate-reviewer、Opus 5.5 / medium、5観点）：pass、P0〜P3 0、coverage complete（`attempts/01/review.check.json` exit 0）。
+  - テストの列：6コマンドすべて終了コード0（pytest 906 passed、1 skipped。`attempts/01/tests/manifest.check.json` exit 0）。
+  - closure は worktree の `.workbench/final-quality-gate/iss-00028-fqg1/closure.md`。記録だけのコミットなし。
 

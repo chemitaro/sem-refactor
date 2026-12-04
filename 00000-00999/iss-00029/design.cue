@@ -46,6 +46,7 @@ design: {
 			  2. 移動の後の内容を、`updateOpen` の `openFiles`（`file`、`fileContent`、`projectRootPath: root`）で tsserver の記憶にだけ与える。対象にも一時の場所にも書かない（F-03）。
 			  3. 後: 同じファイルに同じ要求を送り、診断を集める。
 			- 判定: ファイルごとに、後の診断から前の診断を、`(code, text)` の組の多重集合の差で引く（位置は編集でずれうるので比べない）。差に `category` が `error` のものがあれば「壊れる」。
+			  ただし、移動先が新しいファイル（計画の `creates`）のときは、モジュールが見つからない診断（TS2307、TS2792）を差から除く。まだないディレクトリの下の新しいファイルは、`updateOpen` で内容を与えても tsserver のディレクトリの探索が見つけず、apply の後には解決する import に TS2307 が出るため（実装担当の実測、2026-12-04、TS 5.5.4・5.9.3・6.0.3 の symbol の fixture の `Circle` → `src/models/circle.ts`）。barrel の破損は、barrel のモジュールそのものは見つかるので、名前の誤り（TS2305、TS2614、TS2724、TS2339 など）として出て、この除外に当たらない。
 			- 確かめられない: この部品の中の `BackendError` のうち、`ENGINE_ERROR` と `UNSUPPORTED_ENGINE`（要求の拒否、知らない命令、不正な応答、tsserver の終わり、`no_response`）は、その文脈の残る参照のファイルすべてを「確かめられない」にして返す。ほかの誤りはそのまま投げる。
 			- 後片付け: `finally` で `session.stop()` する（応答の前に tsserver を残さない。今の `runInContexts` と同じ）。
 			- この検証の session では `verifyIsolation` をしない。`updateOpen` は推論のプロジェクトやほかの構成済みのプロジェクトを読み込みうるが、この session からは診断の比較だけを使い、計画の編集は取らないため。プラグインは今の `assertConfigsWithoutPlugins`（発見したすべての設定）で事前に止めている。

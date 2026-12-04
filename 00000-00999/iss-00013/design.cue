@@ -135,11 +135,12 @@ design: {
 			  tsserver を起動しないことは、iss-00011 の pid を書く包みの tsserver で確かめる。
 			- 偽のエンジン `engines/contexts.js` の拡張: `synchronizeProjectList` に、環境変数（テストが与える）に応じて、文脈のプロジェクトだけ、または余分なプロジェクトを含む一覧を返す。`projectInfo` の `needFileNameList` に、`openExternalProject` の設定に応じたファイルの一覧を返す。
 			  `navtree`・`rename`・`selectionRange`・`getApplicableRefactors`・`getEditsForRefactor` に、直前の `openExternalProject` の設定の名前で決まる、同じファイル（または同じ新しいファイル）への違う結果を返す。
+			  環境変数に応じて、`getEditsForRefactor` が既存のファイルの編集に `isNewFile: true` を付ける応答と、移動元の編集を含まない応答も返す（T-10 の `unexpected_new_file` と `incomplete_move`）。
 			  統合核から、rename-symbol と move-symbol の食い違いが `PLAN_CONFLICT`（`details.conflicts[].backend.reason == "context_mismatch"`）で `plans/` が増えないこと（F-03）、余分なプロジェクトで `ENGINE_ERROR`（`context_mixed`）になることを確かめる。
 			- vitest: `mergeContextEdits` の `newFiles`（同じ内容の統合で `creates` が1つ、違う内容で `conflicts`、空の全文は編集なし、`newFiles` にないないファイルは `UNSUPPORTED_TARGET`）、`contextContains` と分離の確かめの判定（純粋な部分）、
 			  move-symbol の要求の検証と範囲の選び方（`selectionRange` の連鎖と `navtree` を与える純粋な関数）、版の比べ方。
 			  実際の tsserver（devDependencies の typescript 6.0.3）で、`runInContexts` の `compute` が `open` を送ると `ENGINE_ERROR`（`context_mixed`）になること（R-05）。
-			- 回帰: iss-00011 の rename-symbol のテストと iss-00012 の move-file のテストが通る（R-02 の受け入れの3つ目の改め以外の期待を変えない）。`test_move_symbol_is_not_implemented` は消し、move-symbol が `not_implemented` を返さないことを確かめるテストに置き換える。
+			- 回帰: iss-00011 の rename-symbol のテストと iss-00012 の move-file のテストが通る（R-02 の受け入れの3つ目に挙げた3つの改め以外の期待を変えない。`missing` は `file_not_in_context` で、設定のない場合の `no_tsconfig` を足す。`linked_standard` は成功し、プラグインの印がないことを確かめる）。`test_move_symbol_is_not_implemented` は消し、move-symbol が `not_implemented` を返さないことを確かめるテストに置き換える。
 			"""
 		satisfies: ["R-01", "R-02", "R-03", "R-04", "R-05", "F-01", "F-02", "F-03", "F-04", "F-05", "F-06", "F-07", "F-08"]
 	}
@@ -157,7 +158,8 @@ design: {
 
 compatibility: """
 	統合核との契約は変えない。rename-symbol の振る舞いは、探索した設定がすべて文脈になること（別の tsconfig の参照も改名し、指定がないときの `TSCONFIG_NOT_SEARCHED` が出ない、食い違いで `PLAN_CONFLICT`）と、
-	どの文脈も宣言のファイルを含まないときの誤り（iss-00011 の `ENGINE_ERROR` の `unexpected_project` から `UNSUPPORTED_TARGET` の `file_not_in_context` へ）が変わる。改名の結果のソースは変わらない。
+	どの文脈も宣言のファイルを含まないときの誤り（iss-00011 の `ENGINE_ERROR` の `unexpected_project`、または `tsconfig.json` がなく別の設定だけがあるときの `no_tsconfig` から、`UNSUPPORTED_TARGET` の `file_not_in_context` へ）と、
+	シンボリックリンクの標準の名前の設定（iss-00011 の `defaultConfigFor` は拾い、探索は拾わない）が文脈にもプラグインの判定にも入らなくなること（open しないので tsserver も読み込まず、プラグインは動かない）が変わる。改名の結果のソースは変わらない。
 	move-file は、文脈の分離の確かめが加わるだけ（open しないので結果は変わらない）。
 	"""
 

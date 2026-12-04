@@ -80,7 +80,7 @@ requirements: {
 		acceptance: [
 			"`tsconfig.json`（`src` だけ）と `tsconfig.test.json`（`src` と `test`）を持つ fixture で、`src` のシンボルの改名が `test/` のファイルの参照も書き換え、統合核から通したプレビュー→`apply` の後のソースが期待と一致し、`tsc --noEmit -p tsconfig.test.json` が通る（TS 5.1.6・5.9.3・6.0.3）",
 			"`--tsconfig tsconfig.json` だけを指定すると `test/` は書き換わらず、`TSCONFIG_NOT_SEARCHED` の警告に `tsconfig.test.json` が出る",
-			"iss-00011 の rename-symbol の fixture のテスト（関数、クラス、メソッド、アクセサー、別名の再エクスポート、文字列・コメントを書き換えない、同名の別クラス、NAME_CONFLICT など）が、期待のソースを変えずに通る（`TSCONFIG_NOT_SEARCHED` の警告を確かめる部分は、探索した設定がすべて文脈になったので、警告が出ないことに改める）",
+			"iss-00011 の rename-symbol の fixture のテスト（関数、クラス、メソッド、アクセサー、別名の再エクスポート、文字列・コメントを書き換えない、同名の別クラス、NAME_CONFLICT など）が、期待のソースを変えずに通る（改める期待は次の3つだけ: `TSCONFIG_NOT_SEARCHED` の警告を確かめる部分は、探索した設定がすべて文脈になったので警告が出ないことに改める。事前の停止の `missing`（`tsconfig.json` を消す）は、残る `tsconfig.test.json` が文脈になり宣言のファイルを含まないので `file_not_in_context` に改め、設定が1つもない場合の `no_tsconfig` を別の場合として足す。事前の停止の `linked_standard`（シンボリックリンクの `src/tsconfig.json` がプラグインを宣言する）は、リンクの設定は探索で文脈にならず、ファイルを open しないので tsserver もそれを読み込まないため、改名が成功し、プラグインの印が作られないことに改める）",
 		]
 	}
 	"R-03": {

@@ -288,18 +288,31 @@ def run_backend(
         }
         deadline = time.monotonic() + timeout
         request["started_at_ns"] = time.time_ns()
+        process: subprocess.Popen[bytes] | None = None
         try:
-            process = subprocess.Popen(
-                command,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                cwd=work_dir,
-                start_new_session=True,
-            )
-        except OSError as exc:
-            raise _start_error(language, "exec_failed", errno=exc.errno) from exc
-        output = _exchange(process, request, deadline)
+            try:
+                process = subprocess.Popen(
+                    command,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    cwd=work_dir,
+                    start_new_session=True,
+                )
+            except OSError as exc:
+                raise _start_error(language, "exec_failed", errno=exc.errno) from exc
+            output = _exchange(process, request, deadline)
+        except BaseException:
+            if process is not None:
+                # _exchange may have been interrupted before its own cleanup.
+                if process.returncode is None:
+                    _kill_group(process)
+                for stream in (process.stdin, process.stdout, process.stderr):
+                    if stream is not None:
+                        with suppress(OSError):
+                            stream.close()
+                process.wait()
+            raise
         diagnostics = _backend_details(language, output.stderr_tail, output.returncode)
         if output.returncode is None:
             raise SemRefactorError(

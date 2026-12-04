@@ -264,6 +264,17 @@ def save_plan(
     preview: bool = False,
 ) -> SavedPlan:
     root_real = resolve_root(root)
+    root_text = str(root_real)
+    request_fields = request
+    if (
+        isinstance(request_fields, Mapping)
+        and cast(Mapping[object, object], request_fields).get("root", root_text) != root_text
+    ):
+        raise SemRefactorError(
+            "BACKEND_RACE",
+            "The target root changed while the plan was computed",
+            hint="Files changed while the plan was computed; run the command again.",
+        )
     git_tops = git_worktree_tops(root_real)
     state_dir = resolve_state_dir(env)
     plans = state_dir / "plans"
@@ -298,7 +309,7 @@ def save_plan(
         **_plan_fields(parsed),
         "schema": SCHEMA,
         "created_at": _as_iso(timestamp),
-        "root": str(root_real),
+        "root": root_text,
         "language": language,
         "operation": operation,
         "request": request_data,
@@ -328,14 +339,15 @@ def save_plan(
             _write_state_file(diff_path, patch, root_real, git_tops)
             summary["diff_path"] = str(diff_path)
         _write_state_file(path, _encode({**data, "plan_id": plan_id}), root_real, git_tops)
+        return SavedPlan(plan_id, path, summary)
     except BaseException:
         with suppress(OSError, SemRefactorError):
             check_state_dir(directory, root_real, git_tops)
+            path.unlink(missing_ok=True)
             if patch is not None:
                 diff_path.unlink(missing_ok=True)
             directory.rmdir()
         raise
-    return SavedPlan(plan_id, path, summary)
 
 
 def _check_timestamp(value: object, field: str) -> None:

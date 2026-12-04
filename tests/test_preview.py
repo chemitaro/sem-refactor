@@ -314,8 +314,43 @@ def test_preview_rejects_unsafe_plans_without_saving(
     assert snapshot(root) == before
 
 
-def test_failed_save_leaves_no_published_diff(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_preview_rejects_request_root_mismatch_after_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    parent = tmp_path / "original"
+    root = parent / "target"
+    replacement = tmp_path / "replacement"
+    for directory in (root, replacement / "target"):
+        directory.mkdir(parents=True)
+        (directory / "a.py").write_text("original\n", encoding="utf-8")
+    observation = install_fake(tmp_path, monkeypatch, payload())
+    run_backend = backend.run_backend
+
+    def replace_parent_after_backend(**kwargs: Any) -> backend.BackendReply:
+        reply = run_backend(**kwargs)
+        parent.rename(tmp_path / "moved")
+        parent.symlink_to(replacement, target_is_directory=True)
+        return reply
+
+    monkeypatch.setattr(backend, "run_backend", replace_parent_after_backend)
+    status, envelope = invoke(
+        capsys, "move-file", "--root", str(root), "--from", "a.py", "--to", "b.py"
+    )
+
+    assert observation.exists()
+    assert status == 4
+    assert envelope["error"]["code"] == "BACKEND_RACE"
+    assert envelope["error"]["details"]["backend"] == {
+        "language": "python",
+        "stderr_tail": "backend diagnostics",
+        "returncode": 0,
+    }
+    assert not (tmp_path / "state" / "plans").exists()
+
+
+@pytest.mark.parametrize("interrupt_after_publish", [False, True])
+def test_failed_save_leaves_no_published_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interrupt_after_publish: bool
 ) -> None:
     root = tmp_path / "target"
     root.mkdir()
@@ -324,11 +359,14 @@ def test_failed_save_leaves_no_published_diff(
     def reject_plan_publish(source: Path, destination: Path) -> None:
         if destination.name == "plan.json":
             assert destination.with_name("diff.patch").exists()
+            if interrupt_after_publish:
+                replace(source, destination)
+                raise KeyboardInterrupt
             raise OSError(errno.EIO, "injected write error")
         replace(source, destination)
 
     monkeypatch.setattr(os, "replace", reject_plan_publish)
-    with pytest.raises(SemRefactorError) as error:
+    with pytest.raises(KeyboardInterrupt if interrupt_after_publish else SemRefactorError) as error:
         state.save_plan(
             root=root,
             plan=payload(),
@@ -337,6 +375,8 @@ def test_failed_save_leaves_no_published_diff(
             request={"operation": "rename-symbol", "args": {}},
             preview=True,
         )
-    assert error.value.code == "STATE_DIR_UNWRITABLE"
+    if not interrupt_after_publish:
+        assert isinstance(error.value, SemRefactorError)
+        assert error.value.code == "STATE_DIR_UNWRITABLE"
     assert list((tmp_path / "state" / "plans").iterdir()) == []
     assert list(root.iterdir()) == []

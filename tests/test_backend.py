@@ -2,9 +2,12 @@ import json
 import os
 import selectors
 import signal
+import subprocess
 import time
+from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
+from typing import Never
 
 import pytest
 from fake_backend import command_for
@@ -365,6 +368,74 @@ def test_backend_error_code_mapping(
         assert error.value.message == "problem"
         assert error.value.details["extra"] == 1
         assert error.value.hint
+
+
+def test_keyboard_interrupt_before_exchange_reaps_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = (tmp_path / "target").resolve()
+    root.mkdir()
+    child_pid = tmp_path / "child.pid"
+    heartbeat = tmp_path / "heartbeat"
+    command = command_for(
+        tmp_path / "fake",
+        response={"protocol": PROTOCOL, "ok": True, "checks": []},
+        child={"pid": str(child_pid), "heartbeat": str(heartbeat), "detached": False},
+        sleep=30,
+    )
+    monkeypatch.setitem(backend.LAUNCHERS, "python", lambda: command)
+    process: subprocess.Popen[bytes] | None = None
+
+    def interrupt(
+        started: subprocess.Popen[bytes], request: Mapping[str, object], deadline: float
+    ) -> Never:
+        nonlocal process
+        process = started
+        assert started.stdin is not None
+        started.stdin.write(json.dumps(dict(request)).encode())
+        started.stdin.close()
+        while not heartbeat.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert heartbeat.exists()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(backend, "_exchange", interrupt)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            backend.run_backend(
+                language="python",
+                operation="doctor",
+                root_real=root,
+                git_tops=(),
+                args={},
+                options={},
+                state_dir=tmp_path / "state",
+                timeout=5,
+            )
+        assert process is not None
+        assert process.returncode == -signal.SIGKILL
+        with pytest.raises(ChildProcessError):
+            os.waitpid(process.pid, os.WNOHANG)
+        assert all(
+            stream is not None and stream.closed
+            for stream in (process.stdin, process.stdout, process.stderr)
+        )
+        before = heartbeat.stat().st_size
+        time.sleep(0.2)
+        assert heartbeat.stat().st_size == before
+        assert list((tmp_path / "state" / "tmp").iterdir()) == []
+    finally:
+        if process is not None:
+            if process.returncode is None:
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+            for stream in (process.stdin, process.stdout, process.stderr):
+                if stream is not None:
+                    stream.close()
+            process.wait()
+        if child_pid.exists():
+            with suppress(ProcessLookupError):
+                os.kill(int(child_pid.read_text(encoding="utf-8")), signal.SIGKILL)
 
 
 def test_keyboard_interrupt_reports_internal_error_and_reaps_backend(

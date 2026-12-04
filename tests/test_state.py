@@ -97,6 +97,22 @@ def test_rejects_different_or_missing_source_bytes(tmp_path: Path) -> None:
     assert not Path(os.environ["SEM_REFACTOR_STATE_DIR"]).exists()
 
 
+def test_save_rejects_request_root_mismatch(tmp_path: Path) -> None:
+    root = tmp_path / "target"
+    root.mkdir()
+    request: dict[str, object] = {
+        "operation": "rename-symbol",
+        "args": {},
+        "root": str(tmp_path / "previous"),
+    }
+
+    with pytest.raises(SemRefactorError) as error:
+        save(root, payload(), request=request)
+
+    assert error.value.code == "BACKEND_RACE"
+    assert not (tmp_path / "state").exists()
+
+
 def test_load_and_mark_applied(tmp_path: Path) -> None:
     root = tmp_path / "root"
     root.mkdir()

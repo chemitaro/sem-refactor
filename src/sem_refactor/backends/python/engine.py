@@ -4,11 +4,50 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from rope.base.change import Change, ChangeSet, CreateFile, MoveResource, RemoveResource
+from rope.base.change import (
+    Change,
+    ChangeContents,
+    ChangeSet,
+    CreateFile,
+    MoveResource,
+    RemoveResource,
+)
+from rope.base.exceptions import ModuleSyntaxError
 from rope.base.project import Project
+from rope.refactor.occurrences import Occurrence
+from rope.refactor.rename import Rename
 
 from .environment import Environment
-from .workspace import ResourceEvent
+from .protocol import BackendError
+from .symbols import SymbolLocation
+from .workspace import OperationResult, ResourceEvent, Warning
+
+
+def _resource_path(path: str) -> PurePosixPath:
+    relative = PurePosixPath(path)
+    if relative.is_absolute() or ".." in relative.parts or not relative.name:
+        raise ValueError(f"Invalid shadow resource: {path!r}")
+    return relative
+
+
+@dataclass(frozen=True)
+class ShadowChanges:
+    _project: Project
+    _changes: ChangeSet
+
+    def edit(self, path: str, content: str) -> None:
+        resource = self._project.get_file(_resource_path(path).as_posix())
+        self._changes.add_change(ChangeContents(resource, content))
+
+    def move(self, path: str, destination: str) -> None:
+        resource = self._project.get_resource(_resource_path(path).as_posix())
+        self._changes.add_change(
+            MoveResource(resource, _resource_path(destination).as_posix(), exact=True)
+        )
+
+    def remove(self, path: str) -> None:
+        resource = self._project.get_resource(_resource_path(path).as_posix())
+        self._changes.add_change(RemoveResource(resource))
 
 
 @dataclass(frozen=True)
@@ -17,27 +56,62 @@ class ProjectSession:
     _root: Path
 
     def read_source(self, path: str) -> str:
-        content: str = self._project.get_file(path).read()
+        content: str = self._project.get_file(_resource_path(path).as_posix()).read()
         return content
 
     def create_file(self, path: str) -> tuple[ResourceEvent, ...]:
-        relative = PurePosixPath(path)
-        if relative.is_absolute() or ".." in relative.parts or not relative.name:
-            raise ValueError(f"Invalid shadow resource: {path!r}")
+        relative = _resource_path(path)
         parent = relative.parent.as_posix()
         folder = self._project.get_folder("" if parent == "." else parent)
         changes = ChangeSet(f"Create {path}")
         changes.add_change(CreateFile(folder, relative.name))
-        return self._apply(changes)
+        return self.apply_changes(ShadowChanges(self._project, changes))
 
-    def _apply(self, changes: ChangeSet) -> tuple[ResourceEvent, ...]:
+    def changes(self) -> ShadowChanges:
+        return ShadowChanges(self._project, ChangeSet("Update shadow files"))
+
+    def rename(self, path: str, location: SymbolLocation, new_name: str) -> OperationResult:
+        resource = self._project.get_file(_resource_path(path).as_posix())
+        source: str = resource.read()
+        warnings: dict[tuple[str, int], Warning] = {}
+        sources: dict[str, str] = {path: source}
+
+        def unsure(occurrence: Occurrence) -> bool:
+            file: str = occurrence.resource.path
+            offset: int = occurrence.offset
+            key = (file, offset)
+            if key not in warnings:
+                if file not in sources:
+                    sources[file] = self.read_source(file)
+                warnings[key] = {
+                    "code": "UNSURE_REFERENCE",
+                    "message": "Rope could not confirm this reference and left it unchanged",
+                    "path": file,
+                    "line": sources[file].count("\n", 0, offset) + 1,
+                }
+            return False
+
+        rename = Rename(self._project, resource, location.offset(source))
+        changes = rename.get_changes(new_name, unsure=unsure)
+        # Rope also proposes a module move when the selected binding holds a module.
+        # Symbol rename changes that binding and its references, keeping the module in place.
+        changes.changes = [
+            change for change in changes.changes if not isinstance(change, MoveResource)
+        ]
+        events = self.apply_changes(ShadowChanges(self._project, changes))
+        return OperationResult(events, tuple(warnings[key] for key in sorted(warnings)))
+
+    def apply_changes(self, changes: ShadowChanges) -> tuple[ResourceEvent, ...]:
+        if changes._project is not self._project:  # pyright: ignore[reportPrivateUsage]
+            raise ValueError("Changes belong to a different shadow project")
         files = {
             path.relative_to(self._root).as_posix()
             for path in self._root.rglob("*")
             if path.is_file()
         }
-        events = tuple(_resource_events(changes, files))
-        self._project.do(changes)
+        change_set = changes._changes  # pyright: ignore[reportPrivateUsage]
+        events = tuple(_resource_events(change_set, files))
+        self._project.do(change_set)
         return events
 
 
@@ -73,11 +147,26 @@ def _resource_events(change: Change, files: set[str]) -> Iterator[ResourceEvent]
 
 @contextmanager
 def open_project(shadow: Path, environment: Environment) -> Generator[ProjectSession]:
-    for folder in environment.source_folders:
-        (shadow / folder).mkdir(parents=True, exist_ok=True)
-    project = Project(
+    try:
+        for folder in environment.source_folders:
+            (shadow / folder).mkdir(parents=True, exist_ok=True)
+        project = _project(shadow, environment)
+        try:
+            yield ProjectSession(project, shadow)
+        finally:
+            project.close()
+    except ModuleSyntaxError as error:
+        details: dict[str, object] = {"path": error.filename}
+        if isinstance(error.lineno, int):
+            details["line"] = error.lineno
+        raise BackendError("UNSUPPORTED_SYNTAX", str(error), details) from error
+
+
+def _project(shadow: Path, environment: Environment) -> Project:
+    return Project(
         str(shadow),
         ropefolder=None,  # pyright: ignore[reportArgumentType] documented by Rope
+        python_files=["*.py", "*.pyi"],
         source_folders=["" if path == "." else path for path in environment.source_folders],
         python_path=[str(path) for path in environment.site_packages],
         ignored_resources=[
@@ -97,7 +186,3 @@ def open_project(shadow: Path, environment: Environment) -> Generator[ProjectSes
         validate_objectdb=False,
         save_history=False,
     )
-    try:
-        yield ProjectSession(project, shadow)
-    finally:
-        project.close()

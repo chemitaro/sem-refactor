@@ -138,16 +138,9 @@ def _execute(request: Request) -> dict[str, object]:
 
         return {"checks": checks(request.root, request.options)}
 
-    from .environment import resolve_environment
+    from .operations import rename_symbol
 
-    resolve_environment(request.root, request.options)
-    raise BackendError(
-        "INVALID_REQUEST",
-        "Operation is not implemented",
-        {
-            "reason": "operation_not_implemented",
-        },
-    )
+    return {"plan": rename_symbol(request, Path.cwd())}
 
 
 def _run() -> dict[str, object]:

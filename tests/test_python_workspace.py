@@ -207,3 +207,55 @@ def test_real_rope_project_applies_creation_in_shadow(roots: tuple[Path, Path]) 
     assert result.changes["creates"] == [{"path": "src/new.py", "content": ""}]
     assert not list((root / "src").iterdir())
     assert list(cwd.iterdir()) == []
+
+
+def test_real_rope_applies_nested_resource_changes(roots: tuple[Path, Path]) -> None:
+    from sem_refactor.backends.python.engine import open_project
+
+    root, cwd = roots
+    original = {
+        "old.py": b"old = 1\r\n",
+        "package/__init__.py": b"",
+        "package/nested/value.pyi": b"old: int\n",
+        "obsolete/__init__.py": b"",
+        "obsolete/nested/unused.py": b"unused = 1\n",
+    }
+    for path, content in original.items():
+        file = root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(content)
+
+    def operate(shadow: Path, env: Environment) -> workspace.OperationResult:
+        with open_project(shadow, env) as project:
+            changes = project.changes()
+            changes.edit("old.py", "new = 1\n")
+            changes.move("old.py", "renamed.py")
+            changes.move("package", "reordered")
+            changes.remove("obsolete")
+            events = project.apply_changes(changes)
+        assert events == (
+            workspace.ResourceEvent("move", "old.py", "renamed.py"),
+            workspace.ResourceEvent("move", "package/__init__.py", "reordered/__init__.py"),
+            workspace.ResourceEvent(
+                "move", "package/nested/value.pyi", "reordered/nested/value.pyi"
+            ),
+            workspace.ResourceEvent("remove", "obsolete/__init__.py"),
+            workspace.ResourceEvent("remove", "obsolete/nested/unused.py"),
+        )
+        return workspace.OperationResult(events=events)
+
+    result = workspace.build_plan(
+        root, cwd, time.time_ns(), Environment((".",), (), "1.16"), operate
+    )
+    plan = parse_change_plan(result.changes | {"warnings": [], "conflicts": []})
+    check_sources(root, plan)
+    check_destinations(root, plan)
+    assert [(edit.path, edit.new_content) for edit in plan.edits] == [("old.py", "new = 1\r\n")]
+    assert [(move.source, move.destination) for move in plan.moves] == [
+        ("old.py", "renamed.py"),
+        ("package/__init__.py", "reordered/__init__.py"),
+        ("package/nested/value.pyi", "reordered/nested/value.pyi"),
+    ]
+    assert plan.deletes == ("obsolete/__init__.py", "obsolete/nested/unused.py")
+    assert {path: (root / path).read_bytes() for path in original} == original
+    assert list(cwd.iterdir()) == []

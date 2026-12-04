@@ -1,8 +1,10 @@
 import ast
+import importlib.metadata
 import importlib.util
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -143,6 +145,129 @@ raise SystemExit(1)
     assert error["code"] == "UNSUPPORTED_ENGINE"
     assert error["details"] == {"rope": None}
     assert b"Traceback" not in reply.stderr
+
+
+def rename_request(
+    target: Path, *, file: str = "a.py", symbol: str = "old", new_name: str = "new"
+) -> dict[str, object]:
+    return request_for(target, "rename-symbol") | {
+        "args": {"file": file, "symbol": symbol, "new_name": new_name},
+        "started_at_ns": time.time_ns(),
+    }
+
+
+def test_rename_plan_preserves_crlf_and_reports_old_name(target: Path) -> None:
+    src = target / "src"
+    src.mkdir()
+    original = b"# comment\r\nold = 1\r\nprint(old)\r\n"
+    (src / "a.py").write_bytes(original)
+    reply = run_python_backend(target.parent, rename_request(target, file="src/a.py"))
+    assert reply.returncode == 0, reply.stdout
+    plan = json.loads(reply.stdout)["plan"]
+    assert plan["edits"] == [
+        {"path": "src/a.py", "new_content": "# comment\r\nnew = 1\r\nprint(new)\r\n"}
+    ]
+    assert plan["leftover_patterns"] == ["a.old"]
+    assert plan["engine"] == {"name": "rope", "version": importlib.metadata.version("rope")}
+    assert (src / "a.py").read_bytes() == original
+
+
+def test_rename_supports_stub_definitions(target: Path) -> None:
+    (target / "a.pyi").write_text("def old() -> int: ...\n")
+    reply = run_python_backend(target.parent, rename_request(target, file="a.pyi"))
+    assert reply.returncode == 0, reply.stdout
+    assert json.loads(reply.stdout)["plan"]["edits"] == [
+        {"path": "a.pyi", "new_content": "def new() -> int: ...\n"}
+    ]
+
+
+def test_rename_module_valued_binding_does_not_move_the_module(target: Path) -> None:
+    (target / "a.py").write_text("import library\nold = library\nprint(old.constant)\n")
+    (target / "library.py").write_text("constant = 42\n")
+    (target / "caller.py").write_text("from a import old\nimport library\nprint(old, library)\n")
+    reply = run_python_backend(target.parent, rename_request(target))
+    assert reply.returncode == 0, reply.stdout
+    plan = json.loads(reply.stdout)["plan"]
+    assert plan["edits"] == [
+        {"path": "a.py", "new_content": "import library\nnew = library\nprint(new.constant)\n"},
+        {
+            "path": "caller.py",
+            "new_content": "from a import new\nimport library\nprint(new, library)\n",
+        },
+    ]
+    assert plan["moves"] == []
+
+
+def test_rope_refactoring_error_has_no_plan(target: Path) -> None:
+    # AST records an augmented assignment, which Rope cannot bind on its own.
+    (target / "a.py").write_text("old += 1\n")
+    reply = run_python_backend(target.parent, rename_request(target))
+    assert reply.returncode == 1
+    response = json.loads(reply.stdout)
+    assert response["error"]["code"] == "ENGINE_ERROR"
+    assert response["error"]["details"]["exception"] == "RefactoringError"
+    assert response["error"]["details"]["message"]
+    assert b"Traceback" in reply.stderr
+    assert "plan" not in response
+
+
+@pytest.mark.parametrize(
+    ("setup", "file", "code", "details"),
+    [
+        ("missing", "a.py", "INVALID_REQUEST", {"reason": "file_not_found"}),
+        ("non_python", "a.txt", "UNSUPPORTED_TARGET", {}),
+        ("symlink", "a.py", "UNSUPPORTED_TARGET", {}),
+        ("ignored", "a.py", "UNSUPPORTED_TARGET", {"reason": "not_in_listing"}),
+        ("syntax", "a.py", "UNSUPPORTED_SYNTAX", {"path": "a.py", "line": 1}),
+        ("imported_syntax", "a.py", "UNSUPPORTED_SYNTAX", {"path": "broken.py"}),
+    ],
+)
+def test_rename_errors_have_no_plan(
+    target: Path, setup: str, file: str, code: str, details: dict[str, object]
+) -> None:
+    source = target / file
+    if setup == "symlink":
+        external = target.parent / "outside.py"
+        external.write_text("old = 1\n")
+        source.symlink_to(external)
+    elif setup == "ignored":
+        subprocess.run(["git", "init", "-q", str(target)], check=True)
+        (target / ".gitignore").write_text("a.py\n")
+        source.write_text("old = 1\n")
+    elif setup == "syntax":
+        source.write_text("def old(:\n")
+    elif setup == "imported_syntax":
+        source.write_text("from broken import name\nold = name\n")
+        (target / "broken.py").write_text("def invalid(:\nname = 1\n")
+        (target / "caller.py").write_text("from a import old\nprint(old)\n")
+    elif setup != "missing":
+        source.write_text("old = 1\n")
+    reply = run_python_backend(target.parent, rename_request(target, file=file))
+    assert reply.returncode == 1
+    response = json.loads(reply.stdout)
+    assert response["error"]["code"] == code
+    assert details.items() <= response["error"]["details"].items()
+    assert "plan" not in response
+    assert not list(target.parent.glob("shadow-*"))
+
+
+def test_unexpected_rename_failure_is_mapped(target: Path) -> None:
+    (target / "a.py").write_text("old = 1\n")
+    script = """
+from sem_refactor.backends.python import engine
+from sem_refactor.backends.python.protocol import main
+def fail(*args):
+    raise RuntimeError("rename failed")
+engine.Rename = fail
+raise SystemExit(main())
+"""
+    reply = run_python_backend(target.parent, rename_request(target), script=script)
+    assert reply.returncode == 1
+    response = json.loads(reply.stdout)
+    assert response["error"]["code"] == "ENGINE_ERROR"
+    assert response["error"]["details"] == {"exception": "RuntimeError", "message": "rename failed"}
+    assert b"Traceback" in reply.stderr
+    assert "plan" not in response
 
 
 def test_real_python_backend_doctor(target: Path) -> None:

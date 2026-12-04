@@ -61,10 +61,12 @@ design: {
 			- 文脈の用意 `prepareContext(engine, root, tsconfig, tempDir, index)`:
 			  - 名前が `tsconfig.json` か `jsconfig.json` なら、その絶対パスをそのまま使う（`projectConfig`）。
 			  - それ以外は、`<tempDir>/ctx-<index>/tsconfig.json` に包み `{"extends": <元の設定の絶対パス>, "references": [...]}` を書く。`references` は、元の設定の `tsc --showConfig` の `references[].path` を元の設定のディレクトリから絶対パスにしたもの（ないなら鍵を書かない。`extends` は references を受け継がないため）。
+			    既定の include の補い: 包みの `tsc --showConfig` が失敗し、元の設定の `--showConfig` の結果が `include` の鍵を持たず `files` を持つ（連鎖が `files`・`include` を持たず、既定の `**/*` を元の設定のディレクトリで解いた場合。typescript 6.0.3 で、包みでは既定の include が包みのディレクトリで解かれて入力なし（TS18003）になることを確かめた）ときだけ、
+			    包みを `{"extends": ..., "references": ..., "files": [<元の設定の結果の files を元の設定のディレクトリから絶対パスにしたもの>]}` に書き直し、もう一度 `--showConfig` を動かして下の同値の確認をする（区切りのレビュー CP-1 の P2 から、2026-12-04）。
 			  - 同値の確認（F-06）: 元の設定と包みの両方に `tsc --showConfig -p` を動かし（iss-00011 の `showConfig` を、結果の JSON を返す形で共有する）、包みが失敗したら、または次の比べ方で違えば `UNSUPPORTED_TARGET`（`reason: "tsconfig_context_mismatch"`、`details.tsconfig`、`details.key`）。
 			    比べ方: 最上位の `files`、`include`、`exclude`、`references[].path` の各文字列は、それぞれの設定のディレクトリから絶対パスにして（すでに絶対ならそのまま）順に比べる。
 			    `compilerOptions` の鍵の集合は同じであること。値は、`baseUrl`、`rootDir`、`rootDirs`、`typeRoots`、`outDir`、`outFile`、`declarationDir`、`tsBuildInfoFile`、`sourceRoot`、`mapRoot` の文字列（配列の要素を含む）は同じく絶対パスにして比べ、ほかの鍵（`paths` を含む）は JSON の値をそのまま比べる。
-			    ほかの最上位の鍵は値をそのまま比べる。
+			    ほかの最上位の鍵は値をそのまま比べる。既定の include を補った包みも同じ比べ方で、元の設定の `files` と同じ一覧であることを確かめる。
 			  - 包みの文脈で、元の設定のファイルの本文（コメントを含む生の文字列）に `"files"`、`"include"`、`"exclude"` のどれかがあれば、`{code: "TSCONFIG_NOT_UPDATED", message: "<tsconfig> is not updated for moved files", path: <元の設定>}` の警告を返す（TypeScript は最上位の設定、つまり包みの鍵だけを更新するため）。`${configDir}` を使う設定は、`paths` が絶対パスに展開される・`include` が包みで入力なしになる・パスの値が違う、のどれかでここで止まる（typescript 6.0.3 で確かめた）。
 			"""
 		satisfies: ["R-02", "F-03", "F-06", "R-04"]
@@ -82,6 +84,7 @@ design: {
 			  例外は止めてから投げ直し、残りの文脈を計算しない。
 			- `tsserver.ts`: 要求の型に `openExternalProject`（成功の応答の本文は `true`。オブジェクトの本文を求めない扱いにする）と `getEditsForFileRename`（応答の本文は `FileCodeEdits[]`）を足す。`projectInfo` の引数に `projectFileName` を渡せるようにする。書き込みの要求は引き続き型で使えない。
 			- 突き合わせ `mergeContextEdits(root, sources, results)`（純粋な関数。`results` は文脈ごとの `{tsconfig, files: FileCodeEdits[]}`）:
+			  0. 包みのファイル自身（`<tempDir>/ctx-<index>/tsconfig.json`）への編集は捨てる（TypeScript が最上位の設定として包みの `files` などを更新するため。元の設定への影響は D-02 の `TSCONFIG_NOT_UPDATED` で示す）。
 			  1. 各文脈の各 `fileName` を `root` からの相対にする（`path.relative`。`..` で始まる・絶対のまま・成分に `node_modules` を含むなら `UNSUPPORTED_TARGET`、`reason: "outside_project"`、`details.path`。rename.ts と共通の関数にする）。
 			  2. 文脈ごとに、ファイルの編集を `sources.read(path)`（iss-00011 の読み方。ないファイル・リンク・UTF-8 でないなら `UNSUPPORTED_TARGET`。新しいファイルを作る編集もここで止まる）の本文に `applyEdits` で当て、最終の内容を得る。元と同じなら、その文脈はそのファイルに編集を出さなかったとみなす。
 			  3. ファイルごとに、編集を出した文脈の最終の内容を集め、すべて同じなら1つの `edits` にする（同じ編集を重ねない）。2つ以上の違う内容があれば、そのファイルは `edits` に入れず、

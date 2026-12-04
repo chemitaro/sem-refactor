@@ -86,3 +86,8 @@ ID: "iss-00027"
 
 - 統括の回答 msg_58f80f5e68e6（2026-12-04）により、backend.py の作業ディレクトリの作成と片付けの部分を範囲に含めた（design D-06）。epic R-02 の「計画の下」は状態ディレクトリの tmp を含むと解釈した。
 - 仕様の変更 1 の P3 2件は文書を直さず（sha を保つ）、次のとおり扱う。(1) T-13(e) の mark_applied の経路は apply_plan が defer_interrupt の中で呼ぶので修正の前でも .plan-* が残らない。この経路は退行の見張りとして、apply の成功と status applied と .plan-* が残らないことを確かめ、先に失敗を見る対象は save_plan の経路の (e) に限る。(2) D-04 の残る限界（mtime の粒度の中での同じ大きさの書き換え）は epic-00026 の constraints が対象外とするものではない。epic-00002 の constraints が対象外とするのは置き換え直前の極めて短い窓だけで、この窓はそれより長い。同じ利用者が読み直しの間に同じ大きさで書き換え、かつ mtime の粒度（APFS・ext4 は ns）の中に収まる場合だけで、Residual Risks に書いて統括に報告する。
+- 最終品質ゲート iss-00027-fqg2 の attempt 01 で、Astra の P1 2件を直す。どちらも design D-06 の意味の中の実装の補強として扱い、仕様は変えない。分析は worktree の `.workbench/final-quality-gate/iss-00027-fqg2/review-response.md`。
+  - FQG-REC-06：片付けを `defer_interrupt()` の中で行う。R-02 の「残さない」を片付けの最中の SIGINT でも守るため。
+  - FQG-SEC-07：作成時の `(st_dev, st_ino)` と照らしてから消す。D-06 の「作ったときだけ、その計画のディレクトリを消す」を守るため。
+  - 見張りのテストは T-13 に足す。
+  - FQG-DATA-02（mtime をナノ秒まで戻す同じ大きさの書き換え）は、epic-00002 の constraints の想定（エディターや別のエージェントの偶然の競合）の外の意図した改ざんとして反論し、コードは変えない。

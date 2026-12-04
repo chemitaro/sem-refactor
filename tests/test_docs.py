@@ -112,6 +112,7 @@ def test_readme_supported_scope() -> None:
 def test_docs_have_no_machine_specific_paths() -> None:
     paths = [ROOT / "README.md", ROOT / "docs/reference.md"]
     paths.extend((ROOT / "skills/semantic-refactoring").rglob("*"))
+    paths.extend((ROOT / "tests/fixtures/e2e").rglob("*"))
     for path in paths:
         if path.is_file():
             contents = path.read_bytes()

@@ -10,6 +10,7 @@ from zipfile import ZipFile
 
 import pytest
 
+from sem_refactor import fsrules
 from sem_refactor import skill_installer as installer
 from sem_refactor.errors import SemRefactorError
 
@@ -376,6 +377,121 @@ def test_force_checks_state_nesting_without_writing(mode: str, tmp_path: Path) -
     assert refused.value.exit_code == 3
     assert _snapshot(target) == before
     assert not (dest / "state").exists()
+
+
+@pytest.mark.parametrize("mode", ["first-install", "conflict", "reinstall", "dry-run"])
+@pytest.mark.parametrize("state_location", ["target-alias", "under-destination-alias"])
+def test_force_rejects_case_alias_overlap_without_writing(
+    mode: str, state_location: str, tmp_path: Path
+) -> None:
+    if not fsrules.is_case_insensitive(tmp_path):
+        pytest.skip("The temporary filesystem distinguishes case")
+    target = tmp_path / "target"
+    dest = target / SKILL.name
+    if mode != "first-install":
+        installer.install_skill(str(target), dry_run=False, force=False)
+    if mode == "conflict":
+        (dest / "SKILL.md").write_bytes(b"user edits")
+    state = (
+        tmp_path / "TARGET"
+        if state_location == "target-alias"
+        else target / SKILL.name.upper() / "state"
+    )
+    before_files = _snapshot(tmp_path)
+    before_paths = set(tmp_path.rglob("*"))
+
+    with pytest.raises(SemRefactorError) as refused:
+        installer.install_skill(
+            str(target),
+            dry_run=mode == "dry-run",
+            force=True,
+            env={"SEM_REFACTOR_STATE_DIR": str(state)},
+        )
+
+    assert refused.value.code == "STATE_DIR_INSIDE_TARGET"
+    assert refused.value.exit_code == 3
+    assert _snapshot(tmp_path) == before_files
+    assert set(tmp_path.rglob("*")) == before_paths
+
+
+@pytest.mark.parametrize("case_insensitive", [False, True])
+@pytest.mark.parametrize(
+    ("root_name", "path_name"), [("Skill", "skill"), ("caf\u00e9", "cafe\u0301")]
+)
+def test_paths_overlap_folds_missing_components_only_on_case_insensitive_fs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case_insensitive: bool,
+    root_name: str,
+    path_name: str,
+) -> None:
+    # Both aliases are absent, so samefile cannot hide whether the fallback folds them.
+    root = tmp_path / "missing" / root_name
+    path = tmp_path / "missing" / path_name / "state"
+
+    def probe(anchor: Path) -> bool:
+        assert anchor == tmp_path
+        return case_insensitive
+
+    monkeypatch.setattr(fsrules, "is_case_insensitive", probe)
+    assert installer._paths_overlap(path, root) == case_insensitive  # pyright: ignore[reportPrivateUsage]
+    assert not installer._paths_overlap(root, path)  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.parametrize(
+    ("relative", "overlaps"),
+    [("state", True), ("state/tmp", True), ("outside", False), ("state2", False)],
+)
+def test_paths_overlap_compares_whole_components(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relative: str, overlaps: bool
+) -> None:
+    def probe(_anchor: Path) -> bool:
+        return True
+
+    monkeypatch.setattr(fsrules, "is_case_insensitive", probe)
+    result = installer._paths_overlap(tmp_path / relative, tmp_path / "state")  # pyright: ignore[reportPrivateUsage]
+    assert result is overlaps
+
+
+def test_force_accepts_distinct_case_on_case_sensitive_fs(tmp_path: Path) -> None:
+    if fsrules.is_case_insensitive(tmp_path):
+        pytest.skip("The temporary filesystem aliases case variants")
+    target = tmp_path / "Target"
+    state = tmp_path / "target"
+    dest = target / SKILL.name
+    installer.install_skill(str(target), dry_run=False, force=False)
+    (dest / "SKILL.md").write_bytes(b"user edits")
+
+    result = installer.install_skill(
+        str(target), dry_run=False, force=True, env={"SEM_REFACTOR_STATE_DIR": str(state)}
+    )
+
+    backup = result["backup_dir"]
+    assert backup is not None
+    assert Path(backup).is_relative_to(state.resolve())
+    assert (Path(backup) / "SKILL.md").read_bytes() == b"user edits"
+    assert (dest / "SKILL.md").read_bytes() == (SKILL / "SKILL.md").read_bytes()
+
+
+def test_force_rejects_unknown_overlap_without_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "target"
+    state = tmp_path / "state"
+
+    def inaccessible(_anchor: Path) -> bool:
+        raise PermissionError("Cannot inspect the filesystem")
+
+    monkeypatch.setattr(fsrules, "is_case_insensitive", inaccessible)
+    with pytest.raises(SemRefactorError) as refused:
+        installer.install_skill(
+            str(target), dry_run=False, force=True, env={"SEM_REFACTOR_STATE_DIR": str(state)}
+        )
+
+    assert refused.value.code == "STATE_DIR_INSIDE_TARGET"
+    assert refused.value.exit_code == 3
+    assert not target.exists()
+    assert not state.exists()
 
 
 def test_unwritable_state_refuses_force_without_writing_the_target(tmp_path: Path) -> None:

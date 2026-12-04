@@ -11,7 +11,12 @@ from typing import Any
 import pytest
 import typescript_support
 from test_preview import invoke
-from typescript_support import install_typescript, tree_snapshot, typescript_packages
+from typescript_support import (
+    change_keeping_mtime,
+    install_typescript,
+    tree_snapshot,
+    typescript_packages,
+)
 from typescript_support import node as node_fixture
 
 from sem_refactor import backend
@@ -342,8 +347,7 @@ def test_rename_race_checks_ctime_even_when_mtime_was_restored(
     consumer = rename_root / "src/consumer.ts"
     original = consumer.stat()
     started = time.time_ns()
-    consumer.write_text(consumer.read_text(encoding="utf-8") + "// Changed\n", encoding="utf-8")
-    os.utime(consumer, ns=(original.st_atime_ns, original.st_mtime_ns))
+    change_keeping_mtime(consumer, started, b"// Changed\n")
     assert consumer.stat().st_mtime_ns == original.st_mtime_ns
     status, reply = rename_request(node_fixture, rename_root, started_at_ns=started)
     assert status == 1 and reply["error"]["code"] == "BACKEND_RACE", reply

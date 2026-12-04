@@ -9,6 +9,7 @@ from contextlib import suppress
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 from .boundary import check_paths, git_worktree_tops, resolve_root
 from .changeplan import (
@@ -31,11 +32,13 @@ from .fsrules import (
     is_case_insensitive,
     relative_within,
 )
+from .preview import render_diff
 
 SCHEMA = "sem-refactor.changeplan/v1"
 _PLAN_ID = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}")
 _LANGUAGES = ("python", "typescript")
 _OPERATIONS = ("move-file", "move-symbol", "rename-symbol")
+_WARNING_LIMIT = 20
 _METADATA = frozenset(
     {
         "schema",
@@ -56,6 +59,7 @@ _METADATA = frozenset(
 class SavedPlan:
     plan_id: str
     path: Path
+    summary: Mapping[str, object]
 
 
 @dataclass(frozen=True)
@@ -218,7 +222,7 @@ def _encode(data: Mapping[str, object]) -> bytes:
         raise protocol_error("plan") from exc
 
 
-def _write_json(path: Path, data: bytes, root: Path, git_tops: tuple[Path, ...]) -> None:
+def _write_state_file(path: Path, data: bytes, root: Path, git_tops: tuple[Path, ...]) -> None:
     temporary: Path | None = None
     try:
         check_state_dir(path.parent, root, git_tops)
@@ -256,6 +260,7 @@ def save_plan(
     request: object,
     env: Mapping[str, str] | None = None,
     now: datetime | None = None,
+    preview: bool = False,
 ) -> SavedPlan:
     root_real = resolve_root(root)
     git_tops = git_worktree_tops(root_real)
@@ -266,9 +271,25 @@ def save_plan(
 
     request_data, request_paths = _request_paths(language, operation, request)
     parsed = parse_change_plan(plan)
-    validate_plan(root_real, git_tops, parsed, request_paths, stale_code="BACKEND_RACE")
+    root_fd = os.open(root_real, DIRECTORY_FLAGS)
+    try:
+        contents = validate_plan(
+            root_real, git_tops, parsed, request_paths, stale_code="BACKEND_RACE", root_fd=root_fd
+        )
+        patch = render_diff(parsed, contents) if preview else None
+    finally:
+        os.close(root_fd)
 
     timestamp = _timestamp(now)
+    summary: dict[str, object] = {
+        "files_changed": len(parsed.edits),
+        "files_moved": len(parsed.moves),
+        "files_created": len(parsed.creates),
+        "files_deleted": len(parsed.deletes),
+        "warnings": [dict(warning) for warning in parsed.warnings[:_WARNING_LIMIT]],
+        "warnings_truncated": max(0, len(parsed.warnings) - _WARNING_LIMIT),
+        "diff_path": None,
+    }
     data = {
         **_plan_fields(parsed),
         "schema": SCHEMA,
@@ -278,12 +299,7 @@ def save_plan(
         "operation": operation,
         "request": request_data,
         "status": "ready",
-        "summary": {
-            "files_changed": len(parsed.edits),
-            "files_moved": len(parsed.moves),
-            "files_created": len(parsed.creates),
-            "files_deleted": len(parsed.deletes),
-        },
+        "summary": summary,
     }
     _encode(data)
     for directory in (state_dir, plans):
@@ -302,14 +318,20 @@ def save_plan(
         break
 
     path = directory / "plan.json"
+    diff_path = directory / "diff.patch"
     try:
-        _write_json(path, _encode({**data, "plan_id": plan_id}), root_real, git_tops)
+        if patch is not None:
+            _write_state_file(diff_path, patch, root_real, git_tops)
+            summary["diff_path"] = str(diff_path)
+        _write_state_file(path, _encode({**data, "plan_id": plan_id}), root_real, git_tops)
     except BaseException:
-        check_state_dir(directory, root_real, git_tops)
-        with suppress(OSError):
+        with suppress(OSError, SemRefactorError):
+            check_state_dir(directory, root_real, git_tops)
+            if patch is not None:
+                diff_path.unlink(missing_ok=True)
             directory.rmdir()
         raise
-    return SavedPlan(plan_id, path)
+    return SavedPlan(plan_id, path, summary)
 
 
 def _check_timestamp(value: object, field: str) -> None:
@@ -374,6 +396,18 @@ def load_plan(
         count = summary.get(key)
         if type(count) is not int or count < 0:
             raise protocol_error(f"summary.{key}")
+    if "warnings" in summary:
+        warnings = summary["warnings"]
+        if not isinstance(warnings, list):
+            raise protocol_error("summary.warnings")
+        for warning in cast(list[object], warnings):
+            object_field(warning, "summary.warnings")
+    if "warnings_truncated" in summary:
+        truncated = summary["warnings_truncated"]
+        if type(truncated) is not int or truncated < 0:
+            raise protocol_error("summary.warnings_truncated")
+    if summary.get("diff_path") is not None:
+        string_field(summary["diff_path"], "summary.diff_path")
     _, request_paths = _request_paths(
         data.get("language"), data.get("operation"), data.get("request")
     )
@@ -394,4 +428,4 @@ def mark_applied(
     now: datetime | None = None,
 ) -> None:
     data = {**loaded.data, "status": "applied", "applied_at": _as_iso(_timestamp(now))}
-    _write_json(loaded.path, _encode(data), root, git_tops)
+    _write_state_file(loaded.path, _encode(data), root, git_tops)

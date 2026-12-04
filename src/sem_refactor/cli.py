@@ -1,5 +1,6 @@
 import argparse
 import json
+import math
 import sys
 import traceback
 from collections.abc import Sequence
@@ -7,6 +8,13 @@ from typing import NoReturn, cast
 
 from .apply import apply_plan
 from .errors import SemRefactorError
+from .preview import preview
+
+_PREVIEW_ARGUMENTS = {
+    "move-file": {"--from": "from", "--to": "to"},
+    "move-symbol": {"--from": "from", "--symbol": "symbol", "--to": "to"},
+    "rename-symbol": {"--file": "file", "--symbol": "symbol", "--to": "new_name"},
+}
 
 
 class ArgumentParser(argparse.ArgumentParser):
@@ -14,9 +22,29 @@ class ArgumentParser(argparse.ArgumentParser):
         raise SemRefactorError("INVALID_ARGUMENT", message)
 
 
+def _timeout(value: str) -> float:
+    try:
+        seconds = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("expected a positive, finite number of seconds") from exc
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError("expected a positive, finite number of seconds")
+    return seconds
+
+
+def _add_backend_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--root", required=True)
+    parser.add_argument("--language", choices=("python", "typescript"))
+    parser.add_argument("--timeout", type=_timeout, default=120.0)
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--source-root", dest="source_roots", action="append")
+    parser.add_argument("--python-venv")
+    parser.add_argument("--tsconfig", dest="tsconfigs", action="append")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    command = "apply" if args[:1] == ["apply"] else None
+    command = args[0] if args and args[0] in ("apply", *_PREVIEW_ARGUMENTS) else None
     result: object = None
     error: SemRefactorError | None = None
     try:
@@ -26,8 +54,31 @@ def main(argv: Sequence[str] | None = None) -> int:
         apply.add_argument("--root", required=True)
         apply.add_argument("--plan", required=True)
         apply.add_argument("--json", action="store_true")
+        for operation, arguments in _PREVIEW_ARGUMENTS.items():
+            subparser = commands.add_parser(operation, allow_abbrev=False)
+            _add_backend_arguments(subparser)
+            for flag, name in arguments.items():
+                subparser.add_argument(flag, dest=name, required=True)
         namespace = parser.parse_args(args)
-        result = apply_plan(cast(str, namespace.root), cast(str, namespace.plan))
+        root = cast(str, namespace.root)
+        if command is None or command == "apply":
+            result = apply_plan(root, cast(str, namespace.plan))
+        else:
+            result = preview(
+                operation=command,
+                root=root,
+                args_raw={
+                    name: cast(str, getattr(namespace, name))
+                    for name in _PREVIEW_ARGUMENTS[command].values()
+                },
+                language_explicit=cast(str | None, namespace.language),
+                options_raw={
+                    "source_roots": namespace.source_roots,
+                    "python_venv": namespace.python_venv,
+                    "tsconfigs": namespace.tsconfigs,
+                },
+                timeout=cast(float, namespace.timeout),
+            )
     except SystemExit as exc:
         if exc.code == 0:
             return 0
@@ -56,7 +107,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "details": error.details,
         },
     }
-    print(json.dumps(envelope, ensure_ascii=False, sort_keys=False))
+    print(json.dumps(envelope, ensure_ascii=False, allow_nan=False))
     return 0 if error is None else error.exit_code
 
 

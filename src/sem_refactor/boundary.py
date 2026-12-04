@@ -19,6 +19,12 @@ def resolve_root(root: str | os.PathLike[str]) -> Path:
     return resolved
 
 
+def git_environment() -> dict[str, str]:
+    return {
+        key: value for key, value in os.environ.items() if key not in {"GIT_DIR", "GIT_WORK_TREE"}
+    }
+
+
 def git_worktree_tops(root_real: Path) -> tuple[Path, ...]:
     tops: list[Path] = []
     for parent in (root_real, *root_real.parents):
@@ -27,13 +33,10 @@ def git_worktree_tops(root_real: Path) -> tuple[Path, ...]:
             tops.append(parent)
             break
 
-    env = {
-        key: value for key, value in os.environ.items() if key not in {"GIT_DIR", "GIT_WORK_TREE"}
-    }
     try:
         result = subprocess.run(
             ["git", "-C", str(root_real), "rev-parse", "--show-toplevel"],
-            env=env,
+            env=git_environment(),
             check=True,
             capture_output=True,
         )

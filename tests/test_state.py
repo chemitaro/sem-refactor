@@ -66,7 +66,15 @@ def test_saves_normalized_plan_without_changing_target(tmp_path: Path) -> None:
         "operation": "rename-symbol",
         "request": {"operation": "rename-symbol", "args": {}},
         "status": "ready",
-        "summary": {"files_changed": 1, "files_moved": 0, "files_created": 0, "files_deleted": 0},
+        "summary": {
+            "files_changed": 1,
+            "files_moved": 0,
+            "files_created": 0,
+            "files_deleted": 0,
+            "warnings": plan["warnings"],
+            "warnings_truncated": 0,
+            "diff_path": None,
+        },
     }
     assert [(path.name, path.read_bytes()) for path in root.iterdir()] == [(".source.py", original)]
     assert [path.name for path in saved.path.parent.iterdir()] == ["plan.json"]
@@ -611,3 +619,62 @@ def test_apply_rejects_non_regular_plan(tmp_path: Path, replacement: str) -> Non
     assert error["code"] == "BACKEND_PROTOCOL_ERROR"
     assert error["details"]["field"] == "plan"
     assert [(path.name, path.read_bytes()) for path in root.iterdir()] == [("a.py", original)]
+
+
+@pytest.mark.parametrize("size", [20, 21])
+def test_saved_summary_limits_backend_warnings(tmp_path: Path, size: int) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    warnings = [{"code": "backend", "message": f"warning {index}"} for index in range(size)]
+
+    saved = save(root, payload(warnings=warnings))
+    data = json.loads(saved.path.read_bytes())
+    assert data["summary"] == {
+        "files_changed": 0,
+        "files_moved": 0,
+        "files_created": 0,
+        "files_deleted": 0,
+        "warnings": warnings[:20],
+        "warnings_truncated": size - 20,
+        "diff_path": None,
+    }
+    assert data["warnings"] == warnings
+    assert (
+        state.load_plan(state.resolve_state_dir(), saved.plan_id).data["summary"] == data["summary"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("extra", "field"),
+    [
+        ({}, None),
+        ({"warnings": [False]}, "summary.warnings"),
+        ({"warnings_truncated": -1}, "summary.warnings_truncated"),
+        ({"warnings_truncated": True}, "summary.warnings_truncated"),
+        ({"diff_path": []}, "summary.diff_path"),
+    ],
+)
+def test_load_summary_compatibility(
+    tmp_path: Path, extra: dict[str, object], field: str | None
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    saved = save(root, payload())
+    data = json.loads(saved.path.read_bytes())
+    summary = {
+        "files_changed": 0,
+        "files_moved": 0,
+        "files_created": 0,
+        "files_deleted": 0,
+        **extra,
+    }
+    data["summary"] = summary
+    saved.path.write_text(json.dumps(data), encoding="utf-8")
+
+    if field is None:
+        assert state.load_plan(state.resolve_state_dir(), saved.plan_id).data["summary"] == summary
+    else:
+        with pytest.raises(SemRefactorError) as error:
+            state.load_plan(state.resolve_state_dir(), saved.plan_id)
+        assert error.value.code == "BACKEND_PROTOCOL_ERROR"
+        assert error.value.details["field"] == field

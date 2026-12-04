@@ -14,6 +14,13 @@ ID: "iss-00027"
 
 ## Verification
 
+### S-01 差分の見出しの引用
+
+- コミット `036c52d4bdc71e506b6e542a987dfb1eb6413172`。
+- T-01 は追加した Git 比較8件が修正前に `git_quote` 未定義で失敗し、実装後は8件通過。T-02 は引用前の `git apply --check` が終了コード128で拒否し、実装後は適用とバイト比較まで通過。T-03 の既存の期待値も維持し、`uv run pytest tests/test_preview.py` は31件通過。
+- `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 20faa5c` はすべて終了コード0。全体は895件通過、e2e 1件スキップ、既存の Rope 警告2件。追加で入れた TypeScript fixture の144件を含む。
+- 判断。空白を含む引用済みの名前にも TAB を付けることを実際の Git の出力で確認。仕様の逸脱なし。
+
 ## Residual Risks / Follow-ups
 
 ## レビュー記録

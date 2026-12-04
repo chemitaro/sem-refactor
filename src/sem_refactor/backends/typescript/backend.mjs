@@ -653,14 +653,14 @@ var TsServer = class _TsServer {
       { cwd: root, env: engineEnvironment(), stdio: ["pipe", "pipe", "pipe"] }
     );
     this.child = child;
-    this.exited = new Promise((resolve4) => {
+    this.exited = new Promise((resolve5) => {
       child.once("exit", () => {
         this.fail(this.exitError());
-        resolve4();
+        resolve5();
       });
       child.once("close", () => {
         this.fail(this.exitError());
-        resolve4();
+        resolve5();
       });
     });
     child.on("error", () => this.fail(this.exitError()));
@@ -690,10 +690,11 @@ var TsServer = class _TsServer {
   stderr = "";
   failure;
   stopping;
-  static async start(engine, root, requestTimeoutMs) {
+  static async start(engine, root, requestTimeoutMs, formatOptions) {
     const server = new _TsServer(engine, root, requestTimeoutMs);
     try {
       await server.request("configure", {
+        ...formatOptions === void 0 ? {} : { formatOptions },
         preferences: {
           providePrefixAndSuffixTextForRename: true,
           allowTextChangesInNewFiles: true
@@ -779,7 +780,7 @@ var TsServer = class _TsServer {
     this.write(++this.sequence, "open", args);
   }
   request(command, args) {
-    return new Promise((resolve4, reject) => {
+    return new Promise((resolve5, reject) => {
       if (this.failure || this.stopping) {
         reject(this.failure ?? this.exitError());
         return;
@@ -794,7 +795,7 @@ var TsServer = class _TsServer {
           })
         );
       }, this.requestTimeoutMs ?? requestTimeout());
-      this.pending.set(seq, { command, resolve: resolve4, reject, timer });
+      this.pending.set(seq, { command, resolve: resolve5, reject, timer });
       this.write(seq, command, args);
     });
   }
@@ -812,8 +813,8 @@ var TsServer = class _TsServer {
     let timer;
     await Promise.race([
       this.exited,
-      new Promise((resolve4) => {
-        timer = setTimeout(resolve4, 2e3);
+      new Promise((resolve5) => {
+        timer = setTimeout(resolve5, 2e3);
       })
     ]);
     clearTimeout(timer);
@@ -1194,10 +1195,15 @@ async function verifyIsolation(session, engine, root, context) {
     );
   }
 }
-async function runInContexts(engine, root, contexts, compute) {
+async function runInContexts(engine, root, contexts, compute, formatOptions) {
   const results = [];
   for (const context of contexts) {
-    const session = await TsServer.start(engine, root);
+    const session = await TsServer.start(
+      engine,
+      root,
+      void 0,
+      formatOptions
+    );
     try {
       await openContext(session, context);
       const files = await compute(session, context);
@@ -1462,11 +1468,161 @@ async function moveFile({
 
 // src/movesymbol.ts
 import { lstatSync as lstatSync5, realpathSync as realpathSync7 } from "node:fs";
-import { basename as basename2, isAbsolute as isAbsolute6, join as join8, relative as relative7 } from "node:path";
+import { basename as basename2, isAbsolute as isAbsolute6, join as join9, relative as relative8 } from "node:path";
+
+// src/format.ts
+import { dirname as dirname3, join as join7, relative as relative6, resolve as resolve4, sep as sep4 } from "node:path";
+function readText(sources, path) {
+  try {
+    return sources.read(path).text;
+  } catch {
+    return "";
+  }
+}
+function inferIndentation(text) {
+  let width = Infinity;
+  let indented = 0;
+  let tabs = 0;
+  for (const line of text.split(/\r?\n/)) {
+    const indent = /^[ \t]+/.exec(line)?.[0];
+    const rest = line.trimStart();
+    if (!indent || !rest || rest.startsWith("*")) continue;
+    indented++;
+    if (indent.startsWith("	")) {
+      tabs++;
+    } else {
+      const spaces = indent.indexOf("	");
+      width = Math.min(width, spaces === -1 ? indent.length : spaces);
+    }
+  }
+  if (tabs > indented / 2) return "tab";
+  return width >= 2 && width <= 8 ? width : void 0;
+}
+function globRegex(glob) {
+  let pattern = "";
+  const tokens = /\*\*\/|\*\*|\*|\?|\{[^{}]*\}|\[[^\]]*\]|./gu;
+  for (const [token] of glob.matchAll(tokens)) {
+    if (token === "**/") pattern += "(?:.*/)?";
+    else if (token === "**") pattern += ".*";
+    else if (token === "*") pattern += "[^/]*";
+    else if (token === "?") pattern += "[^/]";
+    else if (token.startsWith("{") && token.endsWith("}")) {
+      const alternatives = token.slice(1, -1).split(",");
+      if (alternatives.length < 2) throw new Error("Unsupported glob");
+      pattern += `(?:${alternatives.map(globRegex).join("|")})`;
+    } else if (token.startsWith("[") && token.endsWith("]")) {
+      const body = token.slice(1, -1);
+      const negated = body.startsWith("!");
+      const characters = negated ? body.slice(1) : body;
+      if (!characters || characters.includes("\\"))
+        throw new Error("Unsupported glob");
+      pattern += "(?!/)[" + (negated ? "^" : "") + characters.replace(/\^/g, "\\^") + "]";
+    } else {
+      if ("[]{}\\".includes(token)) throw new Error("Unsupported glob");
+      pattern += token.replace(/[.+^$()|]/g, "\\$&");
+    }
+  }
+  return pattern;
+}
+function matchesSection(glob, path) {
+  if (!glob) return false;
+  try {
+    const prefix = glob.includes("/") ? "" : "(?:.*/)?";
+    return new RegExp(
+      `^${prefix}${globRegex(glob.replace(/^\//, ""))}$`,
+      "u"
+    ).test(path);
+  } catch {
+    return false;
+  }
+}
+function positiveInteger(value) {
+  const size = Number(value);
+  return /^\d+$/.test(value) && Number.isSafeInteger(size) && size > 0 ? size : void 0;
+}
+function parseEditorConfig(text, path) {
+  const settings = {};
+  let stop = false;
+  let preamble = true;
+  let matches = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith("[")) {
+      preamble = false;
+      matches = line.endsWith("]") && matchesSection(line.slice(1, -1), path);
+      continue;
+    }
+    const property = /^([a-z_]+)\s*=\s*(\S+)$/i.exec(line);
+    if (!property) continue;
+    const key = property[1].toLowerCase();
+    const value = property[2].toLowerCase();
+    if (preamble && key === "root" && (value === "true" || value === "false"))
+      stop = value === "true";
+    if (!matches) continue;
+    if (key === "indent_style" && (value === "tab" || value === "space")) {
+      settings.indentStyle = value;
+    } else if (key === "indent_size" || key === "tab_width") {
+      const size = positiveInteger(value);
+      if (key === "indent_size" && (size !== void 0 || value === "tab"))
+        settings.indentSize = size ?? "tab";
+      if (key === "tab_width" && size !== void 0) settings.tabWidth = size;
+    }
+  }
+  return { settings, stop };
+}
+function editorConfigOptions(root, from, sources) {
+  const file = resolve4(root, from);
+  let settings = {};
+  for (let directory = dirname3(file); isWithin(root, directory); directory = dirname3(directory)) {
+    const config = join7(relative6(root, directory), ".editorconfig");
+    const path = relative6(directory, file).split(sep4).join("/");
+    const { settings: current, stop } = parseEditorConfig(
+      readText(sources, config),
+      path
+    );
+    settings = { ...current, ...settings };
+    if (stop || directory === root || directory === dirname3(directory)) break;
+  }
+  const indentSize = settings.indentSize === "tab" ? settings.tabWidth : settings.indentSize;
+  return {
+    indentSize,
+    tabSize: settings.tabWidth ?? indentSize,
+    convertTabsToSpaces: settings.indentStyle === void 0 ? void 0 : settings.indentStyle === "space"
+  };
+}
+function inferFormatOptions(root, from, to, existing, sources = new SourceFiles(root)) {
+  const text = readText(sources, from);
+  const indent = inferIndentation(text) ?? (existing ? inferIndentation(readText(sources, to)) : void 0);
+  const options = {};
+  if (typeof indent === "number") {
+    options.indentSize = options.tabSize = indent;
+    options.convertTabsToSpaces = true;
+  } else {
+    const config = editorConfigOptions(root, from, sources);
+    if (indent === "tab") {
+      options.indentSize = config.indentSize ?? 4;
+      options.tabSize = config.tabSize ?? 4;
+      options.convertTabsToSpaces = false;
+    } else {
+      if (config.indentSize !== void 0)
+        options.indentSize = config.indentSize;
+      if (config.tabSize !== void 0) options.tabSize = config.tabSize;
+      if (config.convertTabsToSpaces !== void 0)
+        options.convertTabsToSpaces = config.convertTabsToSpaces;
+    }
+  }
+  if (text.includes("{}") && !text.includes("{ }")) {
+    return {
+      ...options,
+      insertSpaceAfterOpeningAndBeforeClosingEmptyBraces: false
+    };
+  }
+  return Object.keys(options).length ? options : void 0;
+}
 
 // src/rename.ts
 import { lstatSync as lstatSync4, realpathSync as realpathSync6 } from "node:fs";
-import { isAbsolute as isAbsolute5, join as join7, relative as relative6, sep as sep4 } from "node:path";
+import { isAbsolute as isAbsolute5, join as join8, relative as relative7, sep as sep5 } from "node:path";
 var topLevelKinds = /* @__PURE__ */ new Set([
   "class",
   "interface",
@@ -1577,8 +1733,8 @@ function renameLocation(tree, names, newName) {
   return target.nameSpan.start;
 }
 function requestedFile(root, file) {
-  if (isAbsolute5(file) || file.split(sep4).includes("..")) invalid("file");
-  const path = join7(root, file);
+  if (isAbsolute5(file) || file.split(sep5).includes("..")) invalid("file");
+  const path = join8(root, file);
   try {
     if (lstatSync4(path).isFile() && isWithin(root, realpathSync6(path)))
       return path;
@@ -1614,13 +1770,13 @@ async function rename({
   startedAtNs
 }) {
   const file = requestedFile(root, args.file);
-  const rel = relative6(root, file);
+  const rel = relative7(root, file);
   const names = args.symbol.split(".");
   if (names.length > 2 || names.some((name) => name === "")) invalid("symbol");
   const oldName = names[names.length - 1];
   if (!isIdentifier(args.new_name) || args.new_name === oldName)
     invalid("new_name");
-  if (rel.split(sep4).includes("node_modules")) {
+  if (rel.split(sep5).includes("node_modules")) {
     throw new BackendError(
       "UNSUPPORTED_TARGET",
       "Source is in a dependency directory",
@@ -1800,8 +1956,8 @@ function validateMoveSymbol(root, { from, to, symbol }) {
     }
   }
   if (!isIdentifier(symbol)) invalid("symbol");
-  const file = join8(root, from);
-  const target = join8(root, to);
+  const file = join9(root, from);
+  const target = join9(root, to);
   let source;
   try {
     source = lstatSync5(file, { bigint: true });
@@ -2103,13 +2259,14 @@ async function moveSymbol({
               "tsserver proposed an unexpected new file",
               {
                 reason: "unexpected_new_file",
-                path: relative7(root, edit.fileName)
+                path: relative8(root, edit.fileName)
               }
             );
           }
         }
         return response.edits;
-      }
+      },
+      inferFormatOptions(root, from, to, existing, sources)
     );
     if (!containsSource) {
       throw new BackendError(
@@ -2147,12 +2304,12 @@ async function moveSymbol({
     if (changes.conflicts.length === 0) {
       const contents = new Map(
         changes.edits.map(({ path, new_content }) => [
-          join8(root, path),
+          join9(root, path),
           new_content
         ])
       );
       for (const { path, content } of changes.creates)
-        contents.set(join8(root, path), content);
+        contents.set(join9(root, path), content);
       for (const [index, { tsconfig, files }] of results.entries()) {
         const remaining = remainingReferenceFiles(
           root,
@@ -2359,11 +2516,11 @@ async function main() {
       }
     };
   }
-  await new Promise((resolve4, reject) => {
+  await new Promise((resolve5, reject) => {
     process.stdout.write(`${JSON.stringify(response)}
 `, (error) => {
       if (error) reject(error);
-      else resolve4();
+      else resolve5();
     });
   });
   process.exitCode = exitCode;

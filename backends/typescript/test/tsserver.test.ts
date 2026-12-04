@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { server } from "typescript";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { initializeDeadline } from "../src/deadline.js";
 import { FrameReader, TsServer } from "../src/tsserver.js";
@@ -44,7 +45,11 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-function fakeServer(onRequest: string, timeout?: number): Promise<TsServer> {
+function fakeServer(
+  onRequest: string,
+  timeout?: number,
+  formatOptions?: server.protocol.FormatCodeSettings,
+): Promise<TsServer> {
   const tsserverPath = join(root, "server.cjs");
   writeFileSync(
     tsserverPath,
@@ -58,10 +63,14 @@ function fakeServer(onRequest: string, timeout?: number): Promise<TsServer> {
       type: "response", request_seq: req.seq, success: true, ...fields,
     });
     const pending = [];
+    let configureArgs;
     readline.createInterface({ input: process.stdin }).on("line", (line) => {
       const req = JSON.parse(line);
       if (req.command === "exit") process.exit(0);
-      else if (req.command === "configure") respond(req);
+      else if (req.command === "configure") {
+        configureArgs = req.arguments;
+        respond(req);
+      }
       else { ${onRequest} }
     });
   `,
@@ -70,8 +79,35 @@ function fakeServer(onRequest: string, timeout?: number): Promise<TsServer> {
     { tsserverPath, packageDir: root, version: "6.0.3" },
     root,
     timeout,
+    formatOptions,
   );
 }
+
+test.each([
+  undefined,
+  { indentSize: 2, tabSize: 2, convertTabsToSpaces: true },
+])("sends the expected configure arguments for %j", async (formatOptions) => {
+  const child = await fakeServer(
+    "respond(req, { body: { configFileName: JSON.stringify(configureArgs) } });",
+    undefined,
+    formatOptions,
+  );
+  try {
+    const reply = await child.request("projectInfo", {
+      file: join(root, "tsconfig.json"),
+      needFileNameList: false,
+    });
+    expect(JSON.parse(reply.configFileName)).toEqual({
+      preferences: {
+        providePrefixAndSuffixTextForRename: true,
+        allowTextChangesInNewFiles: true,
+      },
+      ...(formatOptions === undefined ? {} : { formatOptions }),
+    });
+  } finally {
+    await child.stop();
+  }
+});
 
 test("resolves interleaved responses by sequence and ignores events", async () => {
   const child = await fakeServer(`

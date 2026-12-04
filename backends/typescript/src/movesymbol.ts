@@ -17,6 +17,7 @@ import {
 } from "./contexts.js";
 import { isWithin, resolveEngine } from "./engine.js";
 import { BackendError, invalid } from "./errors.js";
+import { inferFormatOptions } from "./format.js";
 import { assertDestinationParents } from "./paths.js";
 import { describe, isIdentifier, select } from "./rename.js";
 import type { RequestFor } from "./request.js";
@@ -446,6 +447,7 @@ export async function moveSymbol({
         }
         return response.edits;
       },
+      inferFormatOptions(root, from, to, existing, sources),
     );
     if (!containsSource) {
       throw new BackendError(

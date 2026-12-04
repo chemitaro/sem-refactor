@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
+import { doctor } from "./doctor.js";
 import { BackendError, invalid } from "./errors.js";
 import { parseRequest, protocol } from "./request.js";
 
 async function main(): Promise<void> {
   let response: object;
+  let exitCode = 0;
   try {
     let input: Buffer;
     try {
@@ -11,15 +13,20 @@ async function main(): Promise<void> {
     } catch {
       return invalid("stdin");
     }
-    parseRequest(input);
-    throw new BackendError(
-      "UNSUPPORTED_TARGET",
-      "Operation is not implemented",
-      {
-        reason: "not_implemented",
-      },
-    );
+    const request = parseRequest(input);
+    if (request.operation === "doctor") {
+      response = { protocol, ok: true, checks: await doctor(request) };
+    } else {
+      throw new BackendError(
+        "UNSUPPORTED_TARGET",
+        "Operation is not implemented",
+        {
+          reason: "not_implemented",
+        },
+      );
+    }
   } catch (error) {
+    exitCode = 1;
     const failure =
       error instanceof BackendError
         ? error
@@ -44,7 +51,7 @@ async function main(): Promise<void> {
       else resolve();
     });
   });
-  process.exitCode = 1;
+  process.exitCode = exitCode;
 }
 
 await main();

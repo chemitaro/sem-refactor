@@ -104,6 +104,42 @@ requirements: {
 		title: "修正した CLI と Skill が、この開発環境で動く"
 		acceptance: ["統括が main を `uv tool install` で導入し、`install-skill`、`doctor`、Python と TypeScript の rename・move のプレビューと apply を、写した fixture で手で行い、結果と対象の検証（compileall、`tsc --noEmit`）と非汚染を確かめて記録する"]
 	}
+	"R-15": {
+		title: "Python の move-symbol が、元のファイルと移動先の空行を PEP 8 の形に保つ"
+		text:  "2026-12-05 の手の確認（R-14）で見つけた。モジュールの docstring の後に import がないとき、docstring の後の2行の空行が消える。最後の定義を移すと、元のファイルの末尾に空行が残る。"
+		acceptance: ["docstring だけで import のないファイル、最後の定義の移動、途中の定義の移動の fixture で、元のファイルのトップレベルの定義の間が2行、ファイルの末尾は改行1つで終わり、移動先も同じ形になる"]
+	}
+	"R-16": {
+		title: "TypeScript の move-symbol が作る・書き換えるファイルが、プロジェクトの書式に合う"
+		text:  "R-14 で見つけた。新しいファイルの先頭に空行が入り、字下げが元のファイル（空白2つ）ではなく空白4つになる。元のファイルの末尾に空行が残る。"
+		acceptance: [
+			"空白2つの字下げのプロジェクトで、新しいファイルへの移動の結果が空白2つで、先頭に空行がない",
+			"最後の宣言を移したとき、元のファイルの末尾に余分な空行が残らない",
+			"tsserver に渡す書式の設定（字下げの幅、タブ）を、元のファイルの字下げか `.editorconfig` から決め、決められなければ今の既定のまま",
+		]
+	}
+	"R-17": {
+		title: "`sem-refactor --version` が版を返す"
+		acceptance: ["`sem-refactor --version` が終了コード 0 でパッケージの版を出す"]
+	}
+	"R-18": {
+		title: "README と Skill が `BACKUP_CORRUPT`（終了コード 6）の意味と取るべき行動を説明する"
+		acceptance: ["README の終了コードの説明と `skills/semantic-refactoring/SKILL.md` の拒否の読み方に `BACKUP_CORRUPT` がある"]
+	}
+	"R-19": {
+		title: "統合核と TypeScript のバックエンドの残りの弱い点を直す"
+		text:  "iss-00027 の FQG の P2 と iss-00029 の報告から。"
+		acceptance: [
+			"置き換えの直前の照合だけを外す退行を検出するテストがある",
+			"退避の読み込みが、記録した大きさを超えるファイルを読み切らずに `BACKUP_CORRUPT` で止まる（MemoryError にならない）",
+			"作業ディレクトリを作った直後の lstat の失敗で、空のディレクトリが残らない",
+			"CLI が SIGKILL で止まった後に TMPDIR に残った `sem-refactor-ts-*` を、次の実行が安全に片付けるか、残らない作り方にする（ほかの実行中のものは消さない）",
+		]
+	}
+	"R-20": {
+		title: "R-15〜R-19 の修正の後に、この開発環境で手の確認をやり直す"
+		acceptance: ["統括が main を導入し直し、R-14 と同じ手順と、R-15・R-16 の整形を手で確かめて report.md に記録する"]
+	}
 }
 
 failures: {

@@ -76,11 +76,12 @@ design: {
 
 			条件（epic D-02。保存の前と `apply` で確かめる）:
 			1. （`BACKEND_PROTOCOL_ERROR`）各リストの中で同じパスは1回。前パスは `edits` と、`moves.from` か `deletes` の高々1つずつに現れてよい（編集して削除、移動して削除は誤り）。`base_hashes` のキーの集合は前パスの集合と等しい。
-			2. （`PLAN_CONFLICT`）後パスは、名前の畳み（D-04）で互いに異なる。さらに、ある後パスが、別の後パスの途中のディレクトリと（畳んだ名前で）一致しない（ファイルとディレクトリの衝突。epic の条件2の意味の具体化）。
+			同じパスかどうかの判定（条件1〜3）は、文字列ではなく D-04 の「正規の鍵」で行う（対象の中のシンボリックリンクを経由した別名 `alias/x` と `actual/x` を同じパスとみなす）。
+			2. （`PLAN_CONFLICT`）後パスは、正規の鍵で互いに異なる。さらに、ある後パスが、別の後パスの途中のディレクトリと（畳んだ名前で）一致しない（ファイルとディレクトリの衝突。epic の条件2の意味の具体化）。
 			   例外: 同じファイルの大文字・小文字だけの改名（`moves[].from` と `to` が畳んだ名前で等しい）は、その移動元を後パスに数えないので衝突しない。
 			3. （`PLAN_CONFLICT`）新しく生じる後パス（`moves[].to`、`creates[].path`）が、移動も削除もされない前パスと畳んだ名前で一致せず、ファイルシステム上で「存在」しない（D-04 の規則）。
 			4. （`PLAN_CONFLICT`）`conflicts` が空。
-			`PLAN_CONFLICT` の `details.conflicts` は `[{path, reason}]` の形にそろえる（`path` は文字列か null、`reason` は `duplicate_destination`、`destination_is_directory_of_other`、`destination_exists`、`request_destination_exists`、`backend_conflict`）。
+			`PLAN_CONFLICT` の `details.conflicts` は `[{path, reason}]` の形にそろえる（`path` は文字列か null、`reason` は `duplicate_destination`、`destination_is_directory_of_other`、`destination_exists`、`request_destination_exists`、`case_only_directory_rename`、`backend_conflict`）。
 			条件4では、バックエンドの `conflicts` の各要素を `{path: <要素の path が文字列ならそれ、でなければ null>, reason: "backend_conflict", backend: <要素そのまま>}` にして入れる。
 			条件3は、移動の入れ替え（`a→b` と `b→a`）や連鎖（`a→b` と `b→c`）も、先が存在するので拒否する（fail-closed。epic の規則の帰結）。
 			"""
@@ -99,7 +100,9 @@ design: {
 			- 途中のディレクトリの位置に、ディレクトリでないもの（ファイル、シンボリックリンクを解決してもディレクトリでないもの）があれば存在する。途中が普通にディレクトリであること、まだないことは、存在に当たらない（epic D-02 の「存在」の規則のとおり。既存の親ディレクトリへの移動は妨げない）。
 			- 大文字・小文字の畳みは、ファイルシステム自身の名前の解決に任せる（区別しないファイルシステムでは `lstat` が畳んだ名前で見つける）。
 			- ディレクトリの名前の大文字・小文字だけの変更は MVP で扱わない（ファイルごとの移動ではディレクトリの名前が変わらず、黙って違う結果になるため）。
-			  新しく生じる後パスの途中のディレクトリがファイルシステム上にあり、その実際の名前（親の `os.listdir` で畳んだ名前が一致する項目）が、後パスの成分と文字列として違うときは、条件3の衝突（`reason: case_only_directory_rename`）にする。
+			  移動（`moves[]` と move-file の `request.args`）のうち、`from` と `to` のディレクトリの部分（`posixpath.dirname`。move-file の args はパス全体）が、区別しないファイルシステムで畳んだ名前として等しく、文字列として違うものだけを、条件3の衝突（`reason: case_only_directory_rename`）にする。
+			  既存のディレクトリを大文字・小文字の違う名前で指す、ほかの移動・作成（例 `pkg/` があるときの `PKG/b.py`）は拒否しない（epic D-02 の規則どおり、既存の親ディレクトリへの移動は妨げない。ファイルは既存の `pkg/` に入る）。
+			- 正規の鍵 `canonical_key(root_real, rel)`: 親ディレクトリのうち存在する最も深いものの実パス（`os.path.realpath`）に、まだない残りの成分を足し、`root_real` からの相対の POSIX 表記にして畳んだもの。境界（下の3、4）と同じ解決の結果を使う。
 			- 部品は標準ライブラリだけを使い、言語のバックエンドからも import してよい（epic D-03 の許す「小さな部品」）。
 
 			境界（boundary.py。`check_paths(root_real, git_top, paths, *, pre_paths)`）。すべての前パスと後パス、と move-file の `request.args.from`・`request.args.to`（D-05）について:
@@ -124,6 +127,8 @@ design: {
 			- `check_state_dir(state_dir, root_real, git_top)`: 状態ディレクトリの実パス（まだなければ、存在する最も深い祖先の実パスに残りを足したもの）が、`root_real` の中か、`git_top` の中なら `STATE_DIR_INSIDE_TARGET`。状態ディレクトリを作る前に呼ぶ。
 			- 作るときは `mkdir(parents=True, mode=0o700)`。作れない・書けない（`OSError`）は `STATE_DIR_UNWRITABLE`（`details.path`、`details.errno`）。
 			- 配置: `plans/<plan_id>/plan.json`、`plans/<plan_id>/backup/<attempt>/`（D-06）。ロックは状態ディレクトリに置かない（D-06）。
+			- 状態ディレクトリの下のディレクトリ（`plans/`、`plans/<plan_id>/`、`backup/<attempt>/` とその下）を作る・ファイルを書く直前にも、その場所について同じ検査（存在する最も深い祖先の実パスに残りを足した道筋が、`root_real` と `git_tops` の外）を行う。
+			  状態ディレクトリの中のシンボリックリンク（例 `plans` → 対象の中）や、`--root` が状態ディレクトリの下にある配置（例 `--root` が `<state>/plans`）でも、対象の中に何も作らずに `STATE_DIR_INSIDE_TARGET` で止まる。
 
 			`save_plan(*, root, plan, language, operation, request, env=None, now=None) -> SavedPlan(plan_id, path)`:
 			1. `root_real`、`git_top`、状態ディレクトリの検査（F-06）。
@@ -155,26 +160,35 @@ design: {
 			4. 条件1、境界（D-04）、`base_hashes` と今のファイルの一致（違うファイルをすべて集めて `PLAN_STALE`、`details.paths`）、条件2〜4（`PLAN_CONFLICT`）、move-file の先の検査（D-05 の手順3と同じ。`request` の形の誤りは `BACKEND_PROTOCOL_ERROR`）。
 			5. 退避: `plans/<plan_id>/backup/<UTC の時刻>-<乱数>/files/<前パス>` に、前パスの今のバイト列を書き（ハッシュが `base_hashes` と同じことを確かめる）、`manifest.json` にパスとモード（`st_mode & 0o7777`）を書く。退避に失敗したら `STATE_DIR_UNWRITABLE` で、対象に何も書かない。
 
+			対象への書き込みの固定（F-02）: 対象のファイルとディレクトリへの操作は、すべて「親の記述子」に対して `dir_fd` で行い、道筋の文字列では行わない。
+			- 親の記述子を開く `open_parent(rel)`: (1) 親ディレクトリの実パスを D-04 の3・4のとおりに求めて確かめる（`root_real`・`git_tops` の中、`.git` なし）。
+			  (2) 前検証の手順2で開いた `--root` の記述子から、その実パスの `root_real` からの相対の各成分を `os.open(成分, O_RDONLY | O_DIRECTORY | O_NOFOLLOW, dir_fd=…)` で1段ずつ開く。
+			  実パスの成分なので正しくはリンクを含まず、途中がリンクに置き換えられていれば開けない（`ELOOP`・`ENOTDIR`）ので `PATH_OUTSIDE_ROOT`（`reason: changed_during_apply`）にする。
+			- まだない親ディレクトリは、開けた最も深い記述子から `os.mkdir(名前, dir_fd=…)` で1段ずつ作り（日誌: `created_dir`）、作ったものを同じく `O_NOFOLLOW` で開く。
+			- ファイルの作成・読み取り・置き換え・改名・削除は、葉の名前と親の記述子で行う（`os.open(…, dir_fd=)`、`os.replace(…, src_dir_fd=, dst_dir_fd=)`、`os.rename`、`os.unlink(…, dir_fd=)`、`os.rmdir(…, dir_fd=)`）。葉は常に `O_NOFOLLOW` で開く。
+			これにより、確かめた後に途中のディレクトリが置き換えられても、対象の外へは書かない。一時ファイルの作成や親の作成も、この記述子の下でだけ行う（境界の確認より前に対象の外へ何かを作ることはない）。
+
 			書き込み（並びは決まった順: 編集だけ（パスの順）→ 移動（`from` の順）→ 作成（パスの順）→ 削除（パスの順）→ 空になったディレクトリ → `applied` の記録）。各操作は日誌（journal）に、戻すための記録を足してから次へ進む:
-			- 照合: 各ファイルの置き換え・作成・削除の直前に、(a) 前パスなら `O_NOFOLLOW` で読んだハッシュを `base_hashes` と比べ（違えば `PLAN_STALE`）、
-			  (b) 触るパス（前パスと、移動・作成の先）について D-04 の境界を確かめ直す: 親ディレクトリの実パスが `root_real`（と `git_top`）の中（違えば `PATH_OUTSIDE_ROOT`）、前パスそのものがシンボリックリンクでない（違えば `PATH_IS_SYMLINK`）（epic D-06 手順5、F-02）。
-			  どちらも違えば、その code を起こして戻しへ（戻せないファイルがあれば `APPLY_FAILED_PARTIAL`）。
-			- 編集だけ: 同じディレクトリに `.<名前>.sem-refactor-<乱数>.tmp` を `O_CREAT | O_EXCL | O_NOFOLLOW` で作り、新しい内容を書いて `fsync`、元のモードを `chmod`、照合、`os.replace`。日誌: `replaced(path)`。
-			- 移動: 先の親ディレクトリを、ないところから1つずつ `mkdir` し（日誌: `created_dir`）、照合し、先を `O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW` で作り（日誌: `created_file(to)`）、内容（編集があれば `new_content`、なければ元のバイト列）を書いて `fsync`、元のモードを `os.fchmod` で付け直し（umask で削られた実行ビットなどを戻す）、元を消す直前にもう一度、元のハッシュと境界を照合して（違えば `PLAN_STALE` などで戻しへ。先は `created_file` の戻しで消える）、元を `unlink`（日誌: `unlinked(from)`）。
-			  照合は、前パスを置き換える・改名する・消す操作のそれぞれの直前に行う（移動では、先を作る前と、元を消す前の2回）。
-			  先がすでにある（`FileExistsError`）なら `PLAN_CONFLICT`。大文字・小文字だけの改名（`from` と `to` が畳んだ名前で等しい）は、照合の後、元を同じディレクトリの一時名へ `os.rename`（日誌: `renamed(from, tmp)`）してから、先を同じく排他的に作って書き、モードを付け直し（日誌: `created_file(to)`）、一時名を `unlink` する（日誌: `removed_tmp(tmp, from)`）。
-			- 作成: 親を同じく作り、先を排他的に作る（モードは `0o666` と umask。元がないので付け直さない）。`FileExistsError` は `PLAN_CONFLICT`。日誌: `created_file`。
+			- 照合: 前パスを置き換える・改名する・消す操作のそれぞれの直前に、親の記述子から葉を `O_NOFOLLOW` で開いて読んだハッシュを `base_hashes` と比べる（違えば `PLAN_STALE`。葉がリンクなら `PATH_IS_SYMLINK`）。
+			  親の記述子は、ファイルごとに `open_parent` で開き直す（そのとき境界を確かめ直す。epic D-06 手順5、F-02）。違えば、その code を起こして戻しへ。
+			- 編集だけ: 親の記述子の下に `.<名前>.sem-refactor-<乱数>.tmp` を `O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW` で作り、新しい内容を書いて `fsync`、元のモードを `os.fchmod`、照合、`os.replace`。日誌: `replaced(path, written_hash)`。
+			- 移動: 先の親の記述子を（なければ作って）開き、照合し、先を `O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW` で作り（日誌: `created_file(to, written_hash)`）、内容（編集があれば `new_content`、なければ元のバイト列）を書いて `fsync`、元のモードを `os.fchmod` で付け直し（umask で削られた実行ビットなどを戻す）、
+			  元を消す直前にもう一度照合して（違えば戻しへ。先は `created_file` の戻しで消える）、元を `unlink`（日誌: `unlinked(from)`）。先がすでにある（`FileExistsError`）なら `PLAN_CONFLICT`。
+			  大文字・小文字だけの改名（`from` と `to` が畳んだ名前で等しい）は、照合の後、元を同じ親の記述子の下の一時名へ改名（日誌: `renamed(from, tmp)`）してから、先を同じく排他的に作って書き、モードを付け直し（日誌: `created_file(to, written_hash)`）、一時名を `unlink` する（日誌: `removed_tmp(tmp, from)`）。
+			- 作成: 親を同じく開き（なければ作り）、先を排他的に作る（モードは `0o666` と umask。元がないので付け直さない）。`FileExistsError` は `PLAN_CONFLICT`。日誌: `created_file(path, written_hash)`。
 			- 削除: 照合してから `unlink`。日誌: `unlinked`。
-			- 空になったディレクトリ: 移動元と削除のパスの親ディレクトリを深い順に見て、`--root` 自身より下で、シンボリックリンクでなく、空なら `rmdir`（日誌: `removed_dir`）し、その親も同じく見る。空でなければそこで止める。
+			- 空になったディレクトリ: 移動元と削除のパスの親ディレクトリを深い順に見て、`--root` 自身より下で、シンボリックリンクでなく、空なら、その親の記述子から `rmdir`（日誌: `removed_dir`）し、その親も同じく見る。空でなければそこで止める。
 			- 記録: `mark_applied`（D-05）。失敗したら、それも書き込みの失敗として戻す。
 			- Git の index は触らない。対象の中に作る一時ファイルは、成功・失敗とも消す。
 
-			戻し（書き込みの途中で例外、`KeyboardInterrupt` を含む）: 日誌を逆順にたどる。
-			`replaced` は退避の内容とモードで同じ一時ファイルと `os.replace` の手順で戻す。`created_file` は `unlink`。`created_dir` は `rmdir`。`unlinked` は退避から `O_EXCL` で作り直してモードを戻す。`removed_tmp(tmp, from)` は `from` の退避から一時名 `tmp` を `O_EXCL` で作り直してモードを戻す（続く `renamed` の戻しが一時名を元の名前へ戻す）。`renamed` は一時名を元の名前へ `os.rename`。`removed_dir` は `mkdir`。
-			1つの戻しが失敗しても続け、失敗したパスを集める。全部戻せたら、原因が `PLAN_STALE`・`PLAN_CONFLICT`・`PATH_OUTSIDE_ROOT`・`PATH_IS_SYMLINK` ならその code（終了コード3）、ほかは `APPLY_FAILED_ROLLED_BACK`（5、`details.cause` に原因の code か例外の型名と message、`details.backup_dir`）。
-			戻せないものがあれば `APPLY_FAILED_PARTIAL`（6、`details.unrestored`、`details.backup_dir`、`details.cause`）。どちらも `status` は `ready` のまま。
+			戻し（書き込みの途中で例外、`KeyboardInterrupt` を含む）: 日誌を逆順にたどる。戻しの操作も、上と同じく `open_parent` で境界を確かめ直した親の記述子の下でだけ行い、開けなければ（境界の違反、途中の置き換え）そのパスを戻さずに「戻せない」に入れる。
+			sem-refactor が書いた後に外から変えられたものは戻しで消さない（F-01 の保護）: `replaced` と `created_file` は、今の内容のハッシュが日誌の `written_hash` と同じときだけ戻し、違えば触らずに「戻せない」（`reason: modified_after_write`）に入れる。
+			`replaced` は退避の内容とモードで、同じ一時ファイルと `os.replace` の手順で戻す。`created_file` は `unlink`。`created_dir` は空なら `rmdir`（空でなければ「戻せない」）。`unlinked` は退避から `O_EXCL` で作り直してモードを戻す（先にあれば「戻せない」）。
+			`removed_tmp(tmp, from)` は `from` の退避から一時名 `tmp` を `O_EXCL` で作り直してモードを戻す（続く `renamed` の戻しが一時名を元の名前へ戻す）。`renamed` は一時名を元の名前へ改名する（元の名前が先にあれば「戻せない」）。`removed_dir` は `mkdir`。
+			1つの戻しが失敗しても続け、戻せなかったパスと理由を集める。全部戻せたら、原因が `PLAN_STALE`・`PLAN_CONFLICT`・`PATH_OUTSIDE_ROOT`・`PATH_IS_SYMLINK` ならその code（終了コード3）、ほかは `APPLY_FAILED_ROLLED_BACK`（5、`details.cause` に原因の code か例外の型名と message、`details.backup_dir`）。
+			戻せないものがあれば `APPLY_FAILED_PARTIAL`（6、`details.unrestored: [{path, reason}]`、`details.backup_dir`、`details.cause`）。どちらも `status` は `ready` のまま。
 
-			書き込みの操作 `FileOps`: `open_exclusive`、`write_all`、`fsync`、`chmod`、`replace`、`rename`、`unlink`、`mkdir`、`rmdir`、`hash_file` を持つ小さな class。テストは、N 回目の呼び出しで `OSError` を起こす、照合の直前にファイルを書き換える、照合の直前に途中のディレクトリを外を指すシンボリックリンクに置き換える、戻しの操作も失敗させる、を差し替えで行う。
+			書き込みの操作 `FileOps`: `open_parent`、`open_exclusive`、`write_all`、`fsync`、`fchmod`、`replace`、`rename`、`unlink`、`mkdir`、`rmdir`、`hash_file` を持つ小さな class（すべて親の記述子と葉の名前を受け取る）。テストは、書いた後に外からファイルを書き換える、N 回目の呼び出しで `OSError` を起こす、照合の直前にファイルを書き換える、照合の直前に途中のディレクトリを外を指すシンボリックリンクに置き換える、戻しの操作も失敗させる、を差し替えで行う。
 
 			`result`: `{plan_id, status: "applied", edited: [path], moved: [{from, to}], created: [path], deleted: [path], directories_created: [path], directories_removed: [path]}`（パスは `--root` からの相対、並びは書いた順）。
 			"""
@@ -190,5 +204,5 @@ compatibility: """
 risks: [
 	"大文字・小文字の区別の判定は、成分の大文字・小文字を入れ替えた道筋の有無で行うので、同じディレクトリに大文字・小文字だけ違う名前が別に並ぶ区別するファイルシステムでは、区別すると正しく判定する（inode が違う）。判定できないときは区別しない側に倒し、衝突を多めに拒否する",
 	"macOS の CI のランナーのファイルシステムは大文字・小文字を区別しない前提で、大文字・小文字だけの改名のテストが走る。区別するなら、そのテストは飛ぶ（R-03 の受け入れの条件のとおり）",
-	"置き換え直前の照合（内容と境界）と書き込みの間の競合は防げない（README に書く）。`flock` は助言的で、sem-refactor 以外のプロセスは止めない",
+	"置き換え直前の照合（内容）と置き換えの間の、同じファイルへの外からの書き込みの競合は防げない（README に書く）。途中のディレクトリの置き換えは、親の記述子に固定するので対象の外へは書かない。`flock` は助言的で、sem-refactor 以外のプロセスは止めない",
 ]

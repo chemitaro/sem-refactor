@@ -7,5 +7,7 @@ from pkg.base import Base
 class Widget(Base):
     def score(self):
         return OFFSET + 2
+
+
 def identity(value):
     return value

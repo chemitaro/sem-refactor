@@ -3,8 +3,10 @@ import stat
 from pathlib import Path, PurePosixPath
 
 from .environment import Environment, resolve_environment
+from .layout import tidy_module
 from .movefile import ImportChange, check_imports, validate_move
 from .protocol import BackendError, Request
+from .source import decode_source
 from .symbols import qualified_name, resolve_symbol
 from .workspace import (
     OperationResult,
@@ -181,6 +183,20 @@ def move_symbol(request: Request, cwd: Path) -> dict[str, object]:
             before_rope = originals | {path: (shadow / path).read_bytes() for path in rewritten}
             offset = move.location.offset(project.read_source(move.source))
             events.extend(project.move_global(move.source, offset, move.destination))
+
+            tidied_sources: dict[str, str] = {}
+            for path in (move.source, move.destination):
+                final = project.read_source(path)
+                original_bytes = originals.get(path)
+                original = decode_source(original_bytes) if original_bytes is not None else None
+                tidied = tidy_module(original, final, keep_header=path == move.destination)
+                if tidied != final:
+                    tidied_sources[path] = tidied
+            if tidied_sources:
+                changes = project.changes()
+                for path, content in tidied_sources.items():
+                    changes.edit(path, content)
+                events.extend(project.apply_changes(changes))
         warnings = move.check_result(originals, before_rope, _python_sources(shadow))
         return OperationResult(tuple(events), warnings)
 

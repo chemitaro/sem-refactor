@@ -1,10 +1,14 @@
 import ast
 import io
+import re
+import tokenize
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from .source import try_parse_module
 
 _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+_CODING_COOKIE = re.compile(r"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)", re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -47,8 +51,8 @@ def _tidy_gap(gap: list[str], previous: _Segment, following: _Segment) -> list[s
     return gap[: min(leading, 2)] + gap[leading:]
 
 
-def _nonblank_lines(text: str) -> list[str]:
-    return [line.removesuffix("\n") for line in io.StringIO(text) if line.strip()]
+def _nonblank_lines(lines: Iterable[str]) -> list[str]:
+    return [line.removesuffix("\n") for line in lines if line.strip()]
 
 
 def _header_keys(module: ast.Module, segments: list[_Segment]) -> list[str]:
@@ -67,6 +71,23 @@ def _header_keys(module: ast.Module, segments: list[_Segment]) -> list[str]:
     return [segment.key for segment in segments if segment.start < header_stop]
 
 
+def _file_directives(leading_gap: list[str]) -> set[int]:
+    if not leading_gap:
+        return set()
+    fixed: set[int] = {0} if leading_gap[0].startswith("#!") else set()
+    for index, line in enumerate(leading_gap[:2]):
+        if _CODING_COOKIE.match(line):
+            prefix = "".join(leading_gap[: index + 1]).encode()
+            try:
+                _, consumed = tokenize.detect_encoding(io.BytesIO(prefix).readline)
+            except SyntaxError:
+                break
+            if len(consumed) == index + 1:
+                fixed.add(index)
+            break
+    return fixed
+
+
 def _restore_header(lines: list[str], segments: list[_Segment], header: list[str]) -> str | None:
     if not header:
         return None
@@ -83,12 +104,13 @@ def _restore_header(lines: list[str], segments: list[_Segment], header: list[str
     if end == len(indexes):
         return None
 
-    header_lines: list[str] = []
+    fixed = _file_directives(lines[: segments[0].start])
+    header_lines = [lines[index] for index in sorted(fixed)]
     moved_lines: list[str] = []
     start = 0
     for index, segment in enumerate(segments[:end]):
         group = header_lines if index in indexes else moved_lines
-        group.extend(lines[start : segment.stop])
+        group.extend(lines[line] for line in range(start, segment.stop) if line not in fixed)
         start = segment.stop
     # Preserve the line boundary if the header previously ended an unterminated file.
     header_lines[-1] = header_lines[-1].removesuffix("\n") + "\n"
@@ -104,11 +126,8 @@ def tidy_module(original: str | None, final: str, *, keep_header: bool) -> str:
 
     lines = list(io.StringIO(final))
     segments = _segments(final_module, lines)
-    original_segments = (
-        _segments(original_module, list(io.StringIO(original)))
-        if original_module is not None and original is not None
-        else []
-    )
+    original_lines = list(io.StringIO(original)) if original is not None else []
+    original_segments = _segments(original_module, original_lines) if original_module else []
     reordered = final
     if keep_header and original_module is not None:
         header = _header_keys(original_module, original_segments)
@@ -121,17 +140,20 @@ def tidy_module(original: str | None, final: str, *, keep_header: bool) -> str:
             lines = list(io.StringIO(restored))
             segments = _segments(restored_module, lines)
 
-    original_pairs = {
-        (previous.key, following.key)
-        for previous, following in zip(original_segments, original_segments[1:], strict=False)
-    }
+    original_gaps: dict[tuple[str, str], list[str]] = {}
+    for previous, following in zip(original_segments, original_segments[1:], strict=False):
+        pair = (previous.key, following.key)
+        original_gaps.setdefault(pair, original_lines[previous.stop : following.start])
 
     result = lines[: segments[0].start] if segments else lines.copy()
     for previous, following in zip(segments, segments[1:], strict=False):
         result.append(previous.key)
         gap = lines[previous.stop : following.start]
-        if (previous.key, following.key) not in original_pairs:
+        original_gap = original_gaps.get((previous.key, following.key))
+        if original_gap is None:
             gap = _tidy_gap(gap, previous, following)
+        elif _nonblank_lines(gap) == _nonblank_lines(original_gap):
+            gap = original_gap
         result.extend(gap)
     if segments:
         result.append(segments[-1].key)
@@ -148,7 +170,7 @@ def tidy_module(original: str | None, final: str, *, keep_header: bool) -> str:
             result[-1] = result[-1].removesuffix("\n") + "\n"
 
     tidied = "".join(result)
-    nonblank = _nonblank_lines(reordered)
+    nonblank = _nonblank_lines(io.StringIO(reordered))
     if not segments and not nonblank:
         return ""
-    return tidied if _nonblank_lines(tidied) == nonblank else final
+    return tidied if _nonblank_lines(io.StringIO(tidied)) == nonblank else final

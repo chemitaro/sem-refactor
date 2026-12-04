@@ -205,3 +205,57 @@ def test_tidy_restores_only_a_complete_destination_header(
     original: str, final: str, keep_header: bool, expected: str
 ) -> None:
     assert tidy_module(original, final, keep_header=keep_header) == expected
+
+
+def test_tidy_restores_a_gap_between_the_same_statements() -> None:
+    docstring = '"""Utilities."""\n'
+    first = "def first():\n    return 1\n"
+    second = "def second():\n    return 2\n"
+    third = "def third():\n    return 3\n"
+    expected = docstring + "\n\n" + first + "\n\n" + second
+
+    assert (
+        tidy_module(
+            expected + "\n\n" + third,
+            docstring + first + "\n\n" + second + "\n\n",
+            keep_header=False,
+        )
+        == expected
+    )
+
+
+def test_tidy_keeps_rope_gap_when_its_comment_changed() -> None:
+    original = "first = 1\n\n\n# Old comment\nsecond = 2\n"
+    final = "first = 1\n# New comment\nsecond = 2\n"
+
+    assert tidy_module(original, final, keep_header=False) == final
+
+
+def test_tidy_uses_first_original_gap_for_repeated_pairs() -> None:
+    original = "a = 1\n\n\nb = 2\na = 1\nb = 2\n"
+    final = "a = 1\nb = 2\n"
+
+    assert tidy_module(original, final, keep_header=False) == "a = 1\n\n\nb = 2\n"
+
+
+@pytest.mark.parametrize(
+    ("preamble", "comment"),
+    [
+        ("# coding: latin-1\n", "# Stay with moved\n"),
+        ("#!/usr/bin/env python3\n", "# Stay with moved\n"),
+        ("", "# One\n# Two\n# coding: latin-1\n"),
+        ("", "\\\n# coding: latin-1\n"),
+    ],
+    ids=["first-line-cookie", "shebang", "third-line-comment", "ineffective-second-line-cookie"],
+)
+def test_tidy_keeps_only_file_directives_above_the_restored_header(
+    preamble: str, comment: str
+) -> None:
+    docstring = '"""Dest."""\n'
+    moved = "def moved(): pass\n"
+
+    tidied = tidy_module(
+        preamble + docstring, preamble + comment + moved + docstring, keep_header=True
+    )
+
+    assert tidied == preamble + docstring + "\n\n" + comment + moved

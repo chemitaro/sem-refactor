@@ -1,4 +1,6 @@
 import ast
+import io
+import tokenize
 
 from .protocol import BackendError
 
@@ -27,3 +29,9 @@ def try_parse_module(content: bytes | str) -> ast.Module | None:
         return ast.parse(content)
     except SyntaxError:
         return None
+
+
+def decode_source(content: bytes) -> str:
+    encoding, _ = tokenize.detect_encoding(io.BytesIO(content).readline)
+    with io.StringIO(content.decode(encoding), newline=None) as stream:
+        return stream.read()

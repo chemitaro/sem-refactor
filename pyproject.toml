@@ -7,7 +7,7 @@ name = "sem-refactor"
 version = "0.1.0"
 description = "External semantic refactoring CLI for coding agents"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["rope>=1.15,<2"]
 
 [project.scripts]
 sem-refactor = "sem_refactor.cli:entrypoint"
@@ -22,6 +22,7 @@ packages = ["src/sem_refactor"]
 target-version = "py311"
 line-length = 100
 include = ["src/**/*.py", "tests/**/*.py"]
+extend-exclude = ["tests/fixtures"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM"]
@@ -30,7 +31,9 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM"]
 typeCheckingMode = "strict"
 pythonVersion = "3.11"
 include = ["src", "tests"]
+exclude = ["tests/fixtures"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
+norecursedirs = ["fixtures"]

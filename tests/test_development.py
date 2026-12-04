@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_development_workflow() -> None:
     config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert config["project"]["dependencies"] == []
+    assert config["project"]["dependencies"] == ["rope>=1.15,<2"]
     assert {dep.split(">=")[0] for dep in config["dependency-groups"]["dev"]} == {
         "ruff",
         "pyright",

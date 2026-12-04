@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import subprocess
 from pathlib import Path
@@ -191,8 +192,13 @@ def test_doctor_skips_backends_when_root_or_state_is_unusable(
 
 def test_doctor_default_backends_report_uninstalled(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    def missing_backend(_name: str) -> None:
+        return None
+
+    monkeypatch.setattr(importlib.util, "find_spec", missing_backend)
     root = tmp_path / "target"
     root.mkdir()
     status, envelope = invoke(capsys, "doctor", "--root", str(root))

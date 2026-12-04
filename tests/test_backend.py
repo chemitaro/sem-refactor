@@ -116,6 +116,7 @@ def test_backend_start_failure(
         binary.touch()
     if command_kind == "node_only":
         binary.chmod(0o700)
+        monkeypatch.setattr(backend, "TYPESCRIPT_BACKEND", tmp_path / "missing.mjs")
     monkeypatch.setenv("PATH", str(tmp_path))
     if command_kind in ("missing", "non_executable"):
         monkeypatch.setitem(backend.LAUNCHERS, language, lambda: [str(binary)])

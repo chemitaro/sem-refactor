@@ -195,6 +195,8 @@ def test_doctor_default_backends_report_uninstalled(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    monkeypatch.setattr(backend, "TYPESCRIPT_BACKEND", tmp_path / "missing.mjs")
+
     def missing_backend(_name: str) -> None:
         return None
 

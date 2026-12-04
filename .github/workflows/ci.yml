@@ -23,6 +23,34 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: backends/typescript/package.json
+      - run: pnpm install --frozen-lockfile
+        working-directory: backends/typescript
+      - run: pnpm run check
+        working-directory: backends/typescript
+      - run: pnpm run build
+        working-directory: backends/typescript
+      - run: git diff --exit-code -- src/sem_refactor/backends/typescript/backend.mjs
+      - name: Verify TypeScript backend in the wheel
+        run: |
+          wheel_dir=$(mktemp -d)
+          trap 'rm -r "$wheel_dir"' EXIT
+          uv build --wheel --out-dir "$wheel_dir"
+          python3 - "$wheel_dir" <<'PY'
+          import sys
+          import zipfile
+          from pathlib import Path
+
+          wheel, = Path(sys.argv[1]).glob("*.whl")
+          with zipfile.ZipFile(wheel) as archive:
+              if "sem_refactor/backends/typescript/backend.mjs" not in archive.namelist():
+                  sys.exit("The wheel does not contain the TypeScript backend")
+          PY
       - run: uv sync --locked
       - run: uv run ruff check
       - run: uv run ruff format --check

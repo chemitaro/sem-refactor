@@ -21,6 +21,7 @@ from .changeplan import object_field, string_field
 from .errors import SemRefactorError
 
 PROTOCOL = "sem-refactor.backend/v1"
+TYPESCRIPT_BACKEND: Path = Path(__file__).resolve().parent / "backends/typescript/backend.mjs"
 GRACE = 2.0
 _POLL_INTERVAL = 0.1
 _TIMEOUT_HINT = "Increase --timeout."
@@ -78,10 +79,9 @@ def _launch_typescript() -> list[str]:
     node = shutil.which("node")
     if node is None:
         raise _start_error("typescript", "node_not_found")
-    script = Path(__file__).resolve().parent / "backends/typescript/backend.mjs"
-    if not script.is_file():
+    if not TYPESCRIPT_BACKEND.is_file():
         raise _start_error("typescript", "not_installed")
-    return [node, str(script)]
+    return [node, str(TYPESCRIPT_BACKEND)]
 
 
 LAUNCHERS: dict[str, Callable[[], list[str]]] = {

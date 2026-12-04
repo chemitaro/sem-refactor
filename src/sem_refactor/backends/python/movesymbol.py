@@ -15,7 +15,7 @@ from typing import NoReturn
 
 from .movefile import containing_folder, file_package, from_module, has_initializer, package_chain
 from .protocol import BackendError
-from .source import parse_module, try_parse_module
+from .source import decode_source, parse_module, try_parse_module
 from .symbols import SymbolLocation, bindings, character_column, qualified_name, statements
 from .workspace import Warning, read_source, source_lstat
 
@@ -523,9 +523,7 @@ def _apply_import_rewrites(
     *,
     destination: bool,
 ) -> str:
-    encoding, _ = tokenize.detect_encoding(io.BytesIO(content).readline)
-    with io.StringIO(content.decode(encoding), newline=None) as stream:
-        text = stream.read()
+    text = decode_source(content)
     lines = text.split("\n")
     offsets = [0]
     for line in lines:

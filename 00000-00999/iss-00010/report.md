@@ -48,3 +48,8 @@ ID: "iss-00010"
   - 事後の検査では元・Rope の直前・最終の内容を用い、名前の import とモジュール属性の参照を索引化して漏れと外部の利用を確認する。理由・パス・行順で先頭の誤りを選び、ほかの件数も返す。Rope が消した未使用 import の警告はパス・名前順。移動先に定義が0件のときの行は1、複数件のときは2件目の行を使う。
   - 先行テストで相対 import、複数の名前の文の分割、新しい循環 import、残った参照の優先順と件数を順に確認した。Python 3.11.10・3.14.10 の隔離環境でも S-02 の対象を各42件確認した。
   - `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 47eb796` が終了コード0。pytest は734件成功、59件スキップ、既存の Rope 非推奨警告2件。開始時に失敗した子プロセス寿命のテストは今回成功した。
+
+- S-03 完了 `c73fadbde4f9eef0490ef99a2a2afd733dd1e762`。T-09 の5ケース（`class_existing`、`class_new`、`function_new`、`variable_existing`、`variable_new`）と T-10 の回帰を検証した。プレビュー前後で対象のバイト列とパスが一致し、適用後の木が5つの期待の木と一致する。Git の状態は意図した編集・作成と無視される `.venv/` のみ。文字列参照の `LEFTOVER_REFERENCE`、`IMPORT_REMOVED`、既存・新規モジュールの利用側と再エクスポートを確認した。
+  - fixture で観察した Rope の空行や import 順を期待の木に固定した。適用後の子プロセスは `-I -B` で起動し、隔離モードが `PYTHONPATH` を自動で取り込まないため、テストが指定した2パスを子プロセス内で明示的に `sys.path` に加える。README の開発節に対応範囲と NFKC 綴りのエンジン制約を記載した。
+  - `uv run pytest -q tests/test_python_integration.py` は10件成功。最後の通し5ケースは `-k move_symbol` で Python 3.15.2、3.11.10、3.14.10 の各環境で成功。移動先の親の途中が通常ファイルの場合と、新規移動先で循環が生じる事後検査も補った。
+  - `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 47eb796` が終了コード0。pytest は741件成功、TypeScript テスト依存の未配置で59件スキップ、既存の Rope 非推奨警告2件。開始時に失敗した子プロセス寿命のテストは今回成功した。

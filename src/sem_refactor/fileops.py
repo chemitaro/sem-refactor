@@ -1,6 +1,7 @@
 import errno
 import hashlib
 import os
+import signal
 import stat
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
@@ -9,6 +10,16 @@ from pathlib import Path
 from .boundary import checked_parent, outside, symlink_source
 
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+@contextmanager
+def defer_interrupt() -> Generator[None, None, None]:
+    # Deliver Ctrl-C only after a successful mutation has been recorded.
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
 
 
 def hash_bytes(content: bytes) -> str:
@@ -36,12 +47,13 @@ class FileOps:
                 except FileNotFoundError:
                     if on_create is None:
                         raise
-                    try:
-                        self.mkdir(directory_fd, name, 0o777)
-                    except FileExistsError:
-                        pass
-                    else:
-                        on_create(prefix.as_posix())
+                    with defer_interrupt():
+                        try:
+                            self.mkdir(directory_fd, name, 0o777)
+                        except FileExistsError:
+                            pass
+                        else:
+                            on_create(prefix.as_posix())
                     try:
                         child_fd = os.open(name, DIRECTORY_FLAGS, dir_fd=directory_fd)
                     except OSError as exc:

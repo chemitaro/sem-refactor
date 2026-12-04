@@ -67,14 +67,18 @@ design: {
 	"D-04": {
 		title: "一時ファイルの内容の確認と O_NOFOLLOW の回帰テスト（apply.py）"
 		text: """
-			- `Transaction.verify_written_temporary(parent_fd, temporary, fd, path, written_hash)`: (1) `ops.is_open_file(parent_fd, temporary, fd)` でなければ今の `verify_temporary` と同じく日誌の一時ファイルの項目を外して `outside(path, "changed_during_apply")`。
-			  (2) `ops.read_file(parent_fd, temporary, <一時ファイルの相対パス>)`（`O_NOFOLLOW`）で読み直し、`hash_bytes` が `written_hash` と違えば `outside(path, "changed_during_apply")`（この一時ファイルは自分の inode なので日誌に残し、戻しが消す）。(3) 読んだ後にもう一度 (1) を確かめる。
-			- `edit` は、置き換えの直前（`defer_interrupt` の中、`recheck_parent` の後）に `verify_temporary` の代わりにこれを呼ぶ。`move_case_only` は内容を書かない改名なので今のまま。
-			- 戻しの `restore_replaced` も、一時ファイルに退避の内容を書いた後、置き換えの前に同じ確かめ（`written_hash` は退避の `hash`）をし、違えば今の `except` が自分の一時ファイルを消して、その項目は `unrestored`（`reason: changed_during_apply`）になる。
+			- 一時ファイルへの書き込みは `Transaction.write_verified_temporary(parent_fd, temporary, fd, path, content, mode) -> os.stat_result` に集める（最終品質ゲート attempt 01 の FQG-SEC-01・FQG-DATA-02 による直し）:
+			  (1) `write_all` と `fsync`。(2) `os.fstat(fd)` を控える（控え）。(3) `ops.is_open_file(parent_fd, temporary, fd)` でなければ今の `verify_temporary` と同じく `outside(path, "changed_during_apply")`（日誌の一時ファイルの項目は外す）。
+			  (4) まだ権限が `0o600` のうちに、`ops.read_file(parent_fd, temporary, <一時ファイルの相対パス>)`（`O_NOFOLLOW`）で読み直し、`hash_bytes` が書いた内容と違えば `outside(path, "changed_during_apply")`（自分の inode なので日誌に残し、戻しが消す）。
+			  (5) 読んだ後に、`lstat` した一時ファイルが (3) と同じ inode で、`st_size` と `st_mtime_ns` が控えと同じことを確かめ、違えば (4) と同じ誤り。(6) `fchmod(mode)`（`mode` が `None` でなければ）。控えを返す。
+			- 置き換えの直前の確かめは、今と同じく軽いものだけにする（読み直しで置き換えまでの窓を広げない）: `Transaction.verify_temporary_unchanged(parent_fd, temporary, fd, path, snapshot)` は、`is_open_file` に加えて `lstat` の `st_size` と `st_mtime_ns` が控えと同じことを確かめ、違えば `outside(path, "changed_during_apply")`。
+			- `edit` の順: `write_verified_temporary`（`defer_interrupt` の外）→ 今どおりの対象のハッシュの確かめ（`self.verify`）→ `defer_interrupt` の中で `recheck_parent` → `verify_temporary_unchanged` → `replace`。`move_case_only` は内容を書かない改名なので今のまま。
+			- 戻しの `restore_replaced` の順: `require_written_file` → 退避を読む → 一時ファイルを確保 → `write_verified_temporary`（`written_hash` は退避の `hash`、`mode` は退避の `mode`）→ `require_written_file` → `recheck_parent` → `verify_temporary_unchanged` → `replace`。失敗は今の `except` が自分の一時ファイルを消し、その項目は `unrestored`（`reason: changed_during_apply`）。
+			- 残る限界: `st_mtime_ns` の粒度が粗いファイルシステムで、読み直しの間に同じ大きさで書き換えられると、(5) で気づけないことがある（同じ利用者の競合で、epic の constraints が対象外とする範囲）。
 			- `O_NOFOLLOW` の経路は今のまま（`FileOps.read_file`、`open_parent` の `DIRECTORY_FLAGS`、`open_exclusive`、`state.load_plan`）に、D-03 の `_read_backup` と `_write_backup` を足す。回帰テストは、同じ内容のファイルへのシンボリックリンクに葉を差し替えて、ハッシュでは気づけず `O_NOFOLLOW` だけが拒む状況を作る:
 			  対象の前のパス（`state.validate_plan` の後に差し替え → `PATH_IS_SYMLINK`、終了コード 3）、退避のファイル（戻しの前に差し替え → `BACKUP_CORRUPT`）、計画の `plan.json`（同じ内容の写しへのリンク → `BACKEND_PROTOCOL_ERROR`、終了コード 4）、
 			  途中のディレクトリ（`fileops` が使う `checked_parent` を包み、境界の確認の直後に同じ内容の外のディレクトリへのリンクに差し替え → `PATH_OUTSIDE_ROOT`、`reason: changed_during_apply`）。どれも対象と外のディレクトリに何も書かれないことを確かめる。
-			- 継ぎ目: `FileOps.write_all` を包んで、書いた後に同じ一時ファイルを名前で `r+b` に開いて別の内容を書き込む（inode は同じ）。
+			- 継ぎ目: `FileOps.write_all` を包んで、書いた後に同じ一時ファイルを名前で `r+b` に開いて別の内容を書き込む（inode は同じ）。読み直しの途中の変化は、`FileOps.read_file` を包み、一時ファイルを読んだ直後に、別の大きさの内容を書き込む・親のディレクトリを外へ移す、で起こす。
 			"""
 		satisfies: ["R-04", "F-03", "F-02"]
 	}
@@ -92,7 +96,8 @@ design: {
 	"D-06": {
 		title: "状態ディレクトリの作りかけを残さない（state.py、apply.py、backend.py）"
 		text: """
-			- `state.save_plan`: 計画のディレクトリを作る繰り返しを、片付けの `try`（今の `except BaseException`）の中に入れ、ディレクトリの作成と変数への代入を `defer_interrupt()` の中で行う。片付けは、作ったときだけ今どおり `plan.json`・`diff.patch` を消して `rmdir` する。
+			- `state.save_plan`: 計画のディレクトリを作る繰り返しを、片付けの `try`（今の `except BaseException`）の中に入れ、ディレクトリの作成と変数への代入を `defer_interrupt()` の中で行う。片付けは、作ったときだけ、`state.check_state_dir` の後にその計画のディレクトリを `shutil.rmtree` で消す（中の `.plan-*` の一時ファイルも含む。最終品質ゲート attempt 01 の FQG-REC-03 による直し）。
+			- `state._write_state_file`（`save_plan` と `mark_applied` が使う）: 一時ファイルを `tempfile.mkstemp(dir=..., prefix=".plan-")` で作り、作成と変数への代入を `defer_interrupt()` の中で行い、その後の書き込みと `os.replace` は今の `try`・`finally`（失敗したら一時ファイルを消す）の中で行う（FQG-REC-03）。
 			- `apply._backup`: 退避のディレクトリ（`<時刻>-<16進>`）の作成と代入を `defer_interrupt()` の中で行い、その後の全体を `try` で包む。失敗（`BaseException`）のときは、`state.check_state_dir` の後に `shutil.rmtree` でその退避のディレクトリを消し、`backup/` が空なら `rmdir` し（`OSError` は無視）、元の例外をそのまま上げる。成功した退避は今どおり残す（`details.backup_dir` が指す）。
 			- `backend.run_backend`（統括の回答 msg_58f80f5e68e6 で範囲に含めた部分だけ）: `work_dir` を `None` で始め、`try` の中で `defer_interrupt()` の中で `_make_work_directory` を呼んで代入し、`finally` の片付けは `work_dir` が `None` でないときだけ行う。`_make_work_directory` と run_backend のほかの行（時間制限、環境、HINTS）は変えない。
 			- `plans/`、`tmp/` の入れ物そのものは、ほかの実行と共有するので消さない。

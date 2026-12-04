@@ -228,6 +228,7 @@ state inside either with `STATE_DIR_INSIDE_TARGET`. Preview plans and their
 diffs live under `plans/<plan_id>/`. Use the same state directory for preview and
 apply. Apply backups live under `plans/<plan_id>/backup/<timestamp>-<suffix>/`.
 Each backup's `manifest.json` lists the original `path`, permissions in `mode`,
-the expected `sha256`, and the relative backup `file` (for example, `files/0`).
+the expected `sha256`, the `size` in bytes, and the relative backup `file`
+(for example, `files/0`).
 The Skill installer also uses external state for conflict backups and
 rejects state that overlaps the Skill destination when using `--force`.

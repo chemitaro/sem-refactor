@@ -15,6 +15,7 @@ ID: "iss-00015"
 ## Verification
 - 開始点 `105b1d7`: `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 105b1d7` は終了コード 0（740 passed、127 skipped）。`SEM_REFACTOR_E2E=1 uv run pytest tests/e2e -v` は対象なしで終了コード 4。
 - S-01（`4ac7793e66305e797f7a977ff7a4cf98d1f73e59`）: `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 105b1d7` は終了コード 0。pytest は 752 passed, 127 skipped, 2 warnings in 75.14s (0:01:15)。
+- S-02（`842531045d449fa6f284a190bdd316560829c0b1`）: `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 105b1d7` は終了コード 0。pytest は 754 passed, 127 skipped, 2 warnings in 97.72s (0:01:37)。
 
 ## Residual Risks / Follow-ups
 

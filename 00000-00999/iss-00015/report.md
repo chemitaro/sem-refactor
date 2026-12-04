@@ -18,6 +18,8 @@ ID: "iss-00015"
 - S-01（`4ac7793e66305e797f7a977ff7a4cf98d1f73e59`）: `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 105b1d7` は終了コード 0。pytest は 752 passed, 127 skipped, 2 warnings in 75.14s (0:01:15)。
 - S-02（`842531045d449fa6f284a190bdd316560829c0b1`）: `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 105b1d7` は終了コード 0。pytest は 754 passed, 127 skipped, 2 warnings in 97.72s (0:01:37)。
 - S-03（`f5e0a36c984c1e84e03cbb2dcc82c36ce6f19162`）: `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`SEM_REFACTOR_E2E=1 uv run pytest tests/e2e -v`、`git diff --check 105b1d7` は終了コード 0。pytest は 758 passed, 128 skipped, 2 warnings in 78.72s (0:01:18)、1 passed in 13.53s。
+- S-04（`07a194951e2cb888f6908fa32f7a2680a9276cd5`）: `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`SEM_REFACTOR_E2E=1 uv run pytest tests/e2e -v`、`git diff --check 105b1d7` は終了コード 0。pytest は 759 passed, 128 skipped, 2 warnings in 94.27s (0:01:34)、1 passed in 16.28s。
+- S-04 の clean HEAD を外部インストールして README e2e を再実行し、両言語が合格した。
 
 ## Residual Risks / Follow-ups
 

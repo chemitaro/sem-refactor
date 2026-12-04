@@ -13,9 +13,11 @@ ID: "iss-00015"
 ## Outcome
 
 ## Verification
+
 - 開始点 `105b1d7`: `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 105b1d7` は終了コード 0（740 passed、127 skipped）。`SEM_REFACTOR_E2E=1 uv run pytest tests/e2e -v` は対象なしで終了コード 4。
 - S-01（`4ac7793e66305e797f7a977ff7a4cf98d1f73e59`）: `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 105b1d7` は終了コード 0。pytest は 752 passed, 127 skipped, 2 warnings in 75.14s (0:01:15)。
 - S-02（`842531045d449fa6f284a190bdd316560829c0b1`）: `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 105b1d7` は終了コード 0。pytest は 754 passed, 127 skipped, 2 warnings in 97.72s (0:01:37)。
+- S-03（`f5e0a36c984c1e84e03cbb2dcc82c36ce6f19162`）: `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`SEM_REFACTOR_E2E=1 uv run pytest tests/e2e -v`、`git diff --check 105b1d7` は終了コード 0。pytest は 758 passed, 128 skipped, 2 warnings in 78.72s (0:01:18)、1 passed in 13.53s。
 
 ## Residual Risks / Follow-ups
 
@@ -28,3 +30,7 @@ ID: "iss-00015"
 ## 逸脱と判断
 
 - Homebrew の Node.js は libsimdjson の欠落で起動できなかった。nodenv の Node.js 24.14.0 の実体がある bin を PATH の先頭にして検査した。既定の pytest で TypeScript の結合テスト用パッケージが不足した場合のスキップは、開始点で再現した。
+- e2e の fixture は実際の適用結果からコピーし、両言語で Cart の改名、inventory へのファイル移動、labels への describe の移動、利用側の import を確認した。
+- TypeScript バックエンドも一時ディレクトリ内で作業するように TMPDIR を指定した。シェルの初期化ファイルと外部 Git 作業ツリーの指定を継承しないようにした。
+- 最初の意図した失敗のツール出力に、pytest が継承した環境変数の値を表示した。環境の値を失敗表示に出さない修正と回帰テストを追加した。値は記録や Git に含めていない。
+- fixture 未作成を確認する実行中に文書の編集が重なり、作業ツリーの不変検査が差分を検出した。作業ツリーを固定して再検証した。

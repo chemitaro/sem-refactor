@@ -9,8 +9,8 @@ goal: "README と docs/reference.md を利用者向けに整え、README の印�
 steps: {
 	"S-01": {title: "README の囲みの取り出しの共通の部品（tests/readme_blocks.py）と、文書の静的な検査 tests/test_docs.py（D-04）を先に書き、README を D-01・D-02 のとおりに書き直す（10個の印の付いた囲み、対応範囲と制限、トラブルシュート、開発の節の整理）。SKILL.md は README と食い違うときだけ直す。確かめ: T-01、T-02、T-04。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "R-02", "F-01"], status: "done", session: "impl"}
 	"S-02": {title: "docs/reference.md（D-03）と、その検査を tests/test_docs.py に足す。確かめ: T-03。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-02"], status: "done", after: ["S-01"], session: "impl"}
-	"S-03": {title: "端から端のテスト tests/e2e/test_readme.py（D-05）と期待の結果の fixture tests/fixtures/e2e/{python,typescript}/。README の囲みが手元で通らなければ README を直す（CLI は変えない）。確かめ: T-05〜T-07 を SEM_REFACTOR_E2E=1 で手元で実行して合格。完了: test_commands と e2e のコマンドが通る。区切りのレビューなし", realizes: ["R-01", "R-03", "F-01", "F-02", "F-03"], status: "doing", after: ["S-02"], session: "impl"}
-	"S-04": {title: "CI のジョブ e2e（D-06）と tests/test_development.py の検査の追加。確かめ: T-08。完了: test_commands が通る（CI の合格は PR で確かめる）", realizes: ["R-04"], status: "todo", after: ["S-03"], session: "impl"}
+	"S-03": {title: "端から端のテスト tests/e2e/test_readme.py（D-05）と期待の結果の fixture tests/fixtures/e2e/{python,typescript}/。README の囲みが手元で通らなければ README を直す（CLI は変えない）。確かめ: T-05〜T-07 を SEM_REFACTOR_E2E=1 で手元で実行して合格。完了: test_commands と e2e のコマンドが通る。区切りのレビューなし", realizes: ["R-01", "R-03", "F-01", "F-02", "F-03"], status: "done", after: ["S-02"], session: "impl"}
+	"S-04": {title: "CI のジョブ e2e（D-06）と tests/test_development.py の検査の追加。確かめ: T-08。完了: test_commands が通る（CI の合格は PR で確かめる）", realizes: ["R-04"], status: "doing", after: ["S-03"], session: "impl"}
 }
 
 tests: {

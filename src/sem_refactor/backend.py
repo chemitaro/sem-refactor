@@ -8,11 +8,12 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping
-from contextlib import suppress
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from types import FrameType
 from typing import BinaryIO, NoReturn, cast
 
 from . import state
@@ -118,6 +119,36 @@ def _make_work_directory(state_dir: Path, root: Path, git_tops: tuple[Path, ...]
         except FileExistsError:
             continue
         return path
+
+
+@contextmanager
+def _defer_sigint() -> Generator[None, None, None]:
+    """Defer SIGINT until the caller has received the child process handle."""
+    previous_handler = signal.getsignal(signal.SIGINT)
+    if previous_handler is None or previous_handler == signal.SIG_IGN:
+        # Preserve native handlers and let the child inherit SIG_IGN as usual.
+        yield
+        return
+
+    pending: tuple[int, FrameType | None] | None = None
+
+    def remember(signum: int, frame: FrameType | None) -> None:
+        nonlocal pending
+        pending = (signum, frame)
+
+    try:
+        signal.signal(signal.SIGINT, remember)
+    except ValueError:
+        # Only the main thread can change signal handlers.
+        yield
+        return
+
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous_handler)
+        if pending is not None and callable(previous_handler):
+            previous_handler(*pending)
 
 
 def _kill_group(process: subprocess.Popen[bytes]) -> None:
@@ -290,17 +321,18 @@ def run_backend(
         request["started_at_ns"] = time.time_ns()
         process: subprocess.Popen[bytes] | None = None
         try:
-            try:
-                process = subprocess.Popen(
-                    command,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    cwd=work_dir,
-                    start_new_session=True,
-                )
-            except OSError as exc:
-                raise _start_error(language, "exec_failed", errno=exc.errno) from exc
+            with _defer_sigint():
+                try:
+                    process = subprocess.Popen(
+                        command,
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        cwd=work_dir,
+                        start_new_session=True,
+                    )
+                except OSError as exc:
+                    raise _start_error(language, "exec_failed", errno=exc.errno) from exc
             output = _exchange(process, request, deadline)
         except BaseException:
             if process is not None:

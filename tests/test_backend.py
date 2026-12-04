@@ -3,6 +3,7 @@ import os
 import selectors
 import signal
 import subprocess
+import sys
 import time
 from collections.abc import Mapping
 from contextlib import suppress
@@ -368,6 +369,74 @@ def test_backend_error_code_mapping(
         assert error.value.message == "problem"
         assert error.value.details["extra"] == 1
         assert error.value.hint
+
+
+def test_keyboard_interrupt_before_popen_returns_reaps_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = (tmp_path / "target").resolve()
+    root.mkdir()
+    state_dir = tmp_path / "state"
+    script = tmp_path / "sleeping_backend.py"
+    script.write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
+    monkeypatch.setitem(backend.LAUNCHERS, "python", lambda: [sys.executable, "-B", str(script)])
+    popen = subprocess.Popen
+    original_handler = signal.getsignal(signal.SIGINT)
+    process: subprocess.Popen[bytes] | None = None
+
+    def interrupt_after_spawn(
+        command: list[str],
+        *,
+        stdin: int,
+        stdout: int,
+        stderr: int,
+        cwd: Path,
+        start_new_session: bool,
+    ) -> subprocess.Popen[bytes]:
+        nonlocal process
+        process = popen(
+            command,
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+            cwd=cwd,
+            start_new_session=start_new_session,
+        )
+        os.kill(os.getpid(), signal.SIGINT)
+        return process
+
+    monkeypatch.setattr(backend.subprocess, "Popen", interrupt_after_spawn)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            backend.run_backend(
+                language="python",
+                operation="doctor",
+                root_real=root,
+                git_tops=(),
+                args={},
+                options={},
+                state_dir=state_dir,
+                timeout=5,
+            )
+        assert process is not None
+        with pytest.raises(ProcessLookupError):
+            os.killpg(process.pid, 0)
+        assert process.returncode == -signal.SIGKILL
+        assert all(
+            stream is not None and stream.closed
+            for stream in (process.stdin, process.stdout, process.stderr)
+        )
+        assert list((state_dir / "tmp").iterdir()) == []
+        assert signal.getsignal(signal.SIGINT) is original_handler
+    finally:
+        if process is not None:
+            if process.returncode is None:
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+            for stream in (process.stdin, process.stdout, process.stderr):
+                if stream is not None:
+                    stream.close()
+            process.wait()
 
 
 def test_keyboard_interrupt_before_exchange_reaps_backend(

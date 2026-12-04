@@ -18,7 +18,7 @@ description: Move files, move symbols, or rename symbols in Python or TypeScript
 scripts/sem-refactor doctor --root <repo>
 ```
 
-Every check should be `ok`. Fix each `error` with its `hint` before continuing. If the wrapper exits with 127, `sem-refactor` is not installed; tell the user to run the install command it prints.
+Check the common diagnostics and the diagnostics for the language you are refactoring. Follow each relevant `error` check's `hint` before continuing. If the wrapper exits with 127, `sem-refactor` is not installed; tell the user to run the install command it prints.
 
 ## Workflow
 
@@ -40,7 +40,7 @@ Every check should be `ok`. Fix each `error` with its `hint` before continuing. 
    scripts/sem-refactor apply --root <repo> --plan <plan_id>
    ```
 
-   `apply` rechecks every file hash and path boundary and writes all files or none.
+   `apply` rechecks every file hash and path boundary and rolls back completed writes on failure. If rollback fails, stop and inspect the paths reported by `APPLY_FAILED_PARTIAL`.
 
 4. **Verify with the target's own tools.** Run only the tools the target already uses:
    - Python: `ruff check`, `pyright` (or its configured type checker), `pytest`.

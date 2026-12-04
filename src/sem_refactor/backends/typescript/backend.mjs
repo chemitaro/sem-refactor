@@ -886,11 +886,23 @@ function createWrapperConfig(configPath, config) {
   ) : [];
   return references.length ? { extends: configPath, references } : { extends: configPath };
 }
+function fallbackWrapperConfig(configPath, config) {
+  const { files } = config;
+  if (Object.hasOwn(config, "include") || !Array.isArray(files) || !files.every((file) => typeof file === "string")) {
+    return void 0;
+  }
+  return {
+    ...createWrapperConfig(configPath, config),
+    files: files.map((file) => absolutePath(dirname2(configPath), file))
+  };
+}
 function mergeContextEdits(root, sources, results) {
   const alternatives = /* @__PURE__ */ new Map();
-  for (const { tsconfig, files } of results) {
+  for (const { tsconfig, files, wrapperPath } of results) {
     const contextEdits = /* @__PURE__ */ new Map();
     for (const { fileName, textChanges } of files) {
+      if (wrapperPath !== void 0 && equivalentConfig(wrapperPath, fileName))
+        continue;
       const path = relativeEditPath(root, fileName);
       const edits2 = contextEdits.get(path) ?? [];
       for (const change of textChanges) edits2.push(change);
@@ -1000,7 +1012,14 @@ async function prepareContext(engine, root, tsconfig, tempDir, index) {
     projectConfig,
     JSON.stringify(createWrapperConfig(originalPath, original.config))
   );
-  const wrapped = await showConfig(engine, root, projectConfig);
+  let wrapped = await showConfig(engine, root, projectConfig);
+  if ("error" in wrapped) {
+    const fallback = fallbackWrapperConfig(originalPath, original.config);
+    if (fallback) {
+      writeFileSync(projectConfig, JSON.stringify(fallback));
+      wrapped = await showConfig(engine, root, projectConfig);
+    }
+  }
   if ("error" in wrapped) contextMismatch(tsconfig, "showConfig");
   assertEquivalentConfig(
     tsconfig,
@@ -1074,7 +1093,8 @@ async function runInContexts(engine, root, contexts, compute) {
       await verifyContext(session, context);
       results.push({
         tsconfig: context.tsconfig,
-        files: await compute(session, context)
+        files: await compute(session, context),
+        wrapperPath: context.projectConfig === join4(root, context.tsconfig) ? void 0 : context.projectConfig
       });
     } finally {
       await session.stop();

@@ -15,6 +15,7 @@ import { SourceFiles } from "../src/changes.js";
 import {
   assertEquivalentConfig,
   createWrapperConfig,
+  fallbackWrapperConfig,
   mergeContextEdits,
   prepareContext,
   runInContexts,
@@ -261,3 +262,41 @@ test.each([
   },
   30_000,
 );
+
+test("pins the original files only for a config with files and no include key", () => {
+  const files = ["./src/a.ts", join(sourceDir, "test/b.ts")];
+  expect(
+    fallbackWrapperConfig(originalPath, {
+      files,
+      references: [{ path: "./refs" }],
+    }),
+  ).toEqual({
+    extends: originalPath,
+    references: [{ path: join(sourceDir, "refs") }],
+    files: [join(sourceDir, "src/a.ts"), join(sourceDir, "test/b.ts")],
+  });
+  expect(
+    fallbackWrapperConfig(originalPath, { include: [], files }),
+  ).toBeUndefined();
+  expect(fallbackWrapperConfig(originalPath, {})).toBeUndefined();
+});
+
+test("discards only an edit to the context's wrapper before validating paths", () => {
+  const outsideWrapper = resolve(root, "../ctx-1/tsconfig.json");
+  const wrapperEdit = result("tsconfig.test.json", outsideWrapper, "new");
+  expect(
+    mergeContextEdits(root, new SourceFiles(root), [
+      { ...wrapperEdit, wrapperPath: outsideWrapper },
+    ]),
+  ).toEqual({ edits: [], base_hashes: {}, conflicts: [] });
+  expect(() =>
+    mergeContextEdits(root, new SourceFiles(root), [
+      { ...wrapperEdit, wrapperPath: resolve(root, "../ctx-2/tsconfig.json") },
+    ]),
+  ).toThrow(
+    expect.objectContaining({
+      code: "UNSUPPORTED_TARGET",
+      details: { reason: "outside_project", path: outsideWrapper },
+    }),
+  );
+});

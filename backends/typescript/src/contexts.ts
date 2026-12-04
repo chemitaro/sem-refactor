@@ -134,7 +134,26 @@ export function createWrapperConfig(
     : { extends: configPath };
 }
 
+export function fallbackWrapperConfig(
+  configPath: string,
+  config: ConfigDescription,
+) {
+  const { files } = config;
+  if (
+    Object.hasOwn(config, "include") ||
+    !Array.isArray(files) ||
+    !files.every((file): file is string => typeof file === "string")
+  ) {
+    return undefined;
+  }
+  return {
+    ...createWrapperConfig(configPath, config),
+    files: files.map((file) => absolutePath(dirname(configPath), file)),
+  };
+}
+
 type ContextEdits = {
+  wrapperPath?: string;
   tsconfig: string;
   files: readonly server.protocol.FileCodeEdits[];
 };
@@ -151,9 +170,11 @@ export function mergeContextEdits(
   results: readonly ContextEdits[],
 ) {
   const alternatives = new Map<string, Map<string, string[]>>();
-  for (const { tsconfig, files } of results) {
+  for (const { tsconfig, files, wrapperPath } of results) {
     const contextEdits = new Map<string, TextEdit[]>();
     for (const { fileName, textChanges } of files) {
+      if (wrapperPath !== undefined && equivalentConfig(wrapperPath, fileName))
+        continue;
       const path = relativeEditPath(root, fileName);
       const edits = contextEdits.get(path) ?? [];
       for (const change of textChanges) edits.push(change);
@@ -290,7 +311,15 @@ export async function prepareContext(
     projectConfig,
     JSON.stringify(createWrapperConfig(originalPath, original.config)),
   );
-  const wrapped = await showConfig(engine, root, projectConfig);
+  let wrapped = await showConfig(engine, root, projectConfig);
+  if ("error" in wrapped) {
+    // The wrapper resolves an implicit include relative to its temporary directory.
+    const fallback = fallbackWrapperConfig(originalPath, original.config);
+    if (fallback) {
+      writeFileSync(projectConfig, JSON.stringify(fallback));
+      wrapped = await showConfig(engine, root, projectConfig);
+    }
+  }
   if ("error" in wrapped) contextMismatch(tsconfig, "showConfig");
   assertEquivalentConfig(
     tsconfig,
@@ -385,6 +414,10 @@ export async function runInContexts(
       results.push({
         tsconfig: context.tsconfig,
         files: await compute(session, context),
+        wrapperPath:
+          context.projectConfig === join(root, context.tsconfig)
+            ? undefined
+            : context.projectConfig,
       });
     } finally {
       await session.stop();

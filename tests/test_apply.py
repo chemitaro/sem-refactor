@@ -8,6 +8,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
@@ -1647,6 +1648,106 @@ def test_replace_refuses_changed_contents_in_its_temporary_file(
         ]
         assert tree(root) == {"edit.py": b"updated"}
     assert json.loads(saved.path.read_text(encoding="utf-8"))["status"] == "ready"
+
+
+@pytest.mark.parametrize("phase", ["apply", "rollback"])
+@pytest.mark.parametrize("change", ["size", "parent"])
+def test_replace_refuses_temporary_changes_during_readback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    phase: str,
+    change: str,
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    outside_dir = tmp_path / "outside"
+    write(root, "nested/edit.py", b"original")
+    saved = save(
+        root,
+        edits=[{"path": "nested/edit.py", "new_content": "updated"}],
+        base_hashes=base_hashes(root, "nested/edit.py"),
+    )
+    read_file = FileOps.read_file
+    restoring = False
+    injected = False
+
+    def fail_mark(*_args: object, **_kwargs: object) -> None:
+        nonlocal restoring
+        restoring = True
+        raise OSError("failed to record status")
+
+    def read_then_change(
+        ops: FileOps, fd: int, leaf: str, rel: str, *, max_bytes: int = -1
+    ) -> tuple[bytes, int] | None:
+        nonlocal injected
+        value = read_file(ops, fd, leaf, rel, max_bytes=max_bytes)
+        if not injected and leaf.endswith(".tmp") and restoring == (phase == "rollback"):
+            injected = True
+            if change == "parent":
+                (root / "nested").rename(outside_dir)
+            else:
+                with (root / rel).open("r+b") as stream:
+                    stream.write(b"changed to a different size")
+        return value
+
+    monkeypatch.setattr(FileOps, "read_file", read_then_change)
+    if phase == "rollback":
+        monkeypatch.setattr(state, "mark_applied", fail_mark)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+
+    assert injected
+    if phase == "apply":
+        assert status == 3, envelope
+        assert error_code(envelope) == "PATH_OUTSIDE_ROOT"
+        assert details(envelope) == {"path": "nested/edit.py", "reason": "changed_during_apply"}
+        expected = b"original"
+    else:
+        assert status == 6, envelope
+        assert error_code(envelope) == "APPLY_FAILED_PARTIAL"
+        assert details(envelope)["unrestored"] == [
+            {"path": "nested/edit.py", "reason": "changed_during_apply"}
+        ]
+        expected = b"updated"
+    if change == "parent":
+        assert tree(root) == {}
+        assert tree(outside_dir) == {"edit.py": expected}
+    else:
+        assert tree(root) == {"nested": None, "nested/edit.py": expected}
+        assert not outside_dir.exists()
+
+
+def test_sigint_during_temporary_applied_state_creation_keeps_applied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    write(root, "edit.py", b"original")
+    saved = save(
+        root,
+        edits=[{"path": "edit.py", "new_content": "updated"}],
+        base_hashes=base_hashes(root, "edit.py"),
+    )
+    mkstemp = tempfile.mkstemp
+    injected = False
+
+    def mkstemp_then_interrupt(*, dir: Path, prefix: str) -> tuple[int, str]:
+        nonlocal injected
+        created = mkstemp(dir=dir, prefix=prefix)
+        if dir == saved.path.parent and prefix == ".plan-":
+            injected = True
+            signal.raise_signal(signal.SIGINT)
+        return created
+
+    monkeypatch.setattr(tempfile, "mkstemp", mkstemp_then_interrupt)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+
+    assert injected
+    assert status == 0, envelope
+    assert envelope["ok"] is True
+    assert tree(root) == {"edit.py": b"updated"}
+    assert json.loads(saved.path.read_bytes())["status"] == "applied"
+    assert list(saved.path.parent.glob(".plan-*")) == []
 
 
 @pytest.mark.parametrize("phase", ["apply", "rollback"])

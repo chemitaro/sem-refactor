@@ -411,16 +411,21 @@ class Transaction:
                 self.journal.pop()
             raise outside(path, "changed_during_apply")
 
-    def verify_written_temporary(
+    def write_verified_temporary(
         self,
         parent_fd: int,
         temporary: str,
         fd: int,
         path: str,
-        written_hash: str,
+        content: bytes,
+        mode: int | None,
         *,
+        written_hash: str,
         journaled: bool = True,
-    ) -> None:
+    ) -> os.stat_result:
+        self.ops.write_all(fd, content)
+        self.ops.fsync(fd)
+        snapshot = os.fstat(fd)
         self.verify_temporary(parent_fd, temporary, fd, path, journaled=journaled)
         relative = Path(path).with_name(temporary).as_posix()
         try:
@@ -428,20 +433,54 @@ class Transaction:
             if file is None or hash_bytes(file[0]) != written_hash:
                 raise outside(path, "changed_during_apply")
         finally:
-            self.verify_temporary(parent_fd, temporary, fd, path, journaled=journaled)
+            self.verify_temporary_unchanged(
+                parent_fd, temporary, fd, path, snapshot, journaled=journaled
+            )
+        if mode is not None:
+            self.ops.fchmod(fd, mode)
+        return snapshot
+
+    def verify_temporary_unchanged(
+        self,
+        parent_fd: int,
+        temporary: str,
+        fd: int,
+        path: str,
+        snapshot: os.stat_result,
+        *,
+        journaled: bool = True,
+    ) -> None:
+        self.verify_temporary(parent_fd, temporary, fd, path, journaled=journaled)
+        try:
+            current = self.ops.lstat(parent_fd, temporary)
+        except FileNotFoundError:
+            current = None
+        if current is None or not os.path.samestat(current, snapshot):
+            if journaled:
+                self.journal.pop()
+            raise outside(path, "changed_during_apply")
+        if (current.st_size, current.st_mtime_ns) != (snapshot.st_size, snapshot.st_mtime_ns):
+            raise outside(path, "changed_during_apply")
 
     def edit(self, path: str, content: bytes) -> None:
         with (
             self.source_parent(path) as (parent_fd, leaf),
             self.temporary_file(parent_fd, leaf, path) as (fd, temporary),
         ):
-            self.finish_file(fd, content, self.backup.files[path].mode)
             written_hash = hash_bytes(content)
-            identity = os.fstat(fd)
+            identity = self.write_verified_temporary(
+                parent_fd,
+                temporary,
+                fd,
+                path,
+                content,
+                self.backup.files[path].mode,
+                written_hash=written_hash,
+            )
             self.verify(parent_fd, leaf, path)
             with defer_interrupt():
                 self.ops.recheck_parent(parent_fd, path)
-                self.verify_written_temporary(parent_fd, temporary, fd, path, written_hash)
+                self.verify_temporary_unchanged(parent_fd, temporary, fd, path, identity)
                 self.ops.replace(parent_fd, temporary, leaf)
                 self.journal.pop()
                 self.journal.append(
@@ -587,19 +626,24 @@ class Transaction:
 
     def restore_replaced(self, parent_fd: int, leaf: str, entry: JournalEntry) -> None:
         self.require_written_file(parent_fd, leaf, entry)
+        backup = self.backup.files[entry.path]
         content = self.read_backup(entry.path)
         fd, temporary = self.reserve_temporary(parent_fd, leaf, entry.path)
         try:
-            self.finish_file(fd, content, self.backup.files[entry.path].mode)
-            self.require_written_file(parent_fd, leaf, entry)
-            self.ops.recheck_parent(parent_fd, entry.path)
-            self.verify_written_temporary(
+            snapshot = self.write_verified_temporary(
                 parent_fd,
                 temporary,
                 fd,
                 entry.path,
-                self.backup.files[entry.path].hash,
+                content,
+                backup.mode,
+                written_hash=backup.hash,
                 journaled=False,
+            )
+            self.require_written_file(parent_fd, leaf, entry)
+            self.ops.recheck_parent(parent_fd, entry.path)
+            self.verify_temporary_unchanged(
+                parent_fd, temporary, fd, entry.path, snapshot, journaled=False
             )
             self.ops.replace(parent_fd, temporary, leaf)
         except (Exception, KeyboardInterrupt):

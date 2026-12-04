@@ -4,6 +4,7 @@ import json
 import os
 import signal
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -481,6 +482,39 @@ def test_save_plan_cleans_directory_after_sigint_during_creation(
             preview=True,
         )
 
+    assert list(plans.iterdir()) == []
+    assert list(root.iterdir()) == []
+
+
+def test_save_plan_cleans_directory_after_sigint_during_state_file_creation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "target"
+    root.mkdir()
+    plans = (tmp_path / "state" / "plans").resolve()
+    mkstemp = tempfile.mkstemp
+    injected = False
+
+    def mkstemp_then_interrupt(*, dir: Path, prefix: str) -> tuple[int, str]:
+        nonlocal injected
+        created = mkstemp(dir=dir, prefix=prefix)
+        if dir.parent == plans and prefix == ".plan-":
+            injected = True
+            signal.raise_signal(signal.SIGINT)
+        return created
+
+    monkeypatch.setattr(tempfile, "mkstemp", mkstemp_then_interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        state.save_plan(
+            root=root,
+            plan=payload(),
+            language="python",
+            operation="rename-symbol",
+            request={"operation": "rename-symbol", "args": {}},
+            preview=True,
+        )
+
+    assert injected
     assert list(plans.iterdir()) == []
     assert list(root.iterdir()) == []
 

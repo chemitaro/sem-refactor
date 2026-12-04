@@ -2,6 +2,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import stat
 import tempfile
 from collections.abc import Mapping
@@ -225,11 +226,18 @@ def _encode(data: Mapping[str, object]) -> bytes:
 
 def _write_state_file(path: Path, data: bytes, root: Path, git_tops: tuple[Path, ...]) -> None:
     temporary: Path | None = None
+    fd: int | None = None
     try:
         check_state_dir(path.parent, root, git_tops)
-        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".plan-", delete=False) as stream:
-            temporary = Path(stream.name)
-            stream.write(data)
+        try:
+            with defer_interrupt():
+                fd, name = tempfile.mkstemp(dir=path.parent, prefix=".plan-")
+                temporary = Path(name)
+            with os.fdopen(fd, "wb", closefd=False) as stream:
+                stream.write(data)
+        finally:
+            if fd is not None:
+                os.close(fd)
         check_state_dir(path, root, git_tops)
         os.replace(temporary, path)
         temporary = None
@@ -347,10 +355,7 @@ def save_plan(
         if directory is not None:
             with suppress(OSError, SemRefactorError):
                 check_state_dir(directory, root_real, git_tops)
-                (directory / "plan.json").unlink(missing_ok=True)
-                if patch is not None:
-                    (directory / "diff.patch").unlink(missing_ok=True)
-                directory.rmdir()
+                shutil.rmtree(directory)
         raise
 
 

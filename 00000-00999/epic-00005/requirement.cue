@@ -36,12 +36,14 @@ requirements: {
 		text:  "既定の置き場は `~/.agents/skills/`、`--target <dir>` で `<dir>/semantic-refactoring/` に置く（例: ワークスペースの `.agents/skills`）。"
 		acceptance: [
 			"初めての導入でファイルが置かれ、置いたファイルのハッシュの記録（`.sem-refactor-skill.json`）が残る",
-			"同じ版の再導入は何も変えず、新しい版は記録と一致するファイルだけを更新する",
-			"`--dry-run` は何も書かずに、作る・更新する・そのままのファイルの一覧を返す",
+			"同じ版の再導入は何も変えない。新しい版への更新は、導入先のすべてのファイルが記録と一致するときだけ、まとめて行う（一部だけの更新はしない）",
+			"`--force` は、記録と違うファイルと記録のないファイルを、状態ディレクトリの `skill-backups/<時刻>/` に退避してから上書きし、退避先を結果に示す。F-02 の安全でない導入先は `--force` でも止まる",
+			"`--dry-run` は何も書かずに、作る・更新する・そのまま・衝突（`--force` なら退避して上書き）のファイルの一覧を返す",
 		]
 	}
 	"R-03": {
 		title: "README と導入文書で、導入から最初のリファクタリングまでを再現できる"
+		text:  "README の導入から最初の例までのコードの囲みに印（`<!-- e2e -->`）を付け、R-04 の端から端の確認がその囲みのコマンドをそのまま実行する。README と確認の手順が別々に書かれて食い違うことを防ぐ。"
 		acceptance: [
 			"README に、`uv tool install git+https://github.com/chemitaro/sem-refactor`、`install-skill`、`doctor`、Python と TypeScript のプレビューと `apply` の例、Claude Code で Skill を読ませるリンクの作り方、既知の死角がある",
 		]
@@ -49,7 +51,8 @@ requirements: {
 	"R-04": {
 		title: "外部インストールした CLI で、両言語の操作を端から端まで確かめる"
 		acceptance: [
-			"CI で、ビルドした wheel を一時の `uv tool` 環境に入れ、Python と TypeScript の fixture を写した Git リポジトリで、プレビュー、`apply`、対象の検証、`git status --porcelain --ignored` の非汚染の確認が通る",
+			"CI で、README の印の付いた囲みのコマンドを、インストールの URL だけを検証するコミットの `git+file://` に置き換えて、一時の `HOME`、`UV_TOOL_DIR`、`UV_TOOL_BIN_DIR` の上で順に実行する: `uv tool install`、`install-skill`（一時の `HOME` の `.agents/skills` に置かれる）、`doctor`、Python と TypeScript の fixture を写した Git リポジトリでのプレビューと `apply`",
+			"その後、fixture の対象の検証（Python は `python -m compileall` と import の確認、TypeScript は `tsc --noEmit`）と、`git status --porcelain --ignored` に意図したソースの変更以外が出ないことの確認が通る",
 		]
 	}
 }

@@ -50,6 +50,7 @@ decisions: [
 	"CLI と Agent Skill を先に作り、MVP では MCP を作らない（handoff 2.2）",
 	"TypeScript は ts-morph ではなく、対象プロジェクトの tsserver を使う（版の一致と3操作の網羅、handoff 3.2）",
 	"バックエンドは統合核の子プロセスとして起動し、標準入出力で JSON を1往復する（Python バックエンドも同じ契約で別プロセス）",
+	"MVP の PR は、統括（Claude）が最終品質ゲートと CI の合格を確かめてマージする。本人の言葉:「このMVPの作成についてはプルリクエストのマージ許可を統括あなた自身に付与します。ユーザーはプルリクエストを確認しないし、マージ可否の判断もしません。あなた自身で自己診断して進めてください。」（2026-12-04、統括セッションの会話）",
 	"MVP の配布は `uv tool install git+https://github.com/chemitaro/sem-refactor`。TypeScript バックエンドはビルド済みの単一 `.mjs` をパッケージに同梱し、利用者側でのビルドを要らなくする",
 ]
 
@@ -59,7 +60,7 @@ requirements: {
 		text:  "利用者は `uv tool install` で `sem-refactor` を PATH に置き、対象リポジトリに何も追加せずに全コマンドを使える。"
 		acceptance: [
 			"fixture の対象リポジトリで、プラン生成と適用を一通り行った後、`git status --porcelain --ignored` に意図したソースの変更以外（`.ropeproject/`、依存の定義、ロックファイル、プラン、キャッシュ）が現れない",
-			"プランとキャッシュは `$XDG_STATE_HOME/sem-refactor/`（未設定なら `~/.local/state/sem-refactor/`）の下にだけ置かれる",
+			"プラン、diff、退避、キャッシュは、対象の外の状態ディレクトリ（既定は `$XDG_STATE_HOME/sem-refactor/`、未設定なら `~/.local/state/sem-refactor/`、`SEM_REFACTOR_STATE_DIR` で変えられる）の下にだけ置かれ、状態ディレクトリが対象の `--root` やその Git worktree の中を指すときは何も書かずに止まる",
 		]
 	}
 	"R-02": {
@@ -124,7 +125,7 @@ failures: {
 		recovery: "退避した元の内容から戻し、戻せなかったファイルがあれば一覧で示す"
 	}
 	"F-05": {
-		title:    "対応しないエンジン（TypeScript 7、tsserver がない、Node.js がない、実行環境より新しい Python の構文）では、別のエンジンに黙って切り替えずに止まる"
+		title:    "対応しないエンジン（`lib/tsserver.js` を持たない TypeScript 7 などの版、TypeScript 5.1 未満、Node.js がない、CLI の Python より新しい対象の Python）では、別のエンジンに黙って切り替えずに止まる"
 		impact:   "対象の版と合わないエンジンが、誤ったプランを作る"
 		recovery: "`doctor` とコマンドの誤りが、理由と直し方を示す"
 	}

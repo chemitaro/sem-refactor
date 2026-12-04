@@ -28,7 +28,8 @@ requirements: {
 	"R-01": {
 		title: "対象を汚さずに Rope の Project を開き、対象の依存を解決できる"
 		text: """
-			`Project(root, ropefolder=None, source_folders=..., python_path=..., ignored_resources=[...])` で開く。
+			対象の外の影の作業コピー（design.cue D-01）を `Project(<影>, ropefolder=None, source_folders=..., python_path=..., ignored_resources=[...])` で開く。
+			バックエンドは `python -I -B` で、対象の外の作業ディレクトリから起動される（epic-00002 D-03）。
 			source folders は `--source-root`（複数可）、なければ `--root` と、あれば `src/`。対象の `.venv`（`--python-venv`、なければ `<root>/.venv`）の
 			`lib/python3.*/site-packages` を `python_path` に足す。対象のインタープリターも対象のコードも実行しない。
 			動的な解析と objectdb の保存を切る（`perform_doa=False`、`save_objectdb=False` など）。
@@ -83,7 +84,7 @@ failures: {
 		title: "移動先がすでにあるとき（move-file）や、移動先に同名のシンボルがあるとき（move-symbol）は止まる（`DESTINATION_EXISTS`）"
 	}
 	"F-03": {
-		title: "CLI の Python で構文を読めないファイルが対象の操作に関わるときは止まる（`UNSUPPORTED_SYNTAX`）"
+		title: "CLI の Python で構文を読めないファイルが対象の操作に関わるときは止まる（`UNSUPPORTED_SYNTAX`）。対象の Python の版（`.venv` の `pyvenv.cfg`、なければ `pyproject.toml` の `requires-python` の下限）が CLI の Python より新しいときは、計算せずに止まる（`UNSUPPORTED_ENGINE`）"
 	}
 	"F-04": {
 		title: "Rope が例外を出したときは、誤りの応答（`ENGINE_ERROR`）を返し、部分的なプランを返さない"

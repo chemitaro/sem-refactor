@@ -6,17 +6,17 @@ goal: "対象の tsserver による TypeScript の3操作を、fixture で固定
 
 slices: {
 	"iss-00011": {
-		covers: ["R-01", "R-02", "R-05", "R-06", "F-01", "F-02", "F-04"]
-		text:   "`backends/typescript/` の土台とビルド・CI（D-01）、tsserver の解決と対話（D-02）、編集の変換（D-03）、rename-symbol、TypeScript の doctor、fixture の土台（D-06）。"
+		covers: ["R-01", "R-02", "R-05", "R-06", "F-01", "F-02", "F-04", "F-06", "F-07"]
+		text:   "`backends/typescript/` の土台とビルド・CI（D-01）、tsserver の解決と対話、プラグインを読み込ませない起動の確認（D-02）、編集の変換（D-03）、rename-symbol、TypeScript の doctor、fixture の土台（D-06）。"
 	}
 	"iss-00012": {
 		covers: ["R-03", "R-06", "F-03"]
-		text:   "move-file（ファイル、ディレクトリ、パス別名、複数の tsconfig、barrel）。"
+		text:   "move-file（ファイル、ディレクトリ、パス別名、複数の tsconfig の網羅の方法の確定、barrel）。"
 		after: ["iss-00011"]
 	}
 	"iss-00013": {
-		covers: ["R-04", "R-06", "F-02"]
-		text:   "move-symbol（`Move to file`、新しいファイルへの移動）。"
+		covers: ["R-04", "R-06", "F-02", "F-05"]
+		text:   "move-symbol（`Move to file`、新しいファイルへの移動、移動先の同名の宣言の拒否）。"
 		after: ["iss-00012"]
 	}
 }

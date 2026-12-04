@@ -13,13 +13,13 @@ design: {
 		text: """
 			導入先 `<target>/semantic-refactoring/` の各ファイルを、記録 `.sem-refactor-skill.json`（`version`、`files: {path: sha256}`）と比べ、
 			作る・更新する・そのまま・衝突（F-01）に分ける。衝突がなければ一時ファイルと `os.replace` で書き、ラッパーに実行ビットを付け、記録を更新する。
-			出力は epic-00002 の CLI の封筒（R-01）で、終了コードも共通。
+			`--force` は衝突のファイルを状態ディレクトリの `skill-backups/<時刻>/` に退避してから書く。出力は epic-00002 の CLI の封筒（R-01）で、終了コードも共通（衝突は `SKILL_CONFLICT`、安全でない導入先は `SKILL_TARGET_UNSAFE`、どちらも 3。epic-00002 D-09 の表にある）。
 			"""
 		satisfies: ["R-02", "F-01", "F-02"]
 	}
 	"D-03": {
 		title: "端から端の確認"
-		text:  "`tests/e2e/`（既定では飛ばし、CI の専用のジョブで動かす）。wheel を作り、`UV_TOOL_DIR` と `UV_TOOL_BIN_DIR` を一時の場所にして入れ、fixture を `git init` したコピーで3操作を行う。"
+		text:  "`tests/e2e/`（既定では飛ばし、CI の専用のジョブで動かす）。README の `<!-- e2e -->` の印の付いた囲みを抜き出し、インストールの URL を検証するコミットの `git+file://` に置き換え、一時の `HOME`、`UV_TOOL_DIR`、`UV_TOOL_BIN_DIR` の上で順に実行する。fixture は `git init` したコピーを使う。"
 		satisfies: ["R-04"]
 	}
 	"D-04": {

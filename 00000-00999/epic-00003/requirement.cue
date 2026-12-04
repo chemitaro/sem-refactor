@@ -52,6 +52,7 @@ requirements: {
 			"絶対 import と相対 import の両方が更新される",
 			"移動と改名を同時に行える（`pkg/a.py` → `pkg/sub/b.py`）",
 			"移動先の親のパッケージに `__init__.py` がなければ、`creates` で作る",
+			"パッケージ（ディレクトリ）の移動では、中の Python 以外のファイル（`py.typed`、データファイルなど）も `moves` に入り、元のディレクトリに残らない",
 		]
 	}
 	"R-04": {
@@ -65,7 +66,7 @@ requirements: {
 	"R-05": {
 		title: "Python の `doctor` の項目を返す"
 		acceptance: [
-			"Rope の版、CLI の Python の版、対象の `.venv` の有無と Python の版（`pyvenv.cfg`）、source folders を返し、対象の版が CLI より新しければ warning と直し方を返す",
+			"Rope の版、CLI の Python の版、対象の `.venv` の有無と Python の版（`pyvenv.cfg`）、source folders を返し、対象の版が CLI より新しければ、操作が止まる（F-03）ので error と直し方を返す",
 		]
 	}
 	"R-06": {

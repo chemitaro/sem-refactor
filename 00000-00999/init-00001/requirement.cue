@@ -78,7 +78,7 @@ requirements: {
 	"R-04": {
 		title: "変更するコマンドは既定でプレビューだけを行い、明示した `apply` でだけファイルを書き換える"
 		acceptance: [
-			"`move-file`、`move-symbol`、`rename-symbol` は対象のファイルを変えず、`plan_id`、変更・移動・作成・削除の件数、`warnings`、`conflicts`、`diff_path` を持つ短い JSON を返す",
+			"`move-file`、`move-symbol`、`rename-symbol` は対象のファイルを変えず、`plan_id`、変更・移動・作成・削除の件数、`warnings`、`diff_path` を持つ短い JSON を返す。衝突があればプランを作らず、誤りの JSON に衝突を示す",
 			"`apply --plan <plan_id>` だけが、検証に通ったプランを対象へ書き込む",
 		]
 	}

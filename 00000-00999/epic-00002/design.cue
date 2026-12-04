@@ -13,7 +13,7 @@ design: {
 		title: "パッケージの構成と CLI"
 		text: """
 			- `src/sem_refactor/cli.py`: argparse。サブコマンド `doctor`、`move-file`、`move-symbol`、`rename-symbol`、`apply`（`install-skill` は epic-00005 が足す）。
-			- 共通の引数: `--root <dir>`（必須）、`--language {python,typescript}`、`--timeout <秒>`。
+			- 共通の引数: `--root <dir>`（必須）、`--language {python,typescript}`、`--timeout <秒>`、`--json`（受け付けるが、出力は常に JSON なので意味を変えない。handoff の例との互換のため）。
 			- 操作の引数: `move-file --from <path> --to <path>`、`move-symbol --from <file> --symbol <name> --to <file>`、`rename-symbol --file <file> --symbol <name> --to <new-name>`。
 			  パスは `--root` からの相対、または `--root` の中を指す絶対パス（内部では相対に正規化する）。
 			- 言語固有の引数は、そのまま要求の `options` に入れて渡す（Python: `--source-root`（複数可）、`--python-venv`。TypeScript: `--tsconfig`（複数可））。統合核は意味を解釈しない。
@@ -50,7 +50,7 @@ design: {
 			プランが正しい条件（統合核が保存の前に確かめ、`apply` でも確かめ直す。違反はバックエンドの契約違反 `BACKEND_PROTOCOL_ERROR`）:
 			1. 各リストの中で同じパスは1回だけ。前パスは `edits` と、`moves.from` または `deletes` の高々1つずつに現れてよい（編集してから移動は可、編集して削除・移動して削除は不可）。
 			2. 後パスはすべて互いに異なる（大文字・小文字を区別しないファイルシステムでは、畳んだ名前で異なる。ただし同じファイルの大文字・小文字だけの改名は除く）。
-			3. 後パスが、移動も削除もされない既存のファイルと一致しない（下の「存在」の規則）。
+			3. 新しく生じる後パス（`moves[].to` と `creates[].path`）が、移動も削除もされない既存のファイルと一致せず、ファイルシステム上にも存在しない（下の「存在」の規則）。
 			4. `conflicts` が空。空でなければ `PLAN_CONFLICT`。
 
 			「移動先・作成先が存在する」の共通の規則（バックエンドも同じ規則で `DESTINATION_EXISTS` を返す）:
@@ -101,7 +101,7 @@ design: {
 		text: """
 			1. 状態ディレクトリの `locks/<root の実パスのハッシュ>.lock` を排他ロックする（取れなければ F-07）。
 			2. `plan.json` を読み、`status` が `ready` で、`root` の実パスが `--root` と一致することを確かめる。
-			3. D-04 の境界、D-02 の条件、`base_hashes` と今のファイルの一致（F-01）、後パスと `request.to`（move-file）が存在しないこと（D-02 の規則、F-03）を確かめる。
+			3. D-04 の境界、D-02 の条件、`base_hashes` と今のファイルの一致（F-01）、新しく生じる後パスと `request.to`（move-file）が存在しないこと（D-02 の規則、F-03）を確かめる。
 			4. すべての前パスの今の内容を `plans/<plan_id>/backup/` に退避する。
 			5. 書き込み: 各ファイルについて、置き換える直前にもう一度ハッシュを照合し（F-01）、
 			   - 編集だけ: 同じディレクトリの一時ファイルに書いて `os.replace`。

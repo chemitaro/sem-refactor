@@ -12,9 +12,17 @@ ID: "iss-00010"
 
 ## Outcome
 
+- Python バックエンドの move-symbol：トップレベルのクラス・関数・変数の、既存・新しいモジュールへの移動、名前で import する文の影の上の前処理、移動の後の事後の検査、IMPORT_REMOVED の警告、leftover_patterns。実装は Codex gpt-6.2-sol / medium（d030d77、0d644d0、ffff6eb、c73fadb）。PR #23。
+
 ## Verification
 
+- 最終品質ゲート iss-00010-fqg1 は c73fadb で合格（詳細は `## レビュー記録`）。PR #23（https://github.com/chemitaro/sem-refactor/pull/23）の CI：run 47313777064（head c73fadb）が success。GitHub は MERGEABLE・CLEAN（2026-12-04T10:17Z 観測、watch-pr-checks exit 0、OBSERVED_CI_PASS）。
+
 ## Residual Risks / Follow-ups
+
+- 前処理が書き換えた UTF-8 BOM 付きのファイルから BOM が落ちる（FQG P3、意味は変わらない）。
+- 宣言名の綴りが NFKC 正規形と異なるシンボルは Rope 1.16 の制約で ENGINE_ERROR（F-05 の解釈。タスク担当、2026-12-04）。
+- クラスのメンバー、条件の中の定義、`__init__.py`・`.pyi`、新しいディレクトリへの移動、利用側の名前の衝突の確かめは Phase 2。
 
 ## レビュー記録
 

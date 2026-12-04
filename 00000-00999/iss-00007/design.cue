@@ -42,13 +42,14 @@ design: {
 			  1. 作業ディレクトリ: 状態ディレクトリとその `tmp/` を `state.make_state_directory` で作り（F-06 の検査を含む）、その下に `<UTC の YYYYMMDDTHHMMSSZ>-<8桁の16進>` を `mkdir(mode=0o700, exist_ok=False)` で作る（作る直前に `check_state_dir`）。作れなければ `STATE_DIR_UNWRITABLE`。
 			  2. 起動のコマンド = `LAUNCHERS[language]()`。要求 = `{"protocol": "sem-refactor.backend/v1", "operation", "root": str(root_real), "args", "options", "started_at_ns": time.time_ns()}`（`started_at_ns` は `Popen` の直前に取る）。
 			  3. `subprocess.Popen(cmd, stdin=PIPE, stdout=PIPE, stderr=PIPE, cwd=<作業ディレクトリ>, start_new_session=True)`（環境変数は引き継ぐ）。`OSError`（`FileNotFoundError`、`PermissionError` など）は `BACKEND_START_FAILED`（`details.reason: "exec_failed"`、`errno`）。
-			  4. 入出力は `communicate` を使わず、3つのスレッド（`daemon=True`）で行う: 標準入力に要求の JSON の UTF-8 を書いて閉じる（`BrokenPipeError`・`OSError` は無視）、標準出力と標準エラーをそれぞれ EOF まで読んでためる。
-			     期限 = 起動の時刻 + `timeout`。`proc.wait(timeout=残り)` で子の終了を待つ:
-			     - 期限までに終わらなければ、`os.killpg(proc.pid, SIGKILL)`（`ProcessLookupError`・`PermissionError` は無視）、`proc.wait()`、読み取りのスレッドを最大 `GRACE`（2 秒）待ち、`BACKEND_TIMEOUT`（`details.timeout`）。
-			       スレッドが終わらなくても（別のセッションへ逃げた子孫が管を持つ）待たずに管を閉じて返る（時間切れから必ず戻る）。
-			     - 子が終わったら、すぐに同じグループに残る子孫を `os.killpg(proc.pid, SIGKILL)` で止め（例外は同じく無視）、読み取りのスレッドを最大 `GRACE` 待つ。
-			       終わらなければ（子孫が標準出力・標準エラーを持ったまま残る）、管を閉じて `BACKEND_PROTOCOL_ERROR`（`details.field: "stdout"`、`details.reason: "pipe_not_closed"`）にする。
+			  4. 入出力は `communicate` もスレッドも使わず、1つのループで行う: `proc.stdin`・`proc.stdout`・`proc.stderr` の生の記述子（`fileno()`）を `os.set_blocking(fd, False)` にし、
+			     `selectors.DefaultSelector` で、標準入力へ要求の JSON の UTF-8 を `os.write` で書き切って閉じ（`BrokenPipeError`・`EPIPE` は書くのをやめて閉じる）、標準出力と標準エラーを `os.read` で EOF までためる。期限 = 起動の時刻 + `timeout`。
+			     - 期限が来たら、`os.killpg(proc.pid, SIGKILL)`（`ProcessLookupError`・`PermissionError` は無視）、`proc.wait()`、その後も最大 `GRACE`（2 秒）だけ同じループで読み、`BACKEND_TIMEOUT`（`details.timeout`）。
+			       `GRACE` の後も EOF が来なくても（別のセッションへ逃げた子孫が管を持つ）、ループを抜けて記述子を閉じて返る。読み取りで塞がっている者がいないので、閉じる操作は止まらない（時間切れから必ず戻る）。
+			     - 子が終わったこと（`proc.poll()` が None でない。ループの各回で、`select` の待ちは最大 0.1 秒にして確かめる）を見たら、すぐに同じグループに残る子孫を `os.killpg(proc.pid, SIGKILL)` で止め（例外は同じく無視）、最大 `GRACE` だけ読み続ける。
+			       その間に EOF が来なければ（子孫が標準出力・標準エラーを持ったまま残る）、記述子を閉じて `BACKEND_PROTOCOL_ERROR`（`details.field: "stdout"`、`details.reason: "pipe_not_closed"`）にする。
 			       バックエンドは終了の前に、自分が起動した子孫を止め、標準出力・標準エラーを持つ子孫を残さない（D-02 のバックエンドの義務）。
+			     - どの経路でも、関数を出る前に3つの記述子を閉じ、子を `proc.wait()` で回収する（ゾンビを残さない）。
 			  5. 作業ディレクトリを `shutil.rmtree` で消す（成功・失敗とも。`rmtree` はシンボリックリンクをたどらない）。消せない（`OSError`）ときは、状態ディレクトリの中に残るだけで対象を汚さないので、結果を変えない。
 			  6. 標準エラーは UTF-8（`errors="replace"`）で読み、末尾 4000 文字を `stderr_tail` にする。バックエンドに起因する誤り（D-02 の写しと、プレビューの `save_plan` の `BACKEND_PROTOCOL_ERROR`・`BACKEND_RACE` を含む）は、どれも `details.backend = {"language", "stderr_tail", "returncode"}` を持つ（`returncode` は時間切れで null）。
 			- 戻り値 `BackendReply(request: dict, response: dict, language: str, stderr_tail: str, returncode: int)` と、`details.backend` の値を返す `backend_details()`。`request` はプレビューが `save_plan` に渡し、`plan.json` の `request` になる。
@@ -153,7 +154,7 @@ design: {
 			`find_leftovers(root_real, git_tops, root_fd, plan, contents) -> list[dict]`（epic D-08 の 2026-12-04 の版）:
 			- パターン = `plan.leftover_patterns` から空の文字列を除き、重複を除いたもの（最初の出現の順）。空なら `[]` を返し、一覧も読み取りもしない。
 			- 適用後のファイルの集合: パスの対応は文字列でなく `fsrules.canonical_key(root_real, rel)`（実パスの親と大文字・小文字の畳み。iss-00006 の条件1・2と同じ鍵）で行う。
-			  `listing.list_files(root_real, git_tops)` の各パスを鍵にし、`moves[].from` と `deletes` の鍵を除き、`moves[].to` と `creates[].path` の鍵を足す。警告の `path` は、一覧から来たものは一覧のパス、プランから足したものはプランのパス。
+			  `listing.list_files(root_real, git_tops)` の各パスに `boundary.check_paths(root_real, git_tops, [rel], pre_paths=[rel])` を当て、`PATH_OUTSIDE_ROOT`・`PATH_IS_SYMLINK`・`ValueError`（`canonical_key` が外へ解決すると投げる）・`OSError` のものは、鍵を計算せずに飛ばす（index にだけあり、途中が今は外へのリンクのパスなど）。残りの各パスを鍵にし、`moves[].from` と `deletes` の鍵を除き、`moves[].to` と `creates[].path` の鍵を足す。警告の `path` は、一覧から来たものは一覧のパス、プランから足したものはプランのパス。
 			  `list_files` が `ListingUnavailable` なら、探索をせず、警告 `{"code": "LEFTOVER_SCAN_UNAVAILABLE", "message": "Could not list target files; leftover references were not searched"}` を1件返す。
 			- 適用後の内容（鍵で引く）: 移動しない編集のある前パスの鍵は `new_content`、移動の先は移動元の `new_content`（編集があれば）か `contents[from].data`、作成の先は `content`、
 			  ほかは対象から読む: `FileOps(root_real, git_tops, root_fd).open_parent(rel)` と `read_file`（境界を確かめた親の記述子、葉は `O_NOFOLLOW`。`PATH_OUTSIDE_ROOT`・`PATH_IS_SYMLINK`・`OSError`・なし・通常のファイルでない・1 MiB（1,048,576 バイト）を超える ものは飛ばす）。

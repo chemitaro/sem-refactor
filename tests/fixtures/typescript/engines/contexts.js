@@ -7,6 +7,14 @@ if (marker) fs.appendFileSync(marker, `${process.pid}\n`);
 const mode = process.env.SEM_REFACTOR_TEST_CONTEXTS_MODE;
 let config;
 let externalProject;
+const areaSpan = {
+  start: { line: 4, offset: 17 },
+  end: { line: 4, offset: 21 },
+};
+
+function isMainContext() {
+  return config === path.join(process.cwd(), "tsconfig.json");
+}
 
 function sourceFiles(directory) {
   if (!fs.existsSync(directory)) return [];
@@ -54,7 +62,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
             ...(req.arguments.needFileNameList ? {
               fileNames: [
                 ...sourceFiles(path.join(process.cwd(), "src")),
-                ...(config === path.join(process.cwd(), "tsconfig.json")
+                ...(isMainContext()
                   ? [] : sourceFiles(path.join(process.cwd(), "test"))),
               ],
             } : {}),
@@ -70,8 +78,35 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       });
       break;
     }
+    case "navtree":
+      respond(req, {
+        body: {
+          text: '"shapes"',
+          kind: "module",
+          kindModifiers: "",
+          spans: [areaSpan],
+          childItems: [{
+            text: "area",
+            kind: "function",
+            kindModifiers: "export",
+            spans: [areaSpan],
+            nameSpan: areaSpan,
+          }],
+        },
+      });
+      break;
+    case "rename":
+      respond(req, {
+        body: {
+          info: { canRename: true },
+          locs: [{
+            file: req.arguments.file,
+            locs: [{ ...areaSpan, prefixText: isMainContext() ? "" : "test_" }],
+          }],
+        },
+      });
+      break;
     case "getEditsForFileRename": {
-      const standard = config === path.join(process.cwd(), "tsconfig.json");
       respond(req, {
         body: [{
           fileName: path.join(process.cwd(), "src/app.ts"),
@@ -79,7 +114,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           textChanges: [{
             start: { line: 1, offset: 1 },
             end: { line: 1, offset: 1 },
-            newText: standard ? "/* main */ " : "/* test */ ",
+            newText: isMainContext() ? "/* main */ " : "/* test */ ",
           }],
         }],
       });

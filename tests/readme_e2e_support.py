@@ -4,6 +4,25 @@ import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
+_INHERITED_VARIABLES = (
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "UV_CACHE_DIR",
+    "XDG_CACHE_HOME",
+    "UV_PYTHON",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "NODE_EXTRA_CA_CERTS",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+)
+
 
 class _SubprocessEnvironment(dict[str, str]):
     def __repr__(self) -> str:
@@ -13,21 +32,9 @@ class _SubprocessEnvironment(dict[str, str]):
 def isolated_environment(
     work: Path, repository: Path, inherited: Mapping[str, str]
 ) -> dict[str, str]:
-    env = _SubprocessEnvironment(inherited)
-    for name in (
-        "VIRTUAL_ENV",
-        "XDG_STATE_HOME",
-        "XDG_CONFIG_HOME",
-        "XDG_DATA_HOME",
-        "PYTHONPATH",
-        "UV_PROJECT_ENVIRONMENT",
-        "BASH_ENV",
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_COMMON_DIR",
-    ):
-        env.pop(name, None)
+    env = _SubprocessEnvironment(
+        (name, inherited[name]) for name in _INHERITED_VARIABLES if name in inherited
+    )
 
     for name, directory in {
         "HOME": "home",

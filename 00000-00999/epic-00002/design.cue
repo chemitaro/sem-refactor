@@ -47,7 +47,7 @@ design: {
 			- `base_hashes` は、すべての前パスの SHA-256（バイト列）を持つ。
 			- ディレクトリの移動は、ファイルごとの `moves` に展開して渡し、移動の要求のディレクトリ自体（`request.to`）は統合核が D-06 で確かめる。
 
-			プランが正しい条件（統合核が保存の前に確かめ、`apply` でも確かめ直す。違反はバックエンドの契約違反 `BACKEND_PROTOCOL_ERROR`）:
+			プランが正しい条件（統合核が保存の前に確かめ、`apply` でも確かめ直す。形の誤りと条件1の違反はバックエンドの契約違反 `BACKEND_PROTOCOL_ERROR`、条件2〜4の違反は F-03 の衝突 `PLAN_CONFLICT`）:
 			1. 各リストの中で同じパスは1回だけ。前パスは `edits` と、`moves.from` または `deletes` の高々1つずつに現れてよい（編集してから移動は可、編集して削除・移動して削除は不可）。
 			2. 後パスはすべて互いに異なる（大文字・小文字を区別しないファイルシステムでは、畳んだ名前で異なる。ただし同じファイルの大文字・小文字だけの改名は除く）。
 			3. 新しく生じる後パス（`moves[].to` と `creates[].path`）が、移動も削除もされない既存のファイルと一致せず、ファイルシステム上にも存在しない（下の「存在」の規則）。
@@ -133,6 +133,7 @@ design: {
 		text: """
 			| 終了コード | 出す側 | code |
 			|---|---|---|
+			| 1 | 統合核 | `INTERNAL_ERROR`（予期しない例外。CLI が捕まえて封筒の JSON を出し、traceback は標準エラーへ） |
 			| 2 | 統合核 | `INVALID_ARGUMENT`、`LANGUAGE_AMBIGUOUS`、`PLAN_NOT_FOUND` |
 			| 3 | バックエンド | `SYMBOL_NOT_FOUND`、`SYMBOL_AMBIGUOUS`、`DESTINATION_EXISTS`、`UNSUPPORTED_SYNTAX`、`UNSUPPORTED_TARGET`（操作できない種類のシンボル・ファイル）、`INVALID_REQUEST` |
 			| 3 | 統合核 | `PLAN_STALE`、`PLAN_CONFLICT`、`PLAN_ALREADY_APPLIED`、`PATH_OUTSIDE_ROOT`、`PATH_IS_SYMLINK`、`STATE_DIR_INSIDE_TARGET`、`APPLY_LOCKED`、`SKILL_CONFLICT`、`SKILL_TARGET_UNSAFE`（epic-00005） |

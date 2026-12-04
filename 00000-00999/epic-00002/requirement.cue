@@ -31,7 +31,7 @@ requirements: {
 			出力は標準出力に1つの JSON（MVP はエージェント向けに JSON だけを出す）:
 			`{"schema": "sem-refactor.cli/v1", "command": ..., "ok": bool, "result": {...} | null, "error": {"code", "message", "hint", "details"} | null}`。
 			`ok: true` のとき `result` だけ、`ok: false` のとき `error` だけを持つ。
-			終了コードは `error.code` から design.cue D-09 の表で一意に決まる: 0 成功、2 引数の誤り、3 安全のための拒否（fail-closed）、4 環境・エンジン・バックエンドの異常、5 適用の失敗（戻した）、6 適用の失敗（戻せないファイルがある）。
+			終了コードは `error.code` から design.cue D-09 の表で一意に決まる: 0 成功、1 予期しない内部の誤り、2 引数の誤り、3 安全のための拒否（fail-closed）、4 環境・エンジン・バックエンドの異常、5 適用の失敗（戻した）、6 適用の失敗（戻せないファイルがある）。
 			"""
 		acceptance: [
 			"各コマンドの成功と、D-09 の表のすべての `error.code` で、標準出力が上の形の JSON 1つだけになり、終了コードが表と一致する",

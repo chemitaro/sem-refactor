@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 from typing import NoReturn
 
 from .protocol import BackendError
+from .source import try_parse_module
 from .workspace import source_lstat
 
 
@@ -263,9 +264,8 @@ class ImportChange:
 
 
 def _imports(content: bytes) -> list[ast.Import | ast.ImportFrom] | None:
-    try:
-        tree = ast.parse(content)
-    except SyntaxError:
+    tree = try_parse_module(content)
+    if tree is None:
         return None
     return sorted(
         (node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))),

@@ -12,9 +12,20 @@ ID: "iss-00013"
 
 ## Outcome
 
+- TypeScript の `move-symbol` を、tsserver の「Move to file」で実装した（既存のファイル・同じディレクトリの新しいファイル・別のディレクトリの新しいファイル）。トップレベルの宣言1つが対象で、`export default`、1文に複数の名前、import の別名、移動先の同名、書き換わらない直接の再エクスポート（`reference_not_updated`）で止まる。TS 5.5 以上が必要で、5.1〜5.4 は tsserver を起動せずに `UNSUPPORTED_ENGINE`。
+- `rename-symbol` を iss-00012 の `contexts.ts` に載せ替え、探索したすべての tsconfig の文脈で計算するようにした（ファイルを open しない、`synchronizeProjectList` で文脈が混ざらないことを確かめる、どの文脈にも入らないファイルは `file_not_in_context`）。単一の文脈と `TSCONFIG_NOT_SEARCHED` の常時の警告はなくなった。
+- コミット: b245614（S-01）、38ff3a6（S-02）、b51c0a9（S-03）、370fe99（S-04）、5b53f5d（origin/main の取り込み。README の競合を Python と TypeScript の両方の段落を残して解消）。
+
 ## Verification
 
+- 最終品質ゲート（5b53f5d）: 9つの test_commands がすべて exit 0。Vitest 126 件、pytest 867 件（CI=1、Node.js 24）。backend.mjs は再ビルドと一致し、wheel に含まれる。`git diff --check 1e7732b` も通過。
+- 統合核から preview→apply→期待のソース→`tsc --noEmit` を、move-symbol は TS 5.5.4・5.9.3・6.0.3、rename は 5.1.6・5.9.3・6.0.3 で確かめた。5.1.6 では move-symbol を拒否する。プレビューの前後で対象の木は変わらない。
+
 ## Residual Risks / Follow-ups
+
+- `export *` の barrel を通した利用側の import が移動で壊れても、プレビューは成功することがある（仕様レビュー round 8 の P2）。README に書いてあり、適用後の型検査で見つける。
+- TS 5.1〜5.4 では move-symbol を使えない（tsserver の誤った相対 import と自己 import のため）。
+- 次の提案: `export *` の barrel を通した参照を、移動後に診断で確かめる仕組み。
 
 ## レビュー記録
 
@@ -36,3 +47,4 @@ ID: "iss-00013"
 - 仕様の変更（2026-12-04、実装担当の問い msg_7b0bf76938d3、HEAD 38ff3a6）：round 7 の確かめが、barrel のローカルな `export { X }` と、barrel から import する利用側（書き換えなくても型検査が通る）でも止めていた（3つの版で実装担当が確かめた）。確かめの対象を、`from` の句を持つ直接の再エクスポートの中の参照に絞った（タスク担当。fixture だけを変える実装担当の案は、実際の `import; export { X }` の barrel がいつも止まるので採らない）。あわせて D-04 の正規表現の CUE の escape を直した。
   - 再レビュー（同じ spec-reviewer、新しい系列の round 1、round-8.json）で合格（P0・P1 0、P2 1：`export *` の barrel を通した利用側の import が移動後に壊れても止まらない。既知の制限として README に書き、適用後の型検査で見つける。P3 1：`info` のない要素、実装は誤りにしている）。`round-8.check.json` は status pass。
   - 固定（sha256、S-01・S-02 done の状態）：requirement.cue `260eb1565922756edea7a85db37664bc530575218559106686d943346b6040eb`、design.cue `714d7af6039fcf8adb37884f82676e749c9b0cef89b1040f31441898218297f6`、plan.cue `a6f97486174601d22d46709a26b20f68179d6420d859dc29a537f708a32fd79a`。手順の割り当てとセッションの値は変えていない。
+- 最終品質ゲート（quality-gate-reviewer、Opus 5.5 / medium、standard、second_opinion なし。キャンペーン iss-00013-fqg、開始のコミット 1e7732b）：attempt 1 で合格（2026-12-04、合格のコミット 5b53f5d）。レビュー lane は coverage complete・P0〜P3 0。テスト lane は 9 件すべて exit 0。記録は `.workbench/final-quality-gate/iss-00013-fqg/closure.md`。record_paths は空のため記録のみのコミットはない。

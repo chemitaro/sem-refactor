@@ -290,6 +290,29 @@ async function findPluginDeclarations(engine, root, configs) {
   }
   return declarations;
 }
+async function assertConfigsWithoutPlugins(engine, root, configs) {
+  const declarations = await findPluginDeclarations(engine, root, configs);
+  if (declarations.length) {
+    const declared = declarations.some((config) => config.verified);
+    throw new BackendError(
+      "UNSUPPORTED_TARGET",
+      declared ? "TypeScript language service plugins are declared" : "TypeScript configuration could not be verified",
+      {
+        reason: declared ? "language_service_plugins" : "tsconfig_unverifiable",
+        configs: declarations
+      }
+    );
+  }
+}
+function equivalentConfig(expected, actual) {
+  if (expected === actual) return true;
+  if (expected.toLowerCase() !== actual.toLowerCase()) return false;
+  try {
+    return realpathSync2.native(expected) === realpathSync2.native(actual);
+  } catch {
+    return false;
+  }
+}
 
 // src/doctor.ts
 var nodeHint = "Install Node.js 20 or later.";
@@ -365,7 +388,7 @@ async function checkPlugins(engine, root, configs) {
 
 // src/rename.ts
 import { lstatSync as lstatSync3, realpathSync as realpathSync4 } from "node:fs";
-import { isAbsolute as isAbsolute2, join as join4, relative as relative4, sep as sep3 } from "node:path";
+import { isAbsolute as isAbsolute3, join as join4, relative as relative5, sep as sep4 } from "node:path";
 
 // src/changes.ts
 import { createHash } from "node:crypto";
@@ -378,10 +401,20 @@ import {
   readFileSync as readFileSync2,
   realpathSync as realpathSync3
 } from "node:fs";
-import { join as join3 } from "node:path";
-function readSource(root, rel) {
+import { isAbsolute as isAbsolute2, join as join3, relative as relative4, sep as sep3 } from "node:path";
+function relativeEditPath(root, fileName) {
+  const path = relative4(root, fileName);
+  if (!isAbsolute2(fileName) || !path || path.startsWith("..") || isAbsolute2(path) || path.split(sep3).includes("node_modules")) {
+    throw new BackendError(
+      "UNSUPPORTED_TARGET",
+      "Edit would modify a file outside the project",
+      { reason: "outside_project", path: fileName }
+    );
+  }
+  return path;
+}
+function readBytes(root, rel) {
   const path = join3(root, rel);
-  let bytes;
   try {
     if (!isWithin(root, realpathSync3(path)))
       throw new Error("Source is outside root");
@@ -392,7 +425,7 @@ function readSource(root, rel) {
     try {
       if (!fstatSync(fd).isFile())
         throw new Error("Source is not a regular file");
-      bytes = readFileSync2(fd);
+      return readFileSync2(fd);
     } finally {
       closeSync(fd);
     }
@@ -406,6 +439,12 @@ function readSource(root, rel) {
       }
     );
   }
+}
+function baseHash(bytes) {
+  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+}
+function readSource(root, rel) {
+  const bytes = readBytes(root, rel);
   try {
     const contents = new TextDecoder("utf-8", {
       fatal: true,
@@ -502,10 +541,7 @@ var SourceFiles = class {
       const contents = applyEdits(file.text, editsForFile);
       if (contents === file.text) continue;
       edits.push({ path, new_content: file.bom + contents });
-      hashes.push([
-        path,
-        `sha256:${createHash("sha256").update(file.bytes).digest("hex")}`
-      ]);
+      hashes.push([path, baseHash(file.bytes)]);
     }
     return { edits, base_hashes: Object.fromEntries(hashes) };
   }
@@ -675,7 +711,9 @@ var TsServer = class _TsServer {
     const { command } = entry;
     if (frame.success) {
       const body = "body" in frame ? frame.body : void 0;
-      if (command !== "configure" && (typeof body !== "object" || body === null)) {
+      if (command === "configure" || command === "openExternalProject") {
+        entry.resolve(void 0);
+      } else if (typeof body !== "object" || body === null || command === "getEditsForFileRename" && !Array.isArray(body)) {
         entry.reject(
           protocolError(`Missing tsserver response body for ${command}`)
         );
@@ -866,7 +904,7 @@ function renameLocation(tree, names, newName) {
   return target.nameSpan.start;
 }
 function requestedFile(root, file) {
-  if (isAbsolute2(file) || file.split(sep3).includes("..")) invalid("file");
+  if (isAbsolute3(file) || file.split(sep4).includes("..")) invalid("file");
   const path = join4(root, file);
   try {
     if (lstatSync3(path).isFile() && isWithin(root, realpathSync4(path)))
@@ -875,15 +913,6 @@ function requestedFile(root, file) {
     return invalid("file");
   }
   return invalid("file");
-}
-function equivalentConfig(expected, actual) {
-  if (expected === actual) return true;
-  if (expected.toLowerCase() !== actual.toLowerCase()) return false;
-  try {
-    return realpathSync4.native(expected) === realpathSync4.native(actual);
-  } catch {
-    return false;
-  }
 }
 function renameEdits(path, text, locations, { oldName, newName, scope }) {
   return locations.map(({ start, end, prefixText = "", suffixText = "" }) => {
@@ -908,17 +937,7 @@ function renameEdits(path, text, locations, { oldName, newName, scope }) {
 function editsFromRename(root, sources, locations, names) {
   const edits = /* @__PURE__ */ new Map();
   for (const group of locations) {
-    const path = relative4(root, group.file);
-    if (!isAbsolute2(group.file) || !path || path.startsWith("..") || isAbsolute2(path) || path.split(sep3).includes("node_modules")) {
-      throw new BackendError(
-        "UNSUPPORTED_TARGET",
-        "Rename would edit outside the project",
-        {
-          reason: "outside_project",
-          path: group.file
-        }
-      );
-    }
+    const path = relativeEditPath(root, group.file);
     const file = edits.get(path) ?? [];
     const source = sources.read(path);
     for (const edit of renameEdits(path, source.text, group.locs, names)) {
@@ -935,13 +954,13 @@ async function rename({
   startedAtNs
 }) {
   const file = requestedFile(root, args.file);
-  const rel = relative4(root, file);
+  const rel = relative5(root, file);
   const names = args.symbol.split(".");
   if (names.length > 2 || names.some((name) => name === "")) invalid("symbol");
   const oldName = names[names.length - 1];
   if (!isIdentifier(args.new_name) || args.new_name === oldName)
     invalid("new_name");
-  if (rel.split(sep3).includes("node_modules")) {
+  if (rel.split(sep4).includes("node_modules")) {
     throw new BackendError(
       "UNSUPPORTED_TARGET",
       "Source is in a dependency directory",
@@ -954,22 +973,11 @@ async function rename({
   const engine = resolveEngine(root);
   const configs = discoverConfigs(root, options.tsconfigs);
   const selected = defaultConfigFor(root, rel, options.tsconfigs);
-  const declarations = await findPluginDeclarations(
+  await assertConfigsWithoutPlugins(
     engine,
     root,
     configs.includes(selected) ? configs : [selected, ...configs]
   );
-  if (declarations.length) {
-    const declared = declarations.some((config) => config.verified);
-    throw new BackendError(
-      "UNSUPPORTED_TARGET",
-      declared ? "TypeScript language service plugins are declared" : "TypeScript configuration could not be verified",
-      {
-        reason: declared ? "language_service_plugins" : "tsconfig_unverifiable",
-        configs: declarations
-      }
-    );
-  }
   const sources = new SourceFiles(root);
   const source = sources.read(rel);
   const session = await TsServer.start(engine, root);
@@ -1040,7 +1048,7 @@ async function rename({
 
 // src/request.ts
 import { realpathSync as realpathSync5, statSync as statSync3 } from "node:fs";
-import { isAbsolute as isAbsolute3 } from "node:path";
+import { isAbsolute as isAbsolute4 } from "node:path";
 var protocol = "sem-refactor.backend/v1";
 var argumentKeys = {
   "move-file": ["from", "to"],
@@ -1058,7 +1066,7 @@ function isNonemptyString(value) {
   return typeof value === "string" && value.length > 0;
 }
 function validateRoot(root) {
-  if (typeof root !== "string" || !isAbsolute3(root)) invalid("root");
+  if (typeof root !== "string" || !isAbsolute4(root)) invalid("root");
   try {
     if (realpathSync5(root) === root && statSync3(root).isDirectory())
       return root;

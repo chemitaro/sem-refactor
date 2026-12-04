@@ -1,0 +1,394 @@
+import { createHash } from "node:crypto";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import type { server } from "typescript";
+import {
+  applyEdits,
+  baseHash,
+  relativeEditPath,
+  type SourceFiles,
+  type TextEdit,
+} from "./changes.js";
+import { type Engine, engineBoundary, isWithin } from "./engine.js";
+import { BackendError } from "./errors.js";
+import type { PathWarning } from "./paths.js";
+import { discoverConfigs, equivalentConfig, showConfig } from "./tsconfig.js";
+import { TsServer } from "./tsserver.js";
+
+type ConfigDescription = Record<string, unknown>;
+
+const pathOptions = new Set([
+  "baseUrl",
+  "rootDir",
+  "rootDirs",
+  "typeRoots",
+  "outDir",
+  "outFile",
+  "declarationDir",
+  "tsBuildInfoFile",
+  "sourceRoot",
+  "mapRoot",
+]);
+
+function absolutePath(dir: string, value: string): string {
+  return isAbsolute(value) ? value : resolve(dir, value);
+}
+
+function absoluteOption(dir: string, value: unknown): unknown {
+  const normalize = (item: unknown) =>
+    typeof item === "string" ? absolutePath(dir, item) : item;
+  return Array.isArray(value) ? value.map(normalize) : normalize(value);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizedReferences(dir: string, references: readonly unknown[]) {
+  return references.map((reference) =>
+    isRecord(reference) && typeof reference.path === "string"
+      ? { ...reference, path: absolutePath(dir, reference.path) }
+      : reference,
+  );
+}
+
+function configKeys(a: ConfigDescription, b: ConfigDescription): Set<string> {
+  return new Set([...Object.keys(a), ...Object.keys(b)]);
+}
+
+function contextMismatch(tsconfig: string, key: string): never {
+  throw new BackendError(
+    "UNSUPPORTED_TARGET",
+    "TypeScript configuration differs in its wrapper",
+    { reason: "tsconfig_context_mismatch", tsconfig, key },
+  );
+}
+
+export function assertEquivalentConfig(
+  tsconfig: string,
+  originalPath: string,
+  original: ConfigDescription,
+  wrapperPath: string,
+  wrapper: ConfigDescription,
+): void {
+  const originalDir = dirname(originalPath);
+  const wrapperDir = dirname(wrapperPath);
+  for (const key of configKeys(original, wrapper)) {
+    let a = original[key];
+    let b = wrapper[key];
+    if (key === "compilerOptions" && isRecord(a) && isRecord(b)) {
+      for (const option of configKeys(a, b)) {
+        const before = pathOptions.has(option)
+          ? absoluteOption(originalDir, a[option])
+          : a[option];
+        const after = pathOptions.has(option)
+          ? absoluteOption(wrapperDir, b[option])
+          : b[option];
+        if (!isDeepStrictEqual(before, after)) {
+          contextMismatch(tsconfig, `compilerOptions.${option}`);
+        }
+      }
+      continue;
+    }
+    if (key === "files" || key === "include" || key === "exclude") {
+      a = absoluteOption(originalDir, a);
+      b = absoluteOption(wrapperDir, b);
+    } else if (key === "references") {
+      if (Array.isArray(a)) a = normalizedReferences(originalDir, a);
+      if (Array.isArray(b)) b = normalizedReferences(wrapperDir, b);
+    }
+    if (!isDeepStrictEqual(a, b)) contextMismatch(tsconfig, key);
+  }
+}
+
+export function createWrapperConfig(
+  configPath: string,
+  config: ConfigDescription,
+) {
+  const references = Array.isArray(config.references)
+    ? normalizedReferences(dirname(configPath), config.references).flatMap(
+        (reference) =>
+          isRecord(reference) && typeof reference.path === "string"
+            ? [{ path: reference.path }]
+            : [],
+      )
+    : [];
+  return references.length
+    ? { extends: configPath, references }
+    : { extends: configPath };
+}
+
+type ContextEdits = {
+  tsconfig: string;
+  files: readonly server.protocol.FileCodeEdits[];
+};
+
+type ContextConflict = {
+  path: string;
+  reason: "context_mismatch";
+  contexts: { tsconfigs: string[]; sha256: string }[];
+};
+
+export function mergeContextEdits(
+  root: string,
+  sources: SourceFiles,
+  results: readonly ContextEdits[],
+) {
+  const alternatives = new Map<string, Map<string, string[]>>();
+  for (const { tsconfig, files } of results) {
+    const contextEdits = new Map<string, TextEdit[]>();
+    for (const { fileName, textChanges } of files) {
+      const path = relativeEditPath(root, fileName);
+      const edits = contextEdits.get(path) ?? [];
+      for (const change of textChanges) edits.push(change);
+      contextEdits.set(path, edits);
+    }
+    for (const [path, changes] of contextEdits) {
+      const source = sources.read(path);
+      const contents = applyEdits(source.text, changes);
+      if (contents === source.text) continue;
+      const fullContents = source.bom + contents;
+      const groups = alternatives.get(path) ?? new Map<string, string[]>();
+      const tsconfigs = groups.get(fullContents) ?? [];
+      tsconfigs.push(tsconfig);
+      groups.set(fullContents, tsconfigs);
+      alternatives.set(path, groups);
+    }
+  }
+
+  const edits: { path: string; new_content: string }[] = [];
+  const hashes: [string, string][] = [];
+  const conflicts: ContextConflict[] = [];
+  for (const [path, groups] of [...alternatives].sort(([a], [b]) =>
+    a < b ? -1 : 1,
+  )) {
+    if (groups.size === 1) {
+      for (const new_content of groups.keys())
+        edits.push({ path, new_content });
+      hashes.push([path, baseHash(sources.read(path).bytes)]);
+    } else {
+      conflicts.push({
+        path,
+        reason: "context_mismatch",
+        contexts: Array.from(groups, ([contents, tsconfigs]) => ({
+          tsconfigs,
+          sha256: createHash("sha256").update(contents).digest("hex"),
+        })),
+      });
+    }
+  }
+  return { edits, base_hashes: Object.fromEntries(hashes), conflicts };
+}
+
+type Context = {
+  tsconfig: string;
+  projectConfig: string;
+  externalProject: string;
+  warnings: PathWarning[];
+};
+
+export function selectContexts(root: string, explicit?: readonly string[]) {
+  const configs = discoverConfigs(root, explicit);
+  const selected = explicit
+    ? [
+        ...new Set(
+          explicit.map((value) => relative(root, resolve(root, value))),
+        ),
+      ]
+    : configs;
+  if (!selected.length) {
+    throw new BackendError(
+      "UNSUPPORTED_TARGET",
+      "No TypeScript configuration selected",
+      {
+        reason: "no_tsconfig",
+      },
+    );
+  }
+  const searched = new Set(selected);
+  const warnings: PathWarning[] = configs
+    .filter((path) => !searched.has(path))
+    .sort()
+    .map((path) => ({
+      code: "TSCONFIG_NOT_SEARCHED",
+      message: `References from ${path} were not searched`,
+      path,
+    }));
+  return { configs, selected, warnings };
+}
+
+function assertTempOutside(root: string, boundary: string, path: string): void {
+  const actual = realpathSync(path);
+  if (isWithin(root, actual) || isWithin(boundary, actual)) {
+    throw new BackendError(
+      "ENGINE_ERROR",
+      "Temporary directory is inside the target",
+      {
+        reason: "temp_inside_root",
+        path: actual,
+      },
+    );
+  }
+}
+
+export async function withContextDirectory<T>(
+  root: string,
+  run: (tempDir: string) => Promise<T>,
+): Promise<T> {
+  const boundary = engineBoundary(root);
+  const base = realpathSync(tmpdir());
+  assertTempOutside(root, boundary, base);
+  const tempDir = mkdtempSync(join(base, "sem-refactor-ts-"));
+  try {
+    assertTempOutside(root, boundary, tempDir);
+    return await run(tempDir);
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
+export async function prepareContext(
+  engine: Engine,
+  root: string,
+  tsconfig: string,
+  tempDir: string,
+  index: number,
+): Promise<Context> {
+  const originalPath = join(root, tsconfig);
+  const directory = join(tempDir, `ctx-${index}`);
+  const externalProject = join(directory, "external");
+  mkdirSync(directory);
+  if (["tsconfig.json", "jsconfig.json"].includes(basename(originalPath))) {
+    return {
+      tsconfig,
+      projectConfig: originalPath,
+      externalProject,
+      warnings: [],
+    };
+  }
+
+  const original = await showConfig(engine, root, originalPath);
+  if ("error" in original) contextMismatch(tsconfig, "showConfig");
+  const projectConfig = join(directory, "tsconfig.json");
+  writeFileSync(
+    projectConfig,
+    JSON.stringify(createWrapperConfig(originalPath, original.config)),
+  );
+  const wrapped = await showConfig(engine, root, projectConfig);
+  if ("error" in wrapped) contextMismatch(tsconfig, "showConfig");
+  assertEquivalentConfig(
+    tsconfig,
+    originalPath,
+    original.config,
+    projectConfig,
+    wrapped.config,
+  );
+
+  const warnings: PathWarning[] = [];
+  if (/"(?:files|include|exclude)"/.test(readFileSync(originalPath, "utf8"))) {
+    warnings.push({
+      code: "TSCONFIG_NOT_UPDATED",
+      message: `${tsconfig} is not updated for moved files`,
+      path: tsconfig,
+    });
+  }
+  return { tsconfig, projectConfig, externalProject, warnings };
+}
+
+function unexpectedProject(expected: string, actual: string | null): never {
+  throw new BackendError(
+    "ENGINE_ERROR",
+    "tsserver selected an unexpected project",
+    {
+      reason: "unexpected_project",
+      expected,
+      actual,
+    },
+  );
+}
+
+async function verifyContext(
+  session: TsServer,
+  context: Context,
+): Promise<void> {
+  const { projectConfig, tsconfig } = context;
+  let project: server.protocol.ProjectInfo;
+  try {
+    project = await session.request("projectInfo", {
+      file: projectConfig,
+      projectFileName: projectConfig,
+      needFileNameList: false,
+    });
+  } catch (error) {
+    if (
+      error instanceof BackendError &&
+      error.code === "ENGINE_ERROR" &&
+      error.details.command === "projectInfo" &&
+      error.details.reason === undefined
+    ) {
+      unexpectedProject(projectConfig, null);
+    }
+    throw error;
+  }
+  if (typeof project.configFileName !== "string")
+    unexpectedProject(projectConfig, null);
+  if (!equivalentConfig(projectConfig, project.configFileName)) {
+    unexpectedProject(projectConfig, project.configFileName);
+  }
+  if (project.languageServiceDisabled === true) {
+    throw new BackendError(
+      "ENGINE_ERROR",
+      "tsserver language service is disabled",
+      {
+        reason: "language_service_disabled",
+        tsconfig,
+      },
+    );
+  }
+}
+
+export async function runInContexts(
+  engine: Engine,
+  root: string,
+  contexts: readonly Context[],
+  compute: (
+    session: TsServer,
+    context: Context,
+  ) => Promise<readonly server.protocol.FileCodeEdits[]>,
+): Promise<ContextEdits[]> {
+  const results: ContextEdits[] = [];
+  for (const context of contexts) {
+    const session = await TsServer.start(engine, root);
+    try {
+      await session.request("openExternalProject", {
+        projectFileName: context.externalProject,
+        rootFiles: [{ fileName: context.projectConfig }],
+        options: {},
+      });
+      await verifyContext(session, context);
+      results.push({
+        tsconfig: context.tsconfig,
+        files: await compute(session, context),
+      });
+    } finally {
+      await session.stop();
+    }
+  }
+  return results;
+}

@@ -58,6 +58,8 @@ type Args = {
   configure: server.protocol.ConfigureRequest["arguments"];
   open: server.protocol.OpenRequest["arguments"];
   projectInfo: server.protocol.ProjectInfoRequest["arguments"];
+  openExternalProject: server.protocol.OpenExternalProjectRequest["arguments"];
+  getEditsForFileRename: server.protocol.GetEditsForFileRenameRequest["arguments"];
   navtree: server.protocol.NavTreeRequest["arguments"];
   rename: server.protocol.RenameRequest["arguments"];
   exit: undefined;
@@ -65,6 +67,8 @@ type Args = {
 
 type ResponseBodies = {
   configure: undefined;
+  openExternalProject: undefined;
+  getEditsForFileRename: server.protocol.GetEditsForFileRenameResponse["body"];
   projectInfo: NonNullable<server.protocol.ProjectInfoResponse["body"]>;
   navtree: NonNullable<server.protocol.NavTreeResponse["body"]>;
   rename: NonNullable<server.protocol.RenameResponse["body"]>;
@@ -194,9 +198,12 @@ export class TsServer {
     const { command } = entry;
     if (frame.success) {
       const body = "body" in frame ? frame.body : undefined;
-      if (
-        command !== "configure" &&
-        (typeof body !== "object" || body === null)
+      if (command === "configure" || command === "openExternalProject") {
+        entry.resolve(undefined);
+      } else if (
+        typeof body !== "object" ||
+        body === null ||
+        (command === "getEditsForFileRename" && !Array.isArray(body))
       ) {
         entry.reject(
           protocolError(`Missing tsserver response body for ${command}`),

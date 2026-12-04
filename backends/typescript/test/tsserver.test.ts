@@ -105,6 +105,24 @@ test("resolves interleaved responses by sequence and ignores events", async () =
 });
 
 test.each([
+  "{ body: true }",
+  "{}",
+])("accepts an openExternalProject acknowledgement %s", async (fields) => {
+  const child = await fakeServer(`respond(req, ${fields});`);
+  try {
+    await expect(
+      child.request("openExternalProject", {
+        projectFileName: join(root, "external"),
+        rootFiles: [{ fileName: join(root, "tsconfig.json") }],
+        options: {},
+      }),
+    ).resolves.toBeUndefined();
+  } finally {
+    await child.stop();
+  }
+});
+
+test.each([
   [
     "Unrecognized JSON command: navtree",
     "UNSUPPORTED_ENGINE",

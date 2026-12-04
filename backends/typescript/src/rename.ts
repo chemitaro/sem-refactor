@@ -3,6 +3,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import type { server } from "typescript";
 import {
   assertUnchanged,
+  relativeEditPath,
   SourceFiles,
   type TextEdit,
   toOffset,
@@ -11,9 +12,10 @@ import { isWithin, resolveEngine } from "./engine.js";
 import { BackendError, invalid } from "./errors.js";
 import type { RequestFor } from "./request.js";
 import {
+  assertConfigsWithoutPlugins,
   defaultConfigFor,
   discoverConfigs,
-  findPluginDeclarations,
+  equivalentConfig,
 } from "./tsconfig.js";
 import { TsServer } from "./tsserver.js";
 
@@ -168,16 +170,6 @@ function requestedFile(root: string, file: string): string {
   return invalid("file");
 }
 
-function equivalentConfig(expected: string, actual: string): boolean {
-  if (expected === actual) return true;
-  if (expected.toLowerCase() !== actual.toLowerCase()) return false;
-  try {
-    return realpathSync.native(expected) === realpathSync.native(actual);
-  } catch {
-    return false;
-  }
-}
-
 type RenameNames = {
   oldName: string;
   newName: string;
@@ -223,23 +215,7 @@ function editsFromRename(
 ) {
   const edits = new Map<string, TextEdit[]>();
   for (const group of locations) {
-    const path = relative(root, group.file);
-    if (
-      !isAbsolute(group.file) ||
-      !path ||
-      path.startsWith("..") ||
-      isAbsolute(path) ||
-      path.split(sep).includes("node_modules")
-    ) {
-      throw new BackendError(
-        "UNSUPPORTED_TARGET",
-        "Rename would edit outside the project",
-        {
-          reason: "outside_project",
-          path: group.file,
-        },
-      );
-    }
+    const path = relativeEditPath(root, group.file);
     const file = edits.get(path) ?? [];
     const source = sources.read(path);
     for (const edit of renameEdits(path, source.text, group.locs, names)) {
@@ -277,24 +253,11 @@ export async function rename({
   const engine = resolveEngine(root);
   const configs = discoverConfigs(root, options.tsconfigs);
   const selected = defaultConfigFor(root, rel, options.tsconfigs);
-  const declarations = await findPluginDeclarations(
+  await assertConfigsWithoutPlugins(
     engine,
     root,
     configs.includes(selected) ? configs : [selected, ...configs],
   );
-  if (declarations.length) {
-    const declared = declarations.some((config) => config.verified);
-    throw new BackendError(
-      "UNSUPPORTED_TARGET",
-      declared
-        ? "TypeScript language service plugins are declared"
-        : "TypeScript configuration could not be verified",
-      {
-        reason: declared ? "language_service_plugins" : "tsconfig_unverifiable",
-        configs: declarations,
-      },
-    );
-  }
 
   const sources = new SourceFiles(root);
   const source = sources.read(rel);

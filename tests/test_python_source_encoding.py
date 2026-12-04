@@ -1,10 +1,12 @@
 import ast
+import hashlib
 import io
 import json
 import os
 import subprocess
 import sys
 import time
+from codecs import BOM_UTF8
 from pathlib import Path
 from typing import Any, cast
 
@@ -14,6 +16,8 @@ from test_python_backend import request_for
 from sem_refactor.backends.python import movefile, movesymbol, protocol
 from sem_refactor.backends.python.protocol import BackendError
 from sem_refactor.backends.python.source import parse_module, try_parse_module
+from sem_refactor.changeplan import ChangePlan, Edit, Move
+from sem_refactor.state import load_plan
 
 
 @pytest.fixture
@@ -71,10 +75,12 @@ def test_try_parse_module_returns_tree_for_valid_source() -> None:
 
 
 _RENAME_ARGS = {"file": "pkg/a.py", "symbol": "foo", "new_name": "bar"}
+_MOVE_SYMBOL_ARGS = {"from": "pkg/a.py", "symbol": "foo", "to": "pkg/b.py"}
+_MOVE_FILE_ARGS = {"from": "pkg/a.py", "to": "pkg/b.py"}
 _NUL_CASES = (
     ("rename-symbol", _RENAME_ARGS, "pkg/a.py"),
-    ("move-symbol", {"from": "pkg/a.py", "symbol": "foo", "to": "pkg/b.py"}, "consumer.py"),
-    ("move-file", {"from": "pkg/a.py", "to": "pkg/b.py"}, "consumer.py"),
+    ("move-symbol", _MOVE_SYMBOL_ARGS, "consumer.py"),
+    ("move-file", _MOVE_FILE_ARGS, "consumer.py"),
 )
 
 
@@ -220,3 +226,123 @@ def test_cli_rename_allows_unrelated_nul_source(tmp_path: Path) -> None:
 
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert json.loads(result.stdout)["ok"] is True
+
+
+def preview_sources(
+    work: Path, root: Path, operation: str, args: dict[str, str]
+) -> tuple[ChangePlan, str, list[tuple[object, object]]]:
+    result = run_python(
+        work, "-m", "sem_refactor", operation, "--root", str(root), "--json", *cli_options(args)
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    response = json.loads(result.stdout)
+    assert response["ok"] is True
+    summary = response["result"]
+    plan_id = cast(str, summary["plan_id"])
+    warnings = [(warning["code"], warning.get("path")) for warning in summary["warnings"]]
+    return load_plan(work / "state", plan_id).plan, plan_id, warnings
+
+
+def write_bom_pair(work: Path, sources: dict[str, bytes]) -> tuple[Path, Path]:
+    plain, marked = work / "plain", work / "marked"
+    sources = {"pkg/__init__.py": b"", **sources}
+    write_sources(plain, sources)
+    write_sources(marked, {path: BOM_UTF8 + content for path, content in sources.items()})
+    return plain, marked
+
+
+def test_move_symbol_keeps_bom_after_import_preprocessing(tmp_path: Path) -> None:
+    sources = {
+        "pkg/a.py": b"def foo():\n    return 1\n",
+        "pkg/b.py": b"from pkg.a import foo\nvalue = foo()\n",
+        "consumer.py": b"from pkg.a import foo\nvalue = foo()\n",
+    }
+    plain, marked = write_bom_pair(tmp_path, sources)
+
+    plain_plan, _, _ = preview_sources(tmp_path, plain, "move-symbol", _MOVE_SYMBOL_ARGS)
+    marked_plan, _, _ = preview_sources(tmp_path, marked, "move-symbol", _MOVE_SYMBOL_ARGS)
+
+    plain_edits = {edit.path: edit.new_content for edit in plain_plan.edits}
+    assert plain_edits.keys() == sources.keys()
+    assert plain_edits["consumer.py"] == "from pkg.b import foo\nvalue = foo()\n"
+    assert {edit.path: edit.new_content for edit in marked_plan.edits} == {
+        path: "\ufeff" + content for path, content in plain_edits.items()
+    }
+
+
+@pytest.mark.parametrize(
+    ("operation", "args"),
+    [
+        ("rename-symbol", _RENAME_ARGS),
+        ("move-file", _MOVE_FILE_ARGS),
+        ("move-symbol", _MOVE_SYMBOL_ARGS),
+    ],
+    ids=["rename-symbol", "move-file", "move-symbol"],
+)
+def test_preview_with_bom_matches_preview_without_bom(
+    tmp_path: Path, operation: str, args: dict[str, str]
+) -> None:
+    sources = {
+        "pkg/a.py": b"def foo():\n    return 1\n",
+        "direct.py": b"from pkg.a import foo\nvalue = foo()\n",
+        "qualified.py": b"import pkg.a\nvalue = pkg.a.foo()\n",
+        "stub.pyi": b"from pkg.a import foo\nvalue: int = foo()\n",
+    }
+    plain, marked = write_bom_pair(tmp_path, sources)
+
+    plain_plan, _, plain_warnings = preview_sources(tmp_path, plain, operation, args)
+    marked_plan, plan_id, marked_warnings = preview_sources(tmp_path, marked, operation, args)
+
+    assert marked_warnings == plain_warnings
+    assert {"direct.py", "qualified.py", "stub.pyi"} <= {edit.path for edit in plain_plan.edits}
+    assert marked_plan.edits == tuple(
+        Edit(edit.path, "\ufeff" + edit.new_content) for edit in plain_plan.edits
+    )
+    assert marked_plan.moves == plain_plan.moves
+    assert marked_plan.creates == plain_plan.creates
+    assert marked_plan.deletes == plain_plan.deletes
+    if operation == "move-symbol":
+        assert [create.path for create in marked_plan.creates] == ["pkg/b.py"]
+    assert all(not create.content.startswith("\ufeff") for create in marked_plan.creates)
+
+    if operation == "rename-symbol":
+        result = run_python(
+            tmp_path,
+            "-m",
+            "sem_refactor",
+            "apply",
+            "--root",
+            str(marked),
+            "--plan",
+            plan_id,
+            "--json",
+        )
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        assert json.loads(result.stdout)["ok"] is True
+        for edit in marked_plan.edits:
+            content = (marked / edit.path).read_bytes()
+            assert content[:3] == BOM_UTF8
+            assert content == edit.new_content.encode("utf-8")
+        compiled = run_python(tmp_path, "-m", "compileall", "-q", str(marked))
+        assert compiled.returncode == 0, (compiled.stdout, compiled.stderr)
+
+
+def test_move_file_without_content_changes_uses_original_bom_hash(tmp_path: Path) -> None:
+    root = tmp_path / "target"
+    moved = BOM_UTF8 + b"def foo():\n    return 1\n"
+    write_sources(
+        root,
+        {
+            "pkg/__init__.py": b"",
+            "pkg/a.py": moved,
+            "unrelated.py": BOM_UTF8 + b"value = 42\n",
+        },
+    )
+
+    plan, _, _ = preview_sources(tmp_path, root, "move-file", _MOVE_FILE_ARGS)
+
+    assert plan.edits == ()
+    assert plan.moves == (Move("pkg/a.py", "pkg/b.py"),)
+    assert plan.creates == ()
+    assert plan.deletes == ()
+    assert plan.base_hashes == {"pkg/a.py": "sha256:" + hashlib.sha256(moved).hexdigest()}

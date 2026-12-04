@@ -8,8 +8,8 @@ goal: "統合核の残りの不具合（差分の見出し、残りの参照、�
 // 開始のコミットは 20faa5c（main、PR #25 のマージ）。ブランチは chemitaro/iss-00027。
 steps: {
 	"S-01": {title: "差分の見出しの引用（D-01）。振る舞い: 引用の要るパスの diff.patch が git apply で読める。確かめ: T-01〜T-03（uv run pytest tests/test_preview.py）。完了: test_commands（e2e を除く）が通りコミット。区切りのレビューなし", realizes: ["R-01", "F-02"], status: "done", session: "impl"}
-	"S-02": {title: "残りの参照の名前の境界（D-02）。振る舞い: 名前の一部の一致で LEFTOVER_REFERENCE が出ない。確かめ: T-04（uv run pytest tests/test_leftover.py）。完了: test_commands（e2e を除く）が通りコミット。区切りのレビューなし", realizes: ["R-05", "F-02"], status: "doing", after: ["S-01"], session: "impl"}
-	"S-03": {title: "退避の置き方・読み戻しの検証・BACKUP_CORRUPT と docs（D-03）。振る舞い: 退避が衝突せず、壊れた退避で戻しが何も書かずに止まる。確かめ: T-05〜T-08、T-14（uv run pytest tests/test_apply.py tests/test_docs.py tests/test_errors.py）。完了: test_commands（e2e を除く）が通りコミット。区切りのレビュー CP-1 の最後", realizes: ["R-03", "F-01", "F-02"], status: "todo", after: ["S-02"], session: "impl"}
+	"S-02": {title: "残りの参照の名前の境界（D-02）。振る舞い: 名前の一部の一致で LEFTOVER_REFERENCE が出ない。確かめ: T-04（uv run pytest tests/test_leftover.py）。完了: test_commands（e2e を除く）が通りコミット。区切りのレビューなし", realizes: ["R-05", "F-02"], status: "done", after: ["S-01"], session: "impl"}
+	"S-03": {title: "退避の置き方・読み戻しの検証・BACKUP_CORRUPT と docs（D-03）。振る舞い: 退避が衝突せず、壊れた退避で戻しが何も書かずに止まる。確かめ: T-05〜T-08、T-14（uv run pytest tests/test_apply.py tests/test_docs.py tests/test_errors.py）。完了: test_commands（e2e を除く）が通りコミット。区切りのレビュー CP-1 の最後", realizes: ["R-03", "F-01", "F-02"], status: "doing", after: ["S-02"], session: "impl"}
 	"S-04": {title: "一時ファイルの内容の確認と O_NOFOLLOW の回帰テスト（D-04）。振る舞い: 置き換えの前に一時ファイルの中身の食い違いで止まり、葉と途中のリンクが拒まれる。確かめ: T-09、T-10（uv run pytest tests/test_apply.py）。完了: test_commands（e2e を除く）が通りコミット。区切りのレビューなし", realizes: ["R-04", "F-03", "F-02"], status: "todo", after: ["S-03"], session: "impl"}
 	"S-05": {title: "SIGINT の門と作りかけのディレクトリの片付け（D-05、D-06。backend.py は作業ディレクトリの部分だけ）。振る舞い: 書き込みと戻しの途中の SIGINT の後に対象が元に戻り、状態ディレクトリに作りかけが残らない。確かめ: T-11〜T-13、T-14（uv run pytest tests/test_apply.py tests/test_preview.py tests/test_backend.py）。完了: test_commands が全部通りコミット。区切りのレビューなし（最終品質ゲートで見る）", realizes: ["R-02", "F-04", "F-02"], status: "todo", after: ["S-04"], session: "impl"}
 }

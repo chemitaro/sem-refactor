@@ -21,6 +21,13 @@ ID: "iss-00027"
 - `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 20faa5c` はすべて終了コード0。全体は895件通過、e2e 1件スキップ、既存の Rope 警告2件。追加で入れた TypeScript fixture の144件を含む。
 - 判断。空白を含む引用済みの名前にも TAB を付けることを実際の Git の出力で確認。仕様の逸脱なし。
 
+### S-02 残りの参照の名前の境界
+
+- コミット `583981669cdb7b96dc29c75b85c654c1680f06a0`。
+- T-04 は修正前に `foo`・`pkg.mod`・`-x` の境界に関する3件が期待との差で失敗し、部分一致を保つケースなど2件は通過。修正後の `uv run pytest tests/test_leftover.py` は、既存6件を含め11件通過。
+- `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 20faa5c` はすべて終了コード0。全体は900件通過、e2e 1件スキップ、既存の Rope 警告2件。
+- 判断。パターンの端ごとに ASCII 識別子規則を適用し、スラッシュを含むパターンは既存の部分一致を維持。仕様の逸脱なし。
+
 ## Residual Risks / Follow-ups
 
 ## レビュー記録

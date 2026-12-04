@@ -54,7 +54,18 @@ ID: "iss-00027"
 - `uv run pytest tests/test_apply.py tests/test_preview.py tests/test_backend.py` は194件通過、T-06 1件スキップ。`uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 20faa5c` はすべて終了コード0。全体は922件通過、T-06 と通常実行時の e2e の2件スキップ、既存の Rope 警告2件。
 - コミットを入力にする README e2e は、上記のコミットを作成してから `SEM_REFACTOR_E2E=1 uv run pytest tests/e2e -v` を実行した。1件通過、終了コード0。実行後も HEAD は一致し、作業ツリーはクリーンだった。
 
+### S-06 最終品質ゲート attempt 01 の修正
+
+- コミット `5dfa25f4fcc2519deb3b2750aa0c62d2ca2c0a88`（親は `8048b161cc50c0de1fa180530274258d2cfa8a9f`）。
+- T-09 の追加4件は、適用と戻しの読み直し中に同じ inode のサイズを変えるか親を外へ動かすと、修正前に期待した停止にならず失敗した。修正後は対象と外へ動かした親を検査し、どちらの経路でも置き換えず、一時ファイルも片付いた。
+- T-13(e) の保存経路は旧 `NamedTemporaryFile` の作成直後に同じ SIGINT を入れ、修正前は計画のディレクトリが残ることを確認した。修正後は `mkstemp` の作成直後に SIGINT が届いても、作りかけの計画ディレクトリが残らなかった。mark_applied の経路は退行の見張りとして、適用成功、`status: applied`、`.plan-*` の残留なしを確認した。
+- 判断。内容の再読み込みは権限変更と親の最終確認より前に行い、置き換え直前は inode・サイズ・mtime だけを照合する。戻しの比較には退避に記録したハッシュを使った。仕様の逸脱なし。
+- `uv run pytest tests/test_apply.py tests/test_preview.py` は138件通過、T-06 1件スキップ。`uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 20faa5c` はすべて終了コード0。全体は966件通過、3件スキップ（通常実行時の e2e、T-06 と Skill installer の大小文字を区別する対象が必要なケース）、Rope 警告4件。
+- コミット後の `SEM_REFACTOR_E2E=1 uv run pytest tests/e2e -v` は1件通過、終了コード0。HEAD は同じで作業ツリーはクリーン。
+
 ## Residual Risks / Follow-ups
+
+- 一時ファイルの読み直し中に同じ利用者が同じサイズで書き換え、更新が対象ファイルシステムの mtime の粒度内に収まる場合は検出できないことがある。仕様再レビューの P3 の判断に従い、制約上の対象外とはせず残る限界として記録した。
 
 - 一時ファイルの読み直しの間に同じ大きさで書き換えられ、mtime の粒度の中に収まると気づけない（design D-04 の残る限界）。
 - README と skills/semantic-refactoring/SKILL.md に BACKUP_CORRUPT が載っていない（範囲外。統括への提案）。

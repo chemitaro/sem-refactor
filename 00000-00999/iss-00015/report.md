@@ -12,8 +12,13 @@ ID: "iss-00015"
 
 ## Outcome
 
+- README を利用者向けに書き直し（英語の前提・導入・Agent Skill・Quick start・Commands・Safety guarantees・Supported scope and known limitations・Troubleshooting、日本語の開発の節）、`docs/reference.md` を追加し、README の印の付いた10個の囲みを外部インストールの上で実行する端から端のテスト（`tests/e2e/`）と CI の `e2e` のジョブ（ubuntu-latest・macos-latest）を追加した。実装は Codex gpt-6.2-sol / medium（ctx_748fc1558702、4ac7793・8425310・f5e0a36・07a1949・370ff70）。
+- PR: https://github.com/chemitaro/sem-refactor/pull/25（head 370ff70、記録だけのコミットなし）。
+
 ## Verification
 
+- 最終品質ゲート iss-00015-fqg1 は 370ff70 で合格（attempt 01、quality-gate-reviewer Opus 5.5 / medium、6観点、P0〜P2 0・P3 1、test_commands 7件すべて終了コード 0）。closure は worktree の `.workbench/final-quality-gate/iss-00015-fqg1/closure.md`。P3 FQG-001：既存の `~/.claude/skills/semantic-refactoring` がディレクトリのとき、README の `ln -sfn` はそれを置き換えない（説明の軽微な食い違い）。
+- PR #25 の CI：run 47340075059（pull_request、head 370ff70）で checks の4ジョブ（ubuntu・macOS × Python 3.11・3.14）と e2e の2ジョブ（ubuntu-latest・macos-latest）がすべて success。watch-pr-checks exit 0、OBSERVED_CI_PASS、MERGEABLE・CLEAN（2026-12-04T13:10Z 観測）。CI のログに事故の環境変数の名前は現れない（grep 0件）。
 - 開始点 `105b1d7`: `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 105b1d7` は終了コード 0（740 passed、127 skipped）。`SEM_REFACTOR_E2E=1 uv run pytest tests/e2e -v` は対象なしで終了コード 4。
 - S-01（`4ac7793e66305e797f7a977ff7a4cf98d1f73e59`）: `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 105b1d7` は終了コード 0。pytest は 752 passed, 127 skipped, 2 warnings in 75.14s (0:01:15)。
 - S-02（`842531045d449fa6f284a190bdd316560829c0b1`）: `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`、`git diff --check 105b1d7` は終了コード 0。pytest は 754 passed, 127 skipped, 2 warnings in 97.72s (0:01:37)。

@@ -12,9 +12,22 @@ ID: "iss-00012"
 
 ## Outcome
 
+- TypeScript の `move-file`（ファイル・ディレクトリ、相対 import・`paths` の別名・barrel・自身の import・別の tsconfig の参照）と、操作に依存しない tsconfig の文脈の部品（`contexts.ts`：選択、外の一時ディレクトリの extends の包み、`--showConfig` による同値の確認と既定の include の補い、`projectInfo` による読み込みの確認、文脈ごとの tsserver、突き合わせと `conflicts`）を追加した。rename-symbol の振る舞いは変えていない。
+- 実装は Codex gpt-6.2-sol / medium（S-01 1f46088、S-02 a1f9019、S-03 12c8aff）。タスク担当が origin/main（47eb796、iss-00009）を競合なしでマージした（5ec445e）。
+- 仕様の変更は1回（CP-1 の P2 から、`files`・`include` を持たない基底の設定の包みに元の `files` を補う）。
+- epic D-04 が iss-00012 に任せた確かめの結果：標準の名前でない設定は、`openExternalProject` では読めない（`getBaseConfigFileName` が `tsconfig.json`・`jsconfig.json` だけを構成済みにする）。外の一時ディレクトリの `tsconfig.json` で extends して読ませ、`--showConfig` の比較で同値を確かめる方法にした。
+
 ## Verification
 
+- 合格したコミット 5ec445e で test_commands の9つがすべて終了コード0（pytest 701 件、Vitest 109 件）。最終品質ゲートと PR #22 の CI（4ジョブ success）はレビュー記録のとおり。
+
 ## Residual Risks / Follow-ups
+
+- iss-00013 で rename-symbol（と move-symbol）に文脈の部品を使うときの注意：`rename` などはファイルを `open` させ、tsserver が開いたファイルの既定のプロジェクト（最も近い `tsconfig.json`）を自動で読み込むので、「1つの tsserver に1つの文脈」の分離が崩れうる。`projectFileName` の指定で文脈のプロジェクトに限れるか、開かずに済むかを、3つの版で確かめてから使う。
+- `references` を持つ文脈は参照先のプロジェクトも同じ tsserver に読み込み、その中では tsserver の最初の結果が採られる。`--tsconfig` で親だけを選ぶと、参照先との食い違いは見つからない。
+- 文脈ごとに tsserver を起動するので、設定の多い対象では時間がかかる。要求ごとの 100 秒の時間切れは iss-00011 のまま。
+- 空の下位ディレクトリを持つディレクトリの移動では、apply の後に元の場所に空のディレクトリが残る（`EMPTY_DIRECTORY_NOT_MOVED` の警告。統合核の振る舞い）。
+- 開発機の負荷が高い（load average 200 超）と、直接の起動のテストの 15 秒の時間切れで落ちる（最終品質ゲートの attempt 01）。テストの時間切れを延ばすかは別に検討する。
 
 ## レビュー記録
 
@@ -30,3 +43,4 @@ ID: "iss-00012"
   - 主レビュー（quality-gate-reviewer、Opus 5.5 / medium、attempt 01）：pass、P0〜P3 0、7つの観点の coverage complete。
   - テストの列：attempt 02（同じコミット）で9つのコマンドがすべて終了コード0（pytest 701 件、Vitest 109 件、ビルドの差分なし、wheel に backend.mjs）。attempt 01 のテストの失敗は環境の問題（pnpm が TTY のない環境で node_modules の作り直しを中断、load average 233 での直接の起動の 15 秒の時間切れ5件）で、コードの欠陥ではない（`review-response.md`）。
   - closure はワークツリーの `.workbench/final-quality-gate/iss-00012-fqg1/closure.md`。
+- PR #22（https://github.com/chemitaro/sem-refactor/pull/22）の CI：run 47313265681（pull_request、head 5ec445e）が success。observer は OBSERVED_CI_PASS、merge_readiness READY（GitHub は MERGEABLE・CLEAN、2026-12-04T10:14Z 観測）。

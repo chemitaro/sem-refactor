@@ -1,0 +1,431 @@
+import json
+import os
+import selectors
+import signal
+import time
+from contextlib import suppress
+from pathlib import Path
+
+import pytest
+from fake_backend import command_for
+
+from sem_refactor import backend, cli
+from sem_refactor.errors import SemRefactorError
+
+PROTOCOL = "sem-refactor.backend/v1"
+
+
+@pytest.mark.parametrize(
+    ("language", "operation", "args", "options"),
+    [
+        ("python", "move-file", {"from": "a.py", "to": "b.py"}, {}),
+        (
+            "python",
+            "move-symbol",
+            {"from": "a.py", "symbol": "f", "to": "b.py"},
+            {"source_roots": ["src", "."], "python_venv": ".venv"},
+        ),
+        (
+            "typescript",
+            "rename-symbol",
+            {"file": "a.ts", "symbol": "f", "new_name": "g"},
+            {"tsconfigs": ["src/tsconfig.json", "tsconfig.json"]},
+        ),
+        ("typescript", "doctor", {}, {}),
+    ],
+)
+def test_backend_receives_request_and_runs_outside_target(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    operation: str,
+    args: dict[str, str],
+    options: dict[str, object],
+) -> None:
+    root = (tmp_path / "target").resolve()
+    root.mkdir()
+    state_dir = tmp_path / "state"
+    fake_dir = tmp_path / "fake"
+    field = "checks" if operation == "doctor" else "plan"
+    response: dict[str, object] = {
+        "protocol": PROTOCOL,
+        "ok": True,
+        field: [] if field == "checks" else {},
+    }
+    command = command_for(fake_dir, response=response)
+    monkeypatch.setitem(backend.LAUNCHERS, language, lambda: command)
+
+    before = time.time_ns()
+    reply = backend.run_backend(
+        language=language,
+        operation=operation,
+        root_real=root,
+        git_tops=(),
+        args=args,
+        options=options,
+        state_dir=state_dir,
+        timeout=10,
+    )
+    after = time.time_ns()
+
+    seen = json.loads((fake_dir / "observation.json").read_bytes())
+    request = seen["request"]
+    assert before <= request["started_at_ns"] <= after
+    assert request == {
+        "protocol": PROTOCOL,
+        "operation": operation,
+        "root": str(root),
+        "args": args,
+        "options": options,
+        "started_at_ns": request["started_at_ns"],
+    }
+    assert reply.request == request
+    assert reply.response == response
+    cwd = Path(seen["cwd"])
+    assert cwd.parent == state_dir.resolve() / "tmp"
+    assert not cwd.exists()
+    assert list(root.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("language", "command_kind", "reason"),
+    [
+        ("python", "missing", "exec_failed"),
+        ("python", "non_executable", "exec_failed"),
+        ("python", "default", "not_installed"),
+        ("typescript", "default", "node_not_found"),
+        ("typescript", "node_only", "not_installed"),
+    ],
+)
+def test_backend_start_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    command_kind: str,
+    reason: str,
+) -> None:
+    root = (tmp_path / "target").resolve()
+    root.mkdir()
+    binary = tmp_path / "node"
+    if command_kind in ("non_executable", "node_only"):
+        binary.touch()
+    if command_kind == "node_only":
+        binary.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    if command_kind in ("missing", "non_executable"):
+        monkeypatch.setitem(backend.LAUNCHERS, language, lambda: [str(binary)])
+
+    with pytest.raises(SemRefactorError) as error:
+        backend.run_backend(
+            language=language,
+            operation="doctor",
+            root_real=root,
+            git_tops=(),
+            args={},
+            options={},
+            state_dir=tmp_path / "state",
+            timeout=10,
+        )
+    assert error.value.code == "BACKEND_START_FAILED"
+    assert error.value.details["reason"] == reason
+    assert error.value.details["backend"] == {
+        "language": language,
+        "stderr_tail": "",
+        "returncode": None,
+    }
+    assert list((tmp_path / "state" / "tmp").iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("detached", "sleep", "error_code"),
+    [
+        (False, 4, "BACKEND_TIMEOUT"),
+        (True, 4, "BACKEND_TIMEOUT"),
+        (True, 0, "BACKEND_PROTOCOL_ERROR"),
+        (False, 0, None),
+    ],
+)
+def test_backend_pipe_and_child_lifetime(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    detached: bool,
+    sleep: int,
+    error_code: str | None,
+) -> None:
+    root = (tmp_path / "target").resolve()
+    root.mkdir()
+    pid = tmp_path / "child.pid"
+    heartbeat = tmp_path / "heartbeat"
+    command = command_for(
+        tmp_path / "fake",
+        response={"protocol": PROTOCOL, "ok": True, "checks": []},
+        stderr="backend diagnostics",
+        child={"pid": str(pid), "heartbeat": str(heartbeat), "detached": detached},
+        sleep=sleep,
+    )
+    monkeypatch.setitem(backend.LAUNCHERS, "python", lambda: command)
+    started = time.monotonic()
+    try:
+
+        def run() -> backend.BackendReply:
+            return backend.run_backend(
+                language="python",
+                operation="doctor",
+                root_real=root,
+                git_tops=(),
+                args={},
+                options={},
+                state_dir=tmp_path / "state",
+                timeout=1,
+            )
+
+        if error_code is None:
+            assert run().response["checks"] == []
+        else:
+            with pytest.raises(SemRefactorError) as error:
+                run()
+            assert error.value.code == error_code
+            diagnostics = error.value.details["backend"]
+            assert diagnostics == {
+                "language": "python",
+                "stderr_tail": "backend diagnostics",
+                "returncode": None if sleep else 0,
+            }
+            if sleep:
+                assert error.value.details["timeout"] == 1
+            else:
+                assert error.value.details["reason"] == "pipe_not_closed"
+                assert error.value.details["field"] == "stdout"
+        assert time.monotonic() - started < (4.5 if detached else 2.5)
+        assert list((tmp_path / "state" / "tmp").iterdir()) == []
+        if not detached:
+            before = heartbeat.stat().st_size
+            time.sleep(0.2)
+            assert heartbeat.stat().st_size == before
+    finally:
+        if pid.exists():
+            with suppress(ProcessLookupError):
+                os.kill(int(pid.read_text(encoding="utf-8")), signal.SIGKILL)
+
+
+@pytest.mark.parametrize(
+    ("stdout", "status", "field"),
+    [
+        (b"", 0, "stdout"),
+        (b"not JSON", 0, "stdout"),
+        (b'{"protocol":"sem-refactor.backend/v1","ok":true,"checks":[]} junk', 0, "stdout"),
+        (b"[]", 0, "stdout"),
+        (b"\xff", 0, "stdout"),
+        (b'{"protocol":"other","ok":true,"checks":[]}', 0, "protocol"),
+        (b'{"protocol":"sem-refactor.backend/v1","checks":[]}', 0, "ok"),
+        (b'{"protocol":"sem-refactor.backend/v1","ok":true,"checks":[],"extra":1}', 0, "response"),
+        (b'{"protocol":"sem-refactor.backend/v1","ok":true,"checks":[]}', 1, "returncode"),
+        (b'{"protocol":"sem-refactor.backend/v1","ok":false,"error":[]}', 0, "error"),
+        (
+            b'{"protocol":"sem-refactor.backend/v1","ok":false,"error":{"code":1,"message":"x"}}',
+            0,
+            "error.code",
+        ),
+        (
+            b'{"protocol":"sem-refactor.backend/v1","ok":false,"error":{"code":"ENGINE_ERROR",'
+            b'"message":1}}',
+            0,
+            "error.message",
+        ),
+        (
+            b'{"protocol":"sem-refactor.backend/v1","ok":false,"error":{"code":"ENGINE_ERROR",'
+            b'"message":"x","details":null}}',
+            0,
+            "error.details",
+        ),
+        (
+            b'{"protocol":"sem-refactor.backend/v1","ok":false,"error":{"code":"ENGINE_ERROR",'
+            b'"message":"x","hint":"x"}}',
+            0,
+            "error",
+        ),
+        (b'{"protocol":"sem-refactor.backend/v1","ok":true,"checks":NaN}', 0, "stdout"),
+        (b'{"protocol":"sem-refactor.backend/v1","ok":true,"checks":Infinity}', 0, "stdout"),
+        (b'{"protocol":"sem-refactor.backend/v1","ok":true,"checks":-Infinity}', 0, "stdout"),
+        (
+            rb'{"protocol":"sem-refactor.backend/v1","ok":false,"error":{"code":"ENGINE_ERROR",'
+            rb'"message":"\ud800"}}',
+            0,
+            "stdout",
+        ),
+        (rb'{"protocol":"sem-refactor.backend/v1","ok":true,"checks":[{"\udfff":1}]}', 0, "stdout"),
+    ],
+)
+def test_invalid_backend_response_has_protocol_diagnostics(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stdout: bytes,
+    status: int,
+    field: str,
+) -> None:
+    root = (tmp_path / "target").resolve()
+    root.mkdir()
+    command = command_for(
+        tmp_path / "fake",
+        stdout_hex=stdout.hex(),
+        stderr="x" * 8000 + "診" * 4000,
+        returncode=status,
+    )
+    monkeypatch.setitem(backend.LAUNCHERS, "python", lambda: command)
+
+    with pytest.raises(SemRefactorError) as error:
+        backend.run_backend(
+            language="python",
+            operation="doctor",
+            root_real=root,
+            git_tops=(),
+            args={},
+            options={},
+            state_dir=tmp_path / "state",
+            timeout=10,
+        )
+    assert error.value.code == "BACKEND_PROTOCOL_ERROR"
+    assert error.value.exit_code == 4
+    assert error.value.details["field"] == field
+    assert error.value.details["backend"] == {
+        "language": "python",
+        "stderr_tail": "診" * 4000,
+        "returncode": status,
+    }
+    json.dumps(error.value.details, ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    ("code", "exit_code"),
+    [
+        ("SYMBOL_NOT_FOUND", 3),
+        ("SYMBOL_AMBIGUOUS", 3),
+        ("DESTINATION_EXISTS", 3),
+        ("NAME_CONFLICT", 3),
+        ("UNSUPPORTED_SYNTAX", 3),
+        ("UNSUPPORTED_TARGET", 3),
+        ("INVALID_REQUEST", 3),
+        ("UNSUPPORTED_ENGINE", 4),
+        ("ENGINE_ERROR", 4),
+        ("BACKEND_RACE", 4),
+        ("PLAN_STALE", None),
+        ("INTERNAL_ERROR", None),
+        ("UNKNOWN_CODE", None),
+    ],
+)
+@pytest.mark.parametrize("status", [0, 7])
+def test_backend_error_code_mapping(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    code: str,
+    exit_code: int | None,
+    status: int,
+) -> None:
+    root = (tmp_path / "target").resolve()
+    root.mkdir()
+    command = command_for(
+        tmp_path / "fake",
+        response={
+            "protocol": PROTOCOL,
+            "ok": False,
+            "error": {
+                "code": code,
+                "message": "problem",
+                "details": {"extra": 1, "backend": "bad"},
+            },
+        },
+        returncode=status,
+        stderr="diagnostics",
+    )
+    monkeypatch.setitem(backend.LAUNCHERS, "python", lambda: command)
+
+    with pytest.raises(SemRefactorError) as error:
+        backend.run_backend(
+            language="python",
+            operation="move-file",
+            root_real=root,
+            git_tops=(),
+            args={"from": "a.py", "to": "b.py"},
+            options={},
+            state_dir=tmp_path / "state",
+            timeout=10,
+        )
+    assert error.value.details["backend"] == {
+        "language": "python",
+        "stderr_tail": "diagnostics",
+        "returncode": status,
+    }
+    if exit_code is None:
+        assert error.value.code == "BACKEND_PROTOCOL_ERROR"
+        assert error.value.exit_code == 4
+        assert error.value.details["backend_code"] == code
+    else:
+        assert error.value.code == code
+        assert error.value.exit_code == exit_code
+        assert error.value.message == "problem"
+        assert error.value.details["extra"] == 1
+        assert error.value.hint
+
+
+def test_keyboard_interrupt_reports_internal_error_and_reaps_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = (tmp_path / "target").resolve()
+    root.mkdir()
+    fake_dir = tmp_path / "fake"
+    child_pid = tmp_path / "child.pid"
+    heartbeat = tmp_path / "heartbeat"
+    command = command_for(
+        fake_dir,
+        response={"protocol": PROTOCOL, "ok": True, "checks": []},
+        child={"pid": str(child_pid), "heartbeat": str(heartbeat), "detached": False},
+        sleep=4,
+    )
+    monkeypatch.setitem(backend.LAUNCHERS, "python", lambda: command)
+    select = selectors.DefaultSelector.select
+
+    def interrupt_when_running(
+        selector: selectors.DefaultSelector, timeout: float | None = None
+    ) -> list[tuple[selectors.SelectorKey, int]]:
+        if heartbeat.exists():
+            raise KeyboardInterrupt
+        return select(selector, timeout)
+
+    def invoke_backend(_root: str, _plan_id: str) -> None:
+        backend.run_backend(
+            language="python",
+            operation="doctor",
+            root_real=root,
+            git_tops=(),
+            args={},
+            options={},
+            state_dir=tmp_path / "state",
+            timeout=10,
+        )
+
+    monkeypatch.setattr(selectors.DefaultSelector, "select", interrupt_when_running)
+    monkeypatch.setattr(cli, "apply_plan", invoke_backend)
+    observation = fake_dir / "observation.json"
+    try:
+        assert cli.main(["apply", "--root", str(root), "--plan", "unused"]) == 1
+        captured = capsys.readouterr()
+        envelope = json.loads(captured.out)
+        assert envelope["error"]["code"] == "INTERNAL_ERROR"
+        assert "KeyboardInterrupt" in captured.err
+        process_pid = json.loads(observation.read_bytes())["pid"]
+        with pytest.raises(ChildProcessError):
+            os.waitpid(process_pid, os.WNOHANG)
+        before = heartbeat.stat().st_size
+        time.sleep(0.2)
+        assert heartbeat.stat().st_size == before
+        assert list((tmp_path / "state" / "tmp").iterdir()) == []
+    finally:
+        if observation.exists():
+            process_pid = json.loads(observation.read_bytes())["pid"]
+            with suppress(ChildProcessError):
+                if os.waitpid(process_pid, os.WNOHANG) == (0, 0):
+                    os.killpg(process_pid, signal.SIGKILL)
+                    os.waitpid(process_pid, 0)
+        if child_pid.exists():
+            with suppress(ProcessLookupError):
+                os.kill(int(child_pid.read_text(encoding="utf-8")), signal.SIGKILL)

@@ -1,0 +1,325 @@
+import importlib.util
+import json
+import os
+import secrets
+import selectors
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Mapping
+from contextlib import suppress
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import BinaryIO, NoReturn, cast
+
+from . import state
+from .changeplan import object_field, string_field
+from .errors import SemRefactorError
+
+PROTOCOL = "sem-refactor.backend/v1"
+GRACE = 2.0
+_POLL_INTERVAL = 0.1
+_TIMEOUT_HINT = "Increase --timeout."
+_PROTOCOL_HINT = "The backend returned an invalid response; reinstall or update sem-refactor."
+_ARGUMENT_HINT = "Check the command arguments against the target code."
+HINTS = {
+    "SYMBOL_NOT_FOUND": _ARGUMENT_HINT,
+    "SYMBOL_AMBIGUOUS": _ARGUMENT_HINT,
+    "DESTINATION_EXISTS": _ARGUMENT_HINT,
+    "NAME_CONFLICT": _ARGUMENT_HINT,
+    "UNSUPPORTED_SYNTAX": _ARGUMENT_HINT,
+    "UNSUPPORTED_TARGET": _ARGUMENT_HINT,
+    "INVALID_REQUEST": _ARGUMENT_HINT,
+    "UNSUPPORTED_ENGINE": "Run `sem-refactor doctor` and install a supported engine version.",
+    "ENGINE_ERROR": "See details and stderr_tail; report the engine error if it persists.",
+    "BACKEND_RACE": "Files changed while the plan was computed; run the command again.",
+}
+
+
+def _start_error(language: str, reason: str, **details: object) -> SemRefactorError:
+    return SemRefactorError(
+        "BACKEND_START_FAILED",
+        "Cannot start the backend",
+        hint=f"Install the {language} backend (and Node.js for typescript).",
+        details={
+            "reason": reason,
+            **details,
+            "backend": _backend_details(language, "", None),
+        },
+    )
+
+
+def _launch_python() -> list[str]:
+    module = "sem_refactor.backends.python"
+    try:
+        installed = importlib.util.find_spec(module) is not None
+    except (ImportError, ValueError):
+        installed = False
+    if not installed:
+        raise _start_error("python", "not_installed")
+    return [sys.executable, "-I", "-B", "-m", module]
+
+
+def _launch_typescript() -> list[str]:
+    node = shutil.which("node")
+    if node is None:
+        raise _start_error("typescript", "node_not_found")
+    script = Path(__file__).resolve().parent / "backends/typescript/backend.mjs"
+    if not script.is_file():
+        raise _start_error("typescript", "not_installed")
+    return [node, str(script)]
+
+
+LAUNCHERS: dict[str, Callable[[], list[str]]] = {
+    "python": _launch_python,
+    "typescript": _launch_typescript,
+}
+
+
+def _backend_details(language: str, stderr_tail: str, returncode: int | None) -> dict[str, object]:
+    return {"language": language, "stderr_tail": stderr_tail, "returncode": returncode}
+
+
+@dataclass(frozen=True)
+class BackendReply:
+    request: dict[str, object]
+    response: dict[str, object]
+    language: str
+    stderr_tail: str
+    returncode: int
+
+    def backend_details(self) -> dict[str, object]:
+        return _backend_details(self.language, self.stderr_tail, self.returncode)
+
+
+def _make_work_directory(state_dir: Path, root: Path, git_tops: tuple[Path, ...]) -> Path:
+    state_dir = state.check_state_dir(state_dir, root, git_tops)
+    state.make_state_directory(state_dir, root, git_tops)
+    temporary = state_dir / "tmp"
+    state.make_state_directory(temporary, root, git_tops)
+    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    while True:
+        path = temporary / f"{timestamp}-{secrets.token_hex(4)}"
+        try:
+            state.make_state_directory(path, root, git_tops, exist_ok=False)
+        except FileExistsError:
+            continue
+        return path
+
+
+def _kill_group(process: subprocess.Popen[bytes]) -> None:
+    with suppress(ProcessLookupError, PermissionError):
+        os.killpg(process.pid, signal.SIGKILL)
+
+
+@dataclass(frozen=True)
+class _ProcessOutput:
+    returncode: int | None
+    stdout: bytes
+    stderr_tail: str
+    pipes_open: bool
+
+
+def _exchange(
+    process: subprocess.Popen[bytes], request: Mapping[str, object], deadline: float
+) -> _ProcessOutput:
+    stdin, stdout, stderr = process.stdin, process.stdout, process.stderr
+    assert stdin is not None and stdout is not None and stderr is not None
+    buffers = {stdout: bytearray(), stderr: bytearray()}
+    drain_deadline: float | None = None
+    returncode: int | None = None
+    try:
+        remaining = memoryview(json.dumps(dict(request), allow_nan=False).encode("utf-8"))
+        with selectors.DefaultSelector() as selector:
+            for stream in (stdin, stdout, stderr):
+                os.set_blocking(stream.fileno(), False)
+                event = selectors.EVENT_WRITE if stream is stdin else selectors.EVENT_READ
+                selector.register(stream, event)
+
+            while True:
+                now = time.monotonic()
+                if drain_deadline is None:
+                    returncode = process.poll()
+                    if returncode is not None or now >= deadline:
+                        _kill_group(process)
+                        process.wait()
+                        drain_deadline = time.monotonic() + GRACE
+                        if not stdin.closed:
+                            selector.unregister(stdin)
+                            stdin.close()
+                if drain_deadline is None:
+                    wait = max(0.0, min(_POLL_INTERVAL, deadline - now))
+                else:
+                    wait = drain_deadline - time.monotonic()
+                    if not selector.get_map() or wait <= 0:
+                        break
+                for key, _ in selector.select(wait):
+                    stream = cast(BinaryIO, key.fileobj)
+                    try:
+                        if stream is stdin:
+                            remaining = remaining[os.write(key.fd, remaining) :]
+                            if remaining:
+                                continue
+                        else:
+                            chunk = os.read(key.fd, 65536)
+                            if chunk:
+                                buffers[stream].extend(chunk)
+                                continue
+                    except BlockingIOError:
+                        continue
+                    except BrokenPipeError:
+                        if stream is not stdin:
+                            raise
+                    selector.unregister(stream)
+                    stream.close()
+            pipes_open = bool(selector.get_map())
+        return _ProcessOutput(
+            returncode,
+            bytes(buffers[stdout]),
+            buffers[stderr].decode("utf-8", errors="replace")[-4000:],
+            pipes_open,
+        )
+    finally:
+        if drain_deadline is None:
+            _kill_group(process)
+        for stream in (stdin, stdout, stderr):
+            stream.close()
+        process.wait()
+
+
+def _invalid_response(field: str, **details: object) -> SemRefactorError:
+    return SemRefactorError(
+        "BACKEND_PROTOCOL_ERROR",
+        f"Invalid backend response field: {field}",
+        details={"field": field, **details},
+    )
+
+
+def _reject_constant(value: str) -> NoReturn:
+    raise ValueError(f"Invalid JSON constant: {value}")
+
+
+def _check_doctor_checks(value: object) -> None:
+    if not isinstance(value, list):
+        raise _invalid_response("checks")
+    required = {"id", "status", "message"}
+    for index, item in enumerate(cast(list[object], value)):
+        field = f"checks[{index}]"
+        check = object_field(item, field)
+        if not required <= check.keys() <= required | {"hint"}:
+            raise _invalid_response(field)
+        string_field(check["id"], f"{field}.id")
+        string_field(check["message"], f"{field}.message")
+        if check["status"] not in ("ok", "warning", "error"):
+            raise _invalid_response(f"{field}.status")
+        hint = check.get("hint")
+        if hint is not None:
+            string_field(hint, f"{field}.hint")
+
+
+def _decode_response(stdout: bytes, operation: str, returncode: int) -> dict[str, object]:
+    try:
+        decoded: object = json.loads(stdout.decode("utf-8"), parse_constant=_reject_constant)
+        # Ensure all nested values can round-trip through the UTF-8 CLI envelope.
+        json.dumps(decoded, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (ValueError, RecursionError) as exc:
+        raise _invalid_response("stdout") from exc
+    response = object_field(decoded, "stdout")
+    if response.get("protocol") != PROTOCOL:
+        raise _invalid_response("protocol")
+    ok = response.get("ok")
+    if type(ok) is not bool:
+        raise _invalid_response("ok")
+    success_field = "checks" if operation == "doctor" else "plan"
+    if response.keys() != {"protocol", "ok", success_field if ok else "error"}:
+        raise _invalid_response("response")
+    if ok:
+        if returncode != 0:
+            raise _invalid_response("returncode")
+        if operation == "doctor":
+            _check_doctor_checks(response["checks"])
+        return response
+
+    error = object_field(response["error"], "error")
+    required = {"code", "message"}
+    if not required <= error.keys() <= required | {"details"}:
+        raise _invalid_response("error")
+    code = string_field(error["code"], "error.code")
+    message = string_field(error["message"], "error.message")
+    details = object_field(error.get("details", {}), "error.details")
+    if code not in HINTS:
+        raise _invalid_response("error.code", backend_code=code)
+    raise SemRefactorError(code, message, hint=HINTS[code], details=details)
+
+
+def run_backend(
+    *,
+    language: str,
+    operation: str,
+    root_real: Path,
+    git_tops: tuple[Path, ...],
+    args: Mapping[str, str],
+    options: Mapping[str, object],
+    state_dir: Path,
+    timeout: float,
+) -> BackendReply:
+    work_dir = _make_work_directory(state_dir, root_real, git_tops)
+    try:
+        command = LAUNCHERS[language]()
+        request: dict[str, object] = {
+            "protocol": PROTOCOL,
+            "operation": operation,
+            "root": str(root_real),
+            "args": dict(args),
+            "options": dict(options),
+        }
+        deadline = time.monotonic() + timeout
+        request["started_at_ns"] = time.time_ns()
+        try:
+            process = subprocess.Popen(
+                command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                cwd=work_dir,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            raise _start_error(language, "exec_failed", errno=exc.errno) from exc
+        output = _exchange(process, request, deadline)
+        diagnostics = _backend_details(language, output.stderr_tail, output.returncode)
+        if output.returncode is None:
+            raise SemRefactorError(
+                "BACKEND_TIMEOUT",
+                "The backend timed out",
+                hint=_TIMEOUT_HINT,
+                details={"timeout": timeout, "backend": diagnostics},
+            )
+        if output.pipes_open:
+            raise SemRefactorError(
+                "BACKEND_PROTOCOL_ERROR",
+                "The backend left output pipes open",
+                hint=_PROTOCOL_HINT,
+                details={"field": "stdout", "reason": "pipe_not_closed", "backend": diagnostics},
+            )
+        try:
+            response = _decode_response(output.stdout, operation, output.returncode)
+        except SemRefactorError as exc:
+            if exc.code == "BACKEND_PROTOCOL_ERROR":
+                exc.hint = _PROTOCOL_HINT
+            exc.details["backend"] = diagnostics
+            raise
+        return BackendReply(
+            request,
+            response,
+            language,
+            output.stderr_tail,
+            output.returncode,
+        )
+    finally:
+        with suppress(OSError, SemRefactorError):
+            state.check_state_dir(work_dir, root_real, git_tops)
+            shutil.rmtree(work_dir)

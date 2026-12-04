@@ -9,8 +9,8 @@ goal: "統合核の残りの弱い点（置き換え直前の照合の退行テ�
 // CLI を子プロセスで起動する新しいテストは、iss-00015 の e2e と同じく、許可した環境変数だけを渡し、出力に環境変数の値を出さない。対象と状態ディレクトリ（SEM_REFACTOR_STATE_DIR）は一時ディレクトリの中に作る。
 // 既存のテストを消したり緩めたりしない（F-01）。design D-04 が名指しする2件の既存のテストの更新だけは許す。ほかの書き換えが要ると判断したら、止まってタスク担当に問う。
 steps: {
-	"S-01": {title: "`--version`（D-01）: cli.py と docs/reference.md の Commands の文。確かめ: T-01。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01"], status: "doing", session: "impl"}
-	"S-02": {title: "大きさで打ち切る退避の読み込み（D-04）: apply.py の BackupFile・_backup・manifest・_read_backup と docs/reference.md の manifest の説明。確かめ: T-03。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-04", "F-02", "F-01"], status: "todo", after: ["S-01"], session: "impl"}
+	"S-01": {title: "`--version`（D-01）: cli.py と docs/reference.md の Commands の文。確かめ: T-01。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01"], status: "done", session: "impl"}
+	"S-02": {title: "大きさで打ち切る退避の読み込み（D-04）: apply.py の BackupFile・_backup・manifest・_read_backup と docs/reference.md の manifest の説明。確かめ: T-03。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-04", "F-02", "F-01"], status: "doing", after: ["S-01"], session: "impl"}
 	"S-03": {title: "作成と控えを1つにする部品（D-05）: state.make_owned_state_directory と、save_plan・_backup・backend の作業ディレクトリでの使用。確かめ: T-04。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-05", "F-01"], status: "todo", after: ["S-02"], session: "impl"}
 	"S-04": {title: "置き換え直前の照合の退行テスト（D-03）: tests/test_apply.py の4件と、4つの変異の確かめの記録。確かめ: T-02。完了: 変異のない今のコードで4件が通り、各変異で少なくとも1件が失敗したことを report.md に書き、test_commands が通る。区切りのレビューなし", realizes: ["R-03", "F-01"], status: "todo", after: ["S-03"], session: "impl"}
 	"S-05": {title: "バックエンドの TMPDIR（D-06）: backend.py の子の環境、tests/fake_backend.py の mode、TS の時間切れと CLI の SIGKILL のテスト、docs/reference.md の状態ディレクトリの文。確かめ: T-05、T-06。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-06", "F-01"], status: "todo", after: ["S-04"], session: "impl"}

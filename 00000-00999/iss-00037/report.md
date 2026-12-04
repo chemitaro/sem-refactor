@@ -19,6 +19,8 @@ ID: "iss-00037"
 
 - S-02 `793c9c8de33954749c26915606a8dc369e97afb8`。Red: 肥大・短縮の2件に `hash_mismatch` が返り、期待した `size_mismatch` と不一致。Green: `uv run pytest -q tests/test_apply.py tests/test_docs.py` は124件成功、1件は大文字小文字を区別しない一時ファイルシステムのためスキップ。肥大ケースの退避への読み込み要求合計が記録+1バイト以下で、失敗後は対象と退避の内容が保たれることを確認。ruff、pyright と指定9コマンドすべて成功。Python 1001件成功、3件スキップ、README E2E 1件成功。ログは `.workbench/implement/iss-00037/s-02.log`。
 
+- S-03 `0ed26a22d106177ca0505f358ab2219b115fcec9`。Red: 計画・退避・作業ディレクトリで識別情報取得を失敗させると、3件とも空ディレクトリが残った。Green: `uv run pytest -q tests/test_state.py tests/test_apply.py tests/test_backend.py tests/test_preview.py` は既存の SIGINT・後片付けを含む288件成功、1件スキップ。3経路とも終了コード4と対象の不変を確認。ruff、pyright と指定9コマンドすべて成功。Python 1004件成功、3件スキップ、README E2E 1件成功。ログは `.workbench/implement/iss-00037/s-03.log`。
+
 ## Residual Risks / Follow-ups
 
 ## レビュー記録

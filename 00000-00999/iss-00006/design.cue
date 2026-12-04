@@ -75,11 +75,15 @@ design: {
 			前パス（`edits[].path`、`moves[].from`、`deletes[].path`）と後パス（`moves[].to`、`creates[].path`、移動も削除もされない前パス）は epic D-02 のとおり。
 
 			条件（epic D-02。保存の前と `apply` で確かめる）:
-			1. （`BACKEND_PROTOCOL_ERROR`）各リストの中で同じパスは1回。前パスは `edits` と、`moves.from` か `deletes` の高々1つずつに現れてよい（編集して削除、移動して削除は誤り）。`base_hashes` のキーの集合は前パスの集合と等しい。
-			同じパスかどうかの判定（条件1〜3）は、文字列ではなく D-04 の「正規の鍵」で行う（対象の中のシンボリックリンクを経由した別名 `alias/x` と `actual/x` を同じパスとみなす）。
-			2. （`PLAN_CONFLICT`）後パスは、正規の鍵で互いに異なる。さらに、ある後パスが、別の後パスの途中のディレクトリと（畳んだ名前で）一致しない（ファイルとディレクトリの衝突。epic の条件2の意味の具体化）。
+			条件は1から順に確かめ、最初に違反した条件の code を返す。
+			1. （`BACKEND_PROTOCOL_ERROR`）字句の重複と前パスの組み合わせ:
+			   (a) 各リストの中で、同じパスの文字列は1回（例 `creates` に同じ `x.py` が2つ）。
+			   (b) 同じ前パスの文字列は `edits` と、`moves.from` か `deletes` の高々1つずつに現れてよい（編集して削除、移動して削除は誤り）。
+			   (c) 文字列の違う2つの前パスが、D-04 の「正規の鍵」で同じ（対象の中のシンボリックリンクを経由した別名 `alias/a.py` と `actual/a.py` で同じファイルを指す）のは誤り。
+			   (d) `base_hashes` のキーの集合は、前パスの文字列の集合と等しい。
+			2. （`PLAN_CONFLICT`、`duplicate_destination`）後パスは、正規の鍵で互いに異なる（文字列の違う別名 `actual/new.py` と `alias/new.py`、リストをまたいだ同じ先 `moves.to` と `creates.path` を含む。同じリストの中の同じ文字列は、先に (a) が拒否する）。さらに、ある後パスが、別の後パスの途中のディレクトリと（畳んだ名前で）一致しない（ファイルとディレクトリの衝突。epic の条件2の意味の具体化）。
 			   例外: 同じファイルの大文字・小文字だけの改名（`moves[].from` と `to` が畳んだ名前で等しい）は、その移動元を後パスに数えないので衝突しない。
-			3. （`PLAN_CONFLICT`）新しく生じる後パス（`moves[].to`、`creates[].path`）が、移動も削除もされない前パスと畳んだ名前で一致せず、ファイルシステム上で「存在」しない（D-04 の規則）。
+			3. （`PLAN_CONFLICT`）新しく生じる後パス（`moves[].to`、`creates[].path`）が、移動も削除もされない前パスと正規の鍵で一致せず、ファイルシステム上で「存在」しない（D-04 の規則）。
 			4. （`PLAN_CONFLICT`）`conflicts` が空。
 			`PLAN_CONFLICT` の `details.conflicts` は `[{path, reason}]` の形にそろえる（`path` は文字列か null、`reason` は `duplicate_destination`、`destination_is_directory_of_other`、`destination_exists`、`request_destination_exists`、`case_only_directory_rename`、`backend_conflict`）。
 			条件4では、バックエンドの `conflicts` の各要素を `{path: <要素の path が文字列ならそれ、でなければ null>, reason: "backend_conflict", backend: <要素そのまま>}` にして入れる。

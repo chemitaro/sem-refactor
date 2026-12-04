@@ -50,3 +50,22 @@ def test_development_workflow() -> None:
     ):
         assert expected in readme
     assert subprocess.run(["sem-refactor", "--help"], capture_output=True).returncode == 0
+
+
+def test_readme_e2e_ci_job() -> None:
+    ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    _, heading, tail = ci.partition("\n  e2e:\n")
+    assert heading
+    job_lines: list[str] = []
+    for line in tail.splitlines():
+        if line and not line.startswith("    "):
+            break
+        job_lines.append(line)
+    job = "\n".join(job_lines)
+    for expected in (
+        "ubuntu-latest",
+        "macos-latest",
+        "uv run pytest tests/e2e -v",
+        'SEM_REFACTOR_E2E: "1"',
+    ):
+        assert expected in job

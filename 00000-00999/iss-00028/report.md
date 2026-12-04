@@ -12,9 +12,17 @@ ID: "iss-00028"
 
 ## Outcome
 
+- NUL バイトの判定を `backends/python/source.py` に集め、Python の版に依らず `UNSUPPORTED_SYNTAX` にした。UTF-8 BOM を影に写すときに外し、ChangePlan で付け直して保つようにした。README の既知の制限の2文を直した。実装は Codex gpt-6.2-sol / medium（77a8bf7、8f79f10）。
+- PR #31（https://github.com/chemitaro/sem-refactor/pull/31）、head 8f79f10（合格コミット。記録だけのコミットなし）。マージは統括。
+
 ## Verification
 
+- PR #31 の CI：run 47358320643（head 8f79f10）で checks の4ジョブ（ubuntu・macOS × Python 3.11・3.14）と e2e の2ジョブがすべて success。watch-pr-checks exit 0、OBSERVED_CI_PASS、merge_readiness READY（2026-12-04T14:57Z 観測）。
+- 最終品質ゲートと実機の確認は下の `## レビュー記録` と `## 実装記録` にある。
+
 ## Residual Risks / Follow-ups
+
+- iss-00029・iss-00030 も README を触る。先にそれらがマージされたら、この PR は README の2文で衝突しうる（統括の指示どおり origin/main を取り込んで解く）。
 
 ## レビュー記録
 

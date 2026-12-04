@@ -696,21 +696,12 @@ def test_backend_bundle_only_imports_node_builtins() -> None:
     assert all(specifier.startswith("node:") for specifier in imports)
 
 
-@pytest.mark.parametrize(
-    ("operation", "args"),
-    [
-        ("move-file", {"from": "a.ts", "to": "b.ts"}),
-        ("move-symbol", {"from": "a.ts", "symbol": "f", "to": "b.ts"}),
-    ],
-)
-def test_moves_are_not_implemented(
-    tmp_path: Path, operation: str, args: dict[str, str], node_fixture: str
-) -> None:
+def test_move_symbol_is_not_implemented(tmp_path: Path, node_fixture: str) -> None:
     request = {
         "protocol": PROTOCOL,
-        "operation": operation,
+        "operation": "move-symbol",
         "root": str(tmp_path.resolve()),
-        "args": args,
+        "args": {"from": "a.ts", "symbol": "f", "to": "b.ts"},
         "options": {},
         "started_at_ns": 1777777777777777777,
     }

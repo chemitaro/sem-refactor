@@ -13,7 +13,7 @@ from typing import cast
 
 import pytest
 
-from sem_refactor import apply, cli, state
+from sem_refactor import apply, cli, fileops, state
 from sem_refactor.errors import SemRefactorError
 from sem_refactor.fileops import FileOps
 from sem_refactor.state import SavedPlan, save_plan
@@ -1317,6 +1317,147 @@ def test_rollback_restores_files_below_recreated_directories(
     assert tree(root) == before
     assert stat.S_IMODE((root / "gone").stat().st_mode) == 0o751
     assert stat.S_IMODE((root / "gone/sub").stat().st_mode) == 0o750
+
+
+def test_apply_rejects_source_symlink_after_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    source = write(root, "edit.py", b"original")
+    copy = write(tmp_path, "same-content.py", b"original")
+    saved = save(
+        root,
+        edits=[{"path": "edit.py", "new_content": "updated"}],
+        base_hashes=base_hashes(root, "edit.py"),
+    )
+    validate_plan = cast(Callable[..., object], state.validate_plan)
+
+    def replace_source(*args: object, **kwargs: object) -> object:
+        result = validate_plan(*args, **kwargs)
+        # The digest still matches if FileOps.read_file loses O_NOFOLLOW.
+        source.unlink()
+        source.symlink_to(copy)
+        return result
+
+    monkeypatch.setattr(state, "validate_plan", replace_source)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+
+    assert status == 3, envelope
+    assert error_code(envelope) == "PATH_IS_SYMLINK"
+    assert tree(root) == {"edit.py": str(copy)}
+    assert copy.read_bytes() == b"original"
+    assert json.loads(saved.path.read_bytes())["status"] == "ready"
+
+
+def test_apply_rejects_saved_plan_symlink(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    write(root, "edit.py", b"original")
+    saved = save(
+        root,
+        edits=[{"path": "edit.py", "new_content": "updated"}],
+        base_hashes=base_hashes(root, "edit.py"),
+    )
+    data = saved.path.read_bytes()
+    copy = write(tmp_path, "same-plan.json", data)
+    saved.path.unlink()
+    # Only O_NOFOLLOW in state.load_plan rejects this otherwise identical plan.
+    saved.path.symlink_to(copy)
+
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+
+    assert status == 4, envelope
+    assert error_code(envelope) == "BACKEND_PROTOCOL_ERROR"
+    assert tree(root) == {"edit.py": b"original"}
+    assert saved.path.readlink() == copy
+    assert copy.read_bytes() == data
+
+
+def test_apply_rejects_intermediate_symlink_after_boundary_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    write(root, "nested/edit.py", b"original")
+    outside_dir = tmp_path / "outside"
+    write(outside_dir, "edit.py", b"original")
+    held_dir = tmp_path / "held"
+    saved = save(
+        root,
+        edits=[{"path": "nested/edit.py", "new_content": "updated"}],
+        base_hashes=base_hashes(root, "nested/edit.py"),
+    )
+    checked_parent = fileops.checked_parent
+
+    def replace_parent(root_real: Path, git_tops: tuple[Path, ...], rel: str) -> Path:
+        relative = checked_parent(root_real, git_tops, rel)
+        if rel == "nested/edit.py" and not held_dir.exists():
+            # DIRECTORY_FLAGS must reject the link even after checked_parent approved this name.
+            (root / "nested").rename(held_dir)
+            (root / "nested").symlink_to(outside_dir, target_is_directory=True)
+        return relative
+
+    monkeypatch.setattr(fileops, "checked_parent", replace_parent)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+
+    assert status == 3, envelope
+    assert error_code(envelope) == "PATH_OUTSIDE_ROOT"
+    assert details(envelope) == {"path": "nested/edit.py", "reason": "changed_during_apply"}
+    assert tree(root) == {"nested": str(outside_dir)}
+    assert tree(held_dir) == tree(outside_dir) == {"edit.py": b"original"}
+
+
+@pytest.mark.parametrize("phase", ["apply", "rollback"])
+def test_replace_refuses_changed_contents_in_its_temporary_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    phase: str,
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    write(root, "edit.py", b"original")
+    saved = save(
+        root,
+        edits=[{"path": "edit.py", "new_content": "updated"}],
+        base_hashes=base_hashes(root, "edit.py"),
+    )
+    write_all = FileOps.write_all
+    count = 0
+
+    def damage_contents(ops: FileOps, fd: int, content: bytes) -> None:
+        nonlocal count
+        write_all(ops, fd, content)
+        count += 1
+        if count == (1 if phase == "apply" else 2):
+            (scratch,) = root.glob(".edit.py.sem-refactor-*.tmp")
+            with scratch.open("r+b") as stream:
+                stream.write(b"foreign contents")
+
+    def fail_mark(*_args: object, **_kwargs: object) -> None:
+        raise OSError("failed to record status")
+
+    monkeypatch.setattr(FileOps, "write_all", damage_contents)
+    if phase == "rollback":
+        monkeypatch.setattr(state, "mark_applied", fail_mark)
+    status, envelope = invoke_main(root, saved.plan_id, capsys)
+
+    if phase == "apply":
+        assert status == 3, envelope
+        assert error_code(envelope) == "PATH_OUTSIDE_ROOT"
+        assert details(envelope) == {"path": "edit.py", "reason": "changed_during_apply"}
+        assert tree(root) == {"edit.py": b"original"}
+    else:
+        assert status == 6, envelope
+        assert error_code(envelope) == "APPLY_FAILED_PARTIAL"
+        assert details(envelope)["unrestored"] == [
+            {"path": "edit.py", "reason": "changed_during_apply"}
+        ]
+        assert tree(root) == {"edit.py": b"updated"}
+    assert json.loads(saved.path.read_text(encoding="utf-8"))["status"] == "ready"
 
 
 @pytest.mark.parametrize("phase", ["apply", "rollback"])

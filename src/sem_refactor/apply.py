@@ -372,11 +372,33 @@ class Transaction:
                 raise _stale(path) from exc
             yield opened
 
-    def verify_temporary(self, parent_fd: int, leaf: str, fd: int, path: str) -> None:
+    def verify_temporary(
+        self, parent_fd: int, leaf: str, fd: int, path: str, *, journaled: bool = True
+    ) -> None:
         if not self.ops.is_open_file(parent_fd, leaf, fd):
             # The original inode is still held open, but this name is no longer ours.
-            self.journal.pop()
+            if journaled:
+                self.journal.pop()
             raise outside(path, "changed_during_apply")
+
+    def verify_written_temporary(
+        self,
+        parent_fd: int,
+        temporary: str,
+        fd: int,
+        path: str,
+        written_hash: str,
+        *,
+        journaled: bool = True,
+    ) -> None:
+        self.verify_temporary(parent_fd, temporary, fd, path, journaled=journaled)
+        relative = Path(path).with_name(temporary).as_posix()
+        try:
+            file = self.ops.read_file(parent_fd, temporary, relative)
+            if file is None or hash_bytes(file[0]) != written_hash:
+                raise outside(path, "changed_during_apply")
+        finally:
+            self.verify_temporary(parent_fd, temporary, fd, path, journaled=journaled)
 
     def edit(self, path: str, content: bytes) -> None:
         with (
@@ -389,7 +411,7 @@ class Transaction:
             self.verify(parent_fd, leaf, path)
             with defer_interrupt():
                 self.ops.recheck_parent(parent_fd, path)
-                self.verify_temporary(parent_fd, temporary, fd, path)
+                self.verify_written_temporary(parent_fd, temporary, fd, path, written_hash)
                 self.ops.replace(parent_fd, temporary, leaf)
                 self.journal.pop()
                 self.journal.append(
@@ -541,8 +563,14 @@ class Transaction:
             self.finish_file(fd, content, self.backup.files[entry.path].mode)
             self.require_written_file(parent_fd, leaf, entry)
             self.ops.recheck_parent(parent_fd, entry.path)
-            if not self.ops.is_open_file(parent_fd, temporary, fd):
-                raise outside(entry.path, "changed_during_apply")
+            self.verify_written_temporary(
+                parent_fd,
+                temporary,
+                fd,
+                entry.path,
+                self.backup.files[entry.path].hash,
+                journaled=False,
+            )
             self.ops.replace(parent_fd, temporary, leaf)
         except (Exception, KeyboardInterrupt):
             self.ops.discard_owned_file(parent_fd, temporary, fd)

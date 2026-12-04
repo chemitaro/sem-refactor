@@ -7,8 +7,8 @@ goal: "Python のバックエンドで、NUL バイトのファイルを版に�
 // 各手順は TDD（tdd スキル）で、先に失敗を再現するテストを書いて失敗を見てから実装する。各手順の終わりに test_commands を通してコミットする。
 // 開始のコミットは 20faa5c（main、PR #25 のマージ）。
 steps: {
-	"S-01": {title: "NUL バイト（D-01、D-04 の前半）: 先に T-01・T-02・T-03 を書いて、T-01 と T-02 が今のコードで失敗する（ENGINE_ERROR か ast.parse の呼び出し）のを見てから、`backends/python/source.py` を作り、6か所の `ast.parse` を置き換える。確かめ: T-01〜T-03、T-07。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "F-02", "F-03"], status: "todo", session: "impl"}
-	"S-02": {title: "UTF-8 BOM（D-02、D-03、D-04 の後半）: 先に T-04〜T-06 を書いて、今のコードで失敗する（UNSUPPORTED_TARGET、LEFTOVER_REFERENCE、BOM の欠け）のを見てから、`workspace._copy_sources` と `_changes` に BOM の外しと付け直しを入れる。T-06 は今のコードでも通る回帰の守り。続けて README の2文（D-05）を直す。確かめ: T-04〜T-08。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-02", "R-03", "F-01", "F-03"], status: "todo", after: ["S-01"], session: "impl"}
+	"S-01": {title: "NUL バイト（D-01、D-04 の前半）: 先に T-01・T-02・T-03 を書いて、T-01 と T-02 が今のコードで失敗する（ENGINE_ERROR か ast.parse の呼び出し）のを見てから、`backends/python/source.py` を作り、6か所の `ast.parse` を置き換える。確かめ: T-01〜T-03、T-07。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "F-02", "F-03"], status: "done", session: "impl"}
+	"S-02": {title: "UTF-8 BOM（D-02、D-03、D-04 の後半）: 先に T-04〜T-06 を書いて、今のコードで失敗する（UNSUPPORTED_TARGET、LEFTOVER_REFERENCE、BOM の欠け）のを見てから、`workspace._copy_sources` と `_changes` に BOM の外しと付け直しを入れる。T-06 は今のコードでも通る回帰の守り。続けて README の2文（D-05）を直す。確かめ: T-04〜T-08。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-02", "R-03", "F-01", "F-03"], status: "done", after: ["S-01"], session: "impl"}
 }
 
 tests: {

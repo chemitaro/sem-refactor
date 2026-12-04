@@ -78,7 +78,10 @@ design: {
 			README の囲みの取り出しは D-04 と同じ関数（`tests/readme_blocks.py` などの共通の部品に置き、両方のテストが使う）を使い、F-01 の条件で失敗する。
 
 			準備（pytest の `tmp_path` の下だけ。F-03）:
-			- `home/`、`uv-tools/`、`uv-bin/`、`state/` を作る。環境は、呼び出し元の環境から `VIRTUAL_ENV`、`XDG_STATE_HOME`、`XDG_CONFIG_HOME`、`XDG_DATA_HOME`、`PYTHONPATH`、`UV_PROJECT_ENVIRONMENT` を除き、`HOME`、`UV_TOOL_DIR`、`UV_TOOL_BIN_DIR`、`SEM_REFACTOR_STATE_DIR` を一時の場所に、`PATH` を `uv-bin` を先頭にしてリポジトリの `.venv/bin` を除いたものにする。`UV_CACHE_DIR` が呼び出し元にあれば保つ（ダウンロードの重複を避ける）。
+			- `home/`、`uv-tools/`、`uv-bin/`、`state/`、`tmp/` を作る。子プロセスの環境は、呼び出し元の環境を継承せず、許可リストで組み立てる（呼び出し元の秘密の値を子プロセスと失敗の表示へ渡さないため。2026-12-04 に実装中の失敗の表示で呼び出し元の環境の値が出た事故を受けた統括の指示）。
+			  呼び出し元から写すのは、あれば次の名前だけ: `LANG`、`LC_ALL`、`LC_CTYPE`、`TZ`、`UV_CACHE_DIR`、`XDG_CACHE_HOME`（ダウンロードの重複を避ける）、`UV_PYTHON`（CI の setup-uv の Python の選択）、`SSL_CERT_FILE`、`SSL_CERT_DIR`、`NODE_EXTRA_CA_CERTS`、`HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY` とその小文字。
+			  そのうえで `HOME`、`UV_TOOL_DIR`、`UV_TOOL_BIN_DIR`、`SEM_REFACTOR_STATE_DIR`、`TMPDIR` を一時の場所に、`PATH` を `uv-bin` を先頭にして呼び出し元の `PATH` からリポジトリの `.venv/bin` を除いたものにする。`VIRTUAL_ENV`、`XDG_STATE_HOME` などは許可リストにないので渡らない。
+			  失敗の表示（F-02）には、囲みの名前、終了コード、標準出力、標準エラーだけを出し、環境の中身を出さない。
 			- インストールの URL を `git+file://<リポジトリの絶対パス>@<git rev-parse HEAD>` に置き換える（`install` の囲みの中のちょうど1か所。F-01）。作業ツリーの未コミットの変更は確かめの対象にならないことを、テストの docstring に書く。
 
 			実行: 各囲みを `bash -e -u -o pipefail -c <囲みの本文>` で、作業ディレクトリを一時の `HOME`（リポジトリの外）にして、順に子プロセスで実行し、標準出力と標準エラーを取る。時間切れは囲みごとに 600 秒。0 以外の終了コードは F-02 の形（囲みの名前、終了コード、標準出力、標準エラー）で失敗する。

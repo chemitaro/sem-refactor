@@ -29,6 +29,9 @@ ID: "iss-00015"
   - 固定（sha256）：requirement.cue `2e297ee97c4e713f350a1a273f07a16bb95e2aa339e1d25df7bed57c658694e1`、design.cue `8be9088fa2655f37c36408a75c8da221dac55b0965df3279bd7d04c31ae94a38`、plan.cue `058907e0bbcfda33337bb0568819f820d4613d46b3ec3e2f1e59eddb2580ae87`。
   - P2 の解釈（意味を変えない。実装担当の依頼書で指示）：(1) F-03 の「一時ディレクトリの中だけに書く」は、対象・Skill の導入先・状態ディレクトリ・ツールの導入先・作業ツリーを指す。ダウンロードのキャッシュ（呼び出し元の `UV_CACHE_DIR`、`XDG_CACHE_HOME`）は共有してよい。(2) T-07 の本物の HOME の不変の確認は、`~/.agents/skills/semantic-refactoring`、`~/.claude/skills/semantic-refactoring`、`~/sem-refactor-demo` の有無と中身だけを比べる（~/.claude 全体は比べない）。
 
+- 仕様の変更（実装の後、2026-12-04）：実装中の失敗の表示に呼び出し元の環境の値が出た事故を受けた統括の指示で、design.cue D-05 の子プロセスの環境を許可リストで組み立てる形に変え、plan.cue T-07 を合わせた。あわせて round 1 の P2 2件の解釈を requirement.cue F-03 と plan.cue T-07 の文言に入れた。round 2 は検証器で無効（題名の長さ）、round 3 で合格（P0〜P3 0）。結果は `.workbench/spec-review/iss-00015/round-3.json`（`round-3.check.json` は exit 0）。
+  - 固定（sha256）：requirement.cue `04ae49408d3d59081b1ad6499f23c7d278625c0ab922d24592d79a2f6fcd97bb`、design.cue `be9cf86c6fa8617658f689dccb9c86c5c6f653e18f488af2ab078b31e094c50a`、plan.cue `0b3a85573e2505edd324cc04120c51b88daf6b9aa94de44fa80ad350024850ed`。セッションの値と手順の割り当ては変わらない。
+
 ## 逸脱と判断
 
 - Homebrew の Node.js は libsimdjson の欠落で起動できなかった。nodenv の Node.js 24.14.0 の実体がある bin を PATH の先頭にして検査した。既定の pytest で TypeScript の結合テスト用パッケージが不足した場合のスキップは、開始点で再現した。

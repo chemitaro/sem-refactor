@@ -64,7 +64,7 @@ requirements: {
 			テストが確かめる内容（成功・`BACKEND_TIMEOUT`・`BACKEND_PROTOCOL_ERROR` の判定、子の終了、一時ディレクトリの片付け、mtime を戻しても ctime の変化で `BACKEND_RACE` になること）は保ち、本体のコードは変えない。
 			"""
 		acceptance: [
-			"直す前に、揺れを再現する条件（Linux のコンテナ、CPU の負荷など）で失敗を観測し、記録する",
+			"直す前に、揺れを再現する条件（Linux のコンテナ、CPU の負荷など）で失敗を観測し、記録する。手元で再現しないときは、CI の失敗の記録（ctime: run 47330140293 と iss-00013 の報告、時間制限: iss-00010 の報告）と、原因を示す測定（起動にかかる時間、ctime と time_ns の差など）を再現の証拠として記録し、止まらずに進む",
 			"該当のテスト（`tests/test_backend.py::test_backend_pipe_and_child_lifetime` の全ケース、上の2つの TypeScript のテストの全ケース）を、Linux と macOS でそれぞれ 30 回繰り返して、すべて通る（実行のコマンド、環境、回数、結果を report.md に記録する）",
 			"テストの主張（誤りのコード、details、子の終了、片付け、ctime/mtime の関係）を消したり緩めたりしていないことが差分で読める",
 		]

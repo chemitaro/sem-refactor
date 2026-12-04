@@ -29,6 +29,7 @@ background: """
 includes: [
 	"`src/sem_refactor/backends/python/` の、Python のソースの解析と、影の作業ツリーへの写しと、ChangePlan の内容の組み立て",
 	"`tests/` と `tests/fixtures/python/` のテスト",
+	"README.md の『Supported scope and known limitations』の Python の節の、NUL バイトと BOM の2文（R-03。統括の許可、2026-12-04）",
 ]
 
 excludes: [
@@ -66,6 +67,17 @@ requirements: {
 			"その計画を `apply` した後、対象のファイルの先頭の3バイトが `EF BB BF` で、`python -m compileall` が通る",
 		]
 	}
+	"R-03": {
+		title: "README の既知の制限の、NUL バイトと BOM の2文が、修正の後の事実と合う"
+		text: """
+			README.md の Python の既知の制限の『A source file containing NUL can yield `ENGINE_ERROR` on Python 3.11.』と『Python symbol moves may strip a UTF-8 BOM from files rewritten during import preprocessing.』の2文だけを、修正の後の動き（NUL バイトを含むファイルは、操作がそれを解析するとき `UNSUPPORTED_SYNTAX` で拒む。UTF-8 BOM は書き換えた内容でも保つ）に合わせて書き直す。
+			e2e の印の付いた囲みと、ほかの節には触れない。
+			"""
+		acceptance: [
+			"README.md に `ENGINE_ERROR on Python 3.11` の記述と『strip a UTF-8 BOM』の記述がなく、NUL バイトのファイルが `UNSUPPORTED_SYNTAX` になることと、BOM が保たれることの記述がある",
+			"`tests/test_docs.py` の既存の検査（`SCOPE_TERMS` の `BOM` を含む）と e2e の囲みの検査が、変えずに通る",
+		]
+	}
 }
 
 failures: {
@@ -85,7 +97,7 @@ constraints: [
 	"CLI の JSON の形、終了コード、誤りのコードの意味を変えない。新しい誤りのコードは足さない（epic-00026 の constraints）",
 	"対象のリポジトリを汚さない（AGENTS.md）。テストは一時ディレクトリの中だけで対象と状態ディレクトリ（`SEM_REFACTOR_STATE_DIR`）を作る",
 	"テストの子プロセスに渡す環境は、iss-00015 の e2e と同じく許可した変数だけにし、実行の出力に環境変数の値を出さない",
-	"`pyproject.toml`、`uv.lock`、`src/sem_refactor/cli.py`、`src/sem_refactor/backend.py`、`.github/workflows/ci.yml`、`docs/` は変えない（並行の Issue と触れうるため。必要になったら統括に問う）",
+	"`pyproject.toml`、`uv.lock`、`src/sem_refactor/cli.py`、`src/sem_refactor/backend.py`、`.github/workflows/ci.yml`、`docs/`、README.md の R-03 の2文以外は変えない（並行の Issue と触れうるため。必要になったら統括に問う）",
 ]
 
 decisions: [

@@ -56,9 +56,14 @@ design: {
 			"""
 		satisfies: ["R-01", "R-02", "F-01", "F-02", "F-03"]
 	}
+	"D-05": {
+		title: "README の既知の制限の2文（R-03）"
+		text: "README.md の Python の節の2文を、例えば『A Python source file containing NUL bytes is refused with `UNSUPPORTED_SYNTAX` when the operation needs to parse it.』と『A UTF-8 BOM at the start of a Python file is kept in rewritten content.』のように置き換える（文面は実装担当が決めてよい。`BOM` の語を残す）。iss-00029・iss-00030 も README を触るので、PR の前に origin/main を取り込み、衝突はこの2文だけを残す形で解く。"
+		satisfies: ["R-03"]
+	}
 }
 
-compatibility: "JSON の形、終了コード、誤りのコードは変えない。NUL バイトのときの `UNSUPPORTED_SYNTAX` の `message` は、Python の版に依らず `source code string cannot contain null bytes` になる（3.12 以上の `ast` の文と同じ）。BOM のファイルは、今は失敗するか BOM を落としていた計画が、BOM を保つ計画になる。"
+compatibility: "JSON の形、終了コード、誤りのコードは変えない。sem-refactor が自分で解析する経路（`parse_module`）の NUL バイトのときの `UNSUPPORTED_SYNTAX` の `message` は、Python の版に依らず `source code string cannot contain null bytes` になる（3.12 以上の `ast` の文と同じ）。Rope の経路は Rope の `ModuleSyntaxError` の文のまま。BOM のファイルは、今は失敗するか BOM を落としていた計画が、BOM を保つ計画になる。"
 
 risks: [
 	"BOM の付け直しの漏れで、書き換えないファイルが edits に出る: F-01 のテストで、BOM のファイルが書き換えない計画に現れないことを確かめる",

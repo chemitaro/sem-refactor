@@ -14,9 +14,9 @@ steps: {
 
 tests: {
 	"T-01": {title: "大文字小文字を区別しない一時ディレクトリ（区別するなら skip）で、SEM_REFACTOR_STATE_DIR を <target> の別名・導入先の別名の下に向けると、--force の衝突あり・再導入・--dry-run・導入先のない初めての導入のどれも STATE_DIR_INSIDE_TARGET（3）で、<target> と状態ディレクトリの中身（作られないことを含む）が変わらない", verifies: ["R-01", "F-02"]}
-	"T-02": {title: "`_paths_overlap` の単体のテスト: is_case_insensitive を偽・真に差し替え、大文字小文字だけ違うパス（存在しない成分を含む）が、偽で重ならず、真で重なる。同じパス・中のパス・外のパス・接頭辞の文字列だけ同じ兄弟（`state` と `state2`）を確かめる。is_case_insensitive が PermissionError を上げると STATE_DIR_INSIDE_TARGET で止まり何も書かない。区別するファイルシステム（区別しないなら skip）で大文字小文字だけ違う別の場所の状態ディレクトリの --force が成功する", verifies: ["R-01", "F-02"]}
+	"T-02": {title: "`_paths_overlap` の単体のテスト: is_case_insensitive を偽・真に差し替え、大文字小文字だけ違うパス（存在しない成分を含む）が、偽で重ならず、真で重なる。NFC と NFD だけ違う成分（存在しない成分を含む）も、真で重なり偽で重ならない。同じパス・中のパス・外のパス・接頭辞の文字列だけ同じ兄弟（`state` と `state2`）を確かめる。is_case_insensitive が PermissionError を上げると STATE_DIR_INSIDE_TARGET で止まり何も書かない。区別するファイルシステム（区別しないなら skip）で大文字小文字だけ違う別の場所の状態ディレクトリの --force が成功する", verifies: ["R-01", "F-02"]}
 	"T-03": {title: "README: Agent Skill の節に `ls -ld ~/.claude/skills/semantic-refactoring`、`mv `、`ln -sfn` がある。extract_blocks の名前の列と skill の囲み（install-skill、mkdir -p、ln -sfn の3行）が変わらない。機械固有の絶対パスがない。README の e2e（SEM_REFACTOR_E2E=1）が通る", verifies: ["R-02"]}
-	"T-04": {title: "揺れの確認: 直す前に Linux のコンテナ（負荷つき）で失敗を観測した記録。直した後、test_backend_pipe_and_child_lifetime の全ケース、test_rename_race_checks_ctime_even_when_mtime_was_restored、test_move_detects_changed_ctime_even_when_mtime_was_restored の全ケース（と寄せた test_move_symbol_checks_ctime_after_planning）が macOS と Linux のコンテナでそれぞれ 30 回すべて通る記録（コマンド、環境、回数、結果）", verifies: ["R-03"]}
+	"T-04": {title: "揺れの確認: 直す前に Linux のコンテナ（負荷つき）で失敗を観測した記録（再現しなければ R-03 の受け入れのとおり CI の記録と原因の測定）。偽の子の寿命が待ちの上限と時間制限の合計より十分長いこと。直した後、test_backend_pipe_and_child_lifetime の全ケース、test_rename_race_checks_ctime_even_when_mtime_was_restored、test_move_detects_changed_ctime_even_when_mtime_was_restored の全ケース（と寄せた test_move_symbol_checks_ctime_after_planning）が macOS と Linux のコンテナでそれぞれ 30 回すべて通る記録（コマンド、環境、回数、結果）", verifies: ["R-03"]}
 	"T-05": {title: "退行なし: 既存の全テスト（uv run pytest）が通り、差分で、本体（src/ の skill_installer.py 以外、backends/）が変わらず、既存のテストの主張が消えたり緩んだりしていない", verifies: ["F-01"]}
 }
 

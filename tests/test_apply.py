@@ -1179,6 +1179,40 @@ def test_failed_backup_does_not_leave_an_incomplete_directory(
     assert json.loads(saved.path.read_bytes())["status"] == "ready"
 
 
+def test_backup_preserves_replacement_directory_on_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    write(root, "edit.py", b"original")
+    saved = save(
+        root,
+        edits=[{"path": "edit.py", "new_content": "updated"}],
+        base_hashes=base_hashes(root, "edit.py"),
+    )
+    backup_root = saved.path.parent / "backup"
+    moved = tmp_path / "original-backup"
+    failure = state.state_unwritable(backup_root, OSError(errno.EIO, "injected backup error"))
+
+    def replace_directory_and_fail(_ops: FileOps, path: Path, _content: bytes) -> None:
+        directory = path.parent.parent
+        assert directory.parent == backup_root
+        directory.rename(moved)
+        directory.mkdir()
+        (directory / "keep").write_bytes(b"replacement content")
+        raise failure
+
+    monkeypatch.setattr(apply, "_write_backup", replace_directory_and_fail)
+    with pytest.raises(SemRefactorError) as error:
+        apply.apply_plan(root, saved.plan_id)
+
+    assert error.value is failure
+    assert tree(root) == {"edit.py": b"original"}
+    assert moved.is_dir()
+    (directory,) = backup_root.iterdir()
+    assert (directory / "keep").read_bytes() == b"replacement content"
+
+
 def test_sigint_after_replace_is_rolled_back(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

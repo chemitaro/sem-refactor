@@ -456,6 +456,41 @@ def test_preview_rejects_request_root_mismatch_after_backend(
     assert not (tmp_path / "state" / "plans").exists()
 
 
+def test_save_plan_preserves_replacement_directory_on_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "target"
+    root.mkdir()
+    plans = (tmp_path / "state" / "plans").resolve()
+    moved = tmp_path / "original-plan"
+    failure = state.state_unwritable(plans, OSError(errno.EIO, "injected write error"))
+
+    def replace_directory_and_fail(
+        path: Path, _data: bytes, _root: Path, _git_tops: tuple[Path, ...]
+    ) -> None:
+        directory = path.parent
+        assert directory.parent == plans
+        directory.rename(moved)
+        directory.mkdir()
+        (directory / "keep").write_bytes(b"replacement content")
+        raise failure
+
+    monkeypatch.setattr(state, "_write_state_file", replace_directory_and_fail)
+    with pytest.raises(SemRefactorError) as error:
+        state.save_plan(
+            root=root,
+            plan=payload(),
+            language="python",
+            operation="rename-symbol",
+            request={"operation": "rename-symbol", "args": {}},
+        )
+
+    assert error.value is failure
+    assert moved.is_dir()
+    (directory,) = plans.iterdir()
+    assert (directory / "keep").read_bytes() == b"replacement content"
+
+
 def test_save_plan_cleans_directory_after_sigint_during_creation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

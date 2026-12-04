@@ -123,6 +123,24 @@ def make_state_directory(
         raise state_unwritable(path, exc) from exc
 
 
+def state_directory_identity(path: Path) -> tuple[int, int]:
+    try:
+        info = os.lstat(path)
+    except OSError as exc:
+        raise state_unwritable(path, exc) from exc
+    return info.st_dev, info.st_ino
+
+
+def remove_owned_state_directory(
+    path: Path, identity: tuple[int, int], root: Path, git_tops: tuple[Path, ...]
+) -> None:
+    with defer_interrupt(), suppress(OSError, SemRefactorError):
+        check_state_dir(path, root, git_tops)
+        current = os.lstat(path)
+        if stat.S_ISDIR(current.st_mode) and (current.st_dev, current.st_ino) == identity:
+            shutil.rmtree(path)
+
+
 def _request_paths(
     language: object, operation: object, request: object
 ) -> tuple[dict[str, object], tuple[str, str] | None]:
@@ -329,6 +347,7 @@ def save_plan(
         make_state_directory(directory, root_real, git_tops)
 
     directory: Path | None = None
+    directory_identity: tuple[int, int] | None = None
     try:
         while True:
             plan_id = timestamp.strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(4)
@@ -338,6 +357,7 @@ def save_plan(
                 with defer_interrupt():
                     candidate.mkdir(mode=0o700, exist_ok=False)
                     directory = candidate
+                    directory_identity = state_directory_identity(directory)
             except FileExistsError:
                 continue
             except OSError as exc:
@@ -352,10 +372,8 @@ def save_plan(
         _write_state_file(path, _encode({**data, "plan_id": plan_id}), root_real, git_tops)
         return SavedPlan(plan_id, path, summary)
     except BaseException:
-        if directory is not None:
-            with suppress(OSError, SemRefactorError):
-                check_state_dir(directory, root_real, git_tops)
-                shutil.rmtree(directory)
+        if directory is not None and directory_identity is not None:
+            remove_owned_state_directory(directory, directory_identity, root_real, git_tops)
         raise
 
 

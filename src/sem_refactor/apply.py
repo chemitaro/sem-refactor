@@ -3,7 +3,6 @@ import fcntl
 import json
 import os
 import secrets
-import shutil
 import stat
 from collections.abc import Generator
 from contextlib import ExitStack, contextmanager, suppress
@@ -106,6 +105,7 @@ def _rollback_backup_error(
 def _backup(ops: FileOps, loaded: state.LoadedPlan, gate: InterruptGate) -> Backup:
     parent = loaded.path.parent / "backup"
     attempt: Path | None = None
+    attempt_identity: tuple[int, int] | None = None
     try:
         state.make_state_directory(parent, ops.root, ops.git_tops)
         timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -115,6 +115,7 @@ def _backup(ops: FileOps, loaded: state.LoadedPlan, gate: InterruptGate) -> Back
                 with defer_interrupt():
                     state.make_state_directory(candidate, ops.root, ops.git_tops, exist_ok=False)
                     attempt = candidate
+                    attempt_identity = state.state_directory_identity(attempt)
             except FileExistsError:
                 continue
             break
@@ -153,11 +154,9 @@ def _backup(ops: FileOps, loaded: state.LoadedPlan, gate: InterruptGate) -> Back
         gate.checkpoint()
         return Backup(attempt, files)
     except BaseException:
-        if attempt is not None:
-            with suppress(OSError, SemRefactorError):
-                state.check_state_dir(attempt, ops.root, ops.git_tops)
-                shutil.rmtree(attempt)
-        with suppress(OSError, SemRefactorError):
+        if attempt is not None and attempt_identity is not None:
+            state.remove_owned_state_directory(attempt, attempt_identity, ops.root, ops.git_tops)
+        with defer_interrupt(), suppress(OSError, SemRefactorError):
             state.check_state_dir(parent, ops.root, ops.git_tops)
             parent.rmdir()
         raise

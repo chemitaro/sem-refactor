@@ -35,3 +35,8 @@ ID: "iss-00009"
 - S-02 `3679f7474161d9b271a832d0046341b44687acdd`。パッケージの移動・改名、バイナリを含む移動対象の拡張、外向きのトップレベル相対 import の変換、シンボリックリンクの拒否と除外ファイルの警告を実装した。T-06〜T-08 を検証。除外ファイルの確認ではディレクトリ記述子を使い、リンク先をたどらず例示を最大5件とする。
   - macOS / Python 3.15.2 で `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`（584件）、`git diff --check ab48c55` がすべて成功。Rope 1.16.0 の既存の DeprecationWarning は2件。
   - 仕様判断待ち。Rope 1.16.0 の `ImportTools.relatives_to_absolutes` は AST のモジュール直下だけを扱う。一時対象の `pkg/sub/item.py` の関数内に `from ..shared import value` を置き、`pkg/sub` を `other/sub` へ移すと、プレビューと apply は警告なしで成功するが、関数の実行は `ModuleNotFoundError: No module named 'other.shared'` になる。移動前は同じ関数が42を返した。D-05 の手段では R-03 の相対 import の保証を満たせない例のため、S-02 は doing とし、S-03 に着手する前にタスク担当へ判断を依頼する。
+  - S-02 完了 `21388cb41cf9e6b23a8c5e26ea5a50d20c7f123f`。round 4 の正本3点を固定の SHA-256 と照合した。D-08 に従い、移動後の影の Python ファイルの全階層を AST で検査する。元の内容と最終パスの対応には ChangePlan と同じ ResourceEvent の変換を使う。T-12 では誤ったプランが通る Red を確認した後、旧名が残る import、参照先が変わる相対 import、上がりすぎ、既存の解決不能、`__init__` の基準、診断の順と件数を検証した。
+  - 同環境で指定6コマンドがすべて成功。pytest は593件成功、Rope 1.16.0 の既存の DeprecationWarning は2件。
+
+- S-03 `9cb0c572be5e73eb6ae37e008d25a7b97836cd41`。モジュールとパッケージの fixture を追加し、実際の CLI のプレビューと apply を一時 Git リポジトリで検証した。T-09〜T-11 を検証。プレビュー前後のファイルのパスとバイト列、apply 後の期待の木と Git 状態、動的参照2件と移動しないファイルの警告を確認した。モジュールの相対 import の変換で Rope が空行を詰めることを確認し、期待の木に反映した。README の開発節に対応範囲、移動先の規則、壊れる import を検出したときの診断を記載した。
+  - macOS / Python 3.15.2 で `uv sync --locked`、`uv run ruff check`、`uv run ruff format --check`、`uv run pyright`、`uv run pytest`（595件）、`git diff --check ab48c55` がすべて成功。Rope 1.16.0 の既存の DeprecationWarning は2件。

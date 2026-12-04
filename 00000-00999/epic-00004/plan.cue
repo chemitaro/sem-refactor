@@ -16,7 +16,7 @@ slices: {
 	}
 	"iss-00013": {
 		covers: ["R-04", "R-06", "F-02", "F-05", "F-08"]
-		text:   "move-symbol（`Move to file`、新しいファイルへの移動、移動先の同名の宣言の拒否）。"
+		text:   "move-symbol（`Move to file`、新しいファイルへの移動、移動先の同名の宣言の拒否）。あわせて、iss-00012 が move-file で作る複数の tsconfig の文脈の仕組みを rename-symbol にも適用する（iss-00011 は標準の文脈1つと TSCONFIG_NOT_SEARCHED の警告で終えた。2026-12-04 統括の判断）。"
 		after: ["iss-00012"]
 	}
 }

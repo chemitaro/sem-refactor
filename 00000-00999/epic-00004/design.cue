@@ -50,12 +50,12 @@ design: {
 	}
 	"D-05": {
 		title: "doctor と残りの検出"
-		text:  "doctor は R-05 の項目を返す。各操作の応答に、旧相対パス（拡張子の有無の両方）と旧シンボル名を `leftover_patterns` として入れる。"
+		text:  "doctor は R-05 の項目を返す。rename-symbol の応答には旧シンボル名を、move-file の応答には旧相対パス（拡張子の有無の両方）を `leftover_patterns` として入れる。move-symbol では旧シンボル名も移動元のファイルも移動後に正しく使われ続け、どちらを入れても正しい行が残りとして出るので、`leftover_patterns` は空にする（2026-12-04 統括の判断）。"
 		satisfies: ["R-05", "R-06"]
 	}
 	"D-06": {
 		title: "テストの対象の typescript"
-		text:  "fixture は一時ディレクトリに写し、境界の検証（R-01）を満たすため、typescript のパッケージをシンボリックリンクではなく写して `node_modules/typescript` に置く。対応範囲の両端として TS 5.1 の最新の修正版（5.1.x）と TS 6 の最新で回帰テストを回し、TS 5 の最新でも回す（写す版の用意の方法は iss-00011 で決める）。"
+		text:  "fixture は一時ディレクトリに写し、境界の検証（R-01）を満たすため、typescript のパッケージをシンボリックリンクではなく写して `node_modules/typescript` に置く。対応範囲の両端として TS 5.1 の最新の修正版（5.1.x）と TS 6 の最新で回帰テストを回し、TS 5 の最新でも回す（写す版の用意の方法は iss-00011 で決める）。move-symbol は TS 5.1〜5.4 の `Move to file` の不具合（別のディレクトリの新しいファイルへの移動で相対 import を誤る、移動先に自分自身への import を足す）で壊れたコードを出すので、TS 5.5 以上を求め、5.1〜5.4 では tsserver を起動せずに `UNSUPPORTED_ENGINE`（details に必要な版）で止める。move-symbol の回帰テストは 5.5 の最新の修正版、TS 5 の最新、TS 6 の最新で回し、5.1.x では拒否を確かめる（2026-12-04 統括の判断）。"
 		satisfies: ["R-01"]
 	}
 }

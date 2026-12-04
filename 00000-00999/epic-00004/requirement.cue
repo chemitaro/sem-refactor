@@ -22,6 +22,7 @@ includes: [
 excludes: [
 	"TypeScript 7 以上（npm の `typescript@7` は `lib/tsserver.js` を含まないネイティブ版）のアダプター、TS 6 互換の明示的なフォールバック（Phase 2）",
 	"TypeScript 5.0 以下（`Move to file` の移動先の指定 `interactiveRefactorArguments` が 5.1 から）",
+	"move-symbol の TypeScript 5.1〜5.4（`Move to file` の不具合で壊れたコードを出す。`UNSUPPORTED_ENGINE` で止める。design D-06）",
 	"`package.json` の `exports`、Next.js のファイルの道筋による経路の書き換え（警告と Skill で扱う）",
 ]
 

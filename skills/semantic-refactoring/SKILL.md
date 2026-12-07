@@ -69,7 +69,7 @@ Exit codes: `2` bad arguments, `3` refused safely (nothing written), `4` engine 
 | `SYMBOL_NOT_FOUND`, `SYMBOL_AMBIGUOUS` | Check the symbol name and file; use a more specific file or name. |
 | `DESTINATION_EXISTS` | Read `error.hint` and `details.reason`. Choose another destination, or for `intermediate_exists` move in two steps through a free path as the hint says. |
 | `NAME_CONFLICT`, `PLAN_CONFLICT` | Choose another destination or name. |
-| `UNSUPPORTED_TARGET`, `INVALID_REQUEST` | Read `error.hint` and `details.reason`; for `move-file` the hint names the next step for that reason. Follow it and preview again. Refactor by hand only when the hint says so. |
+| `UNSUPPORTED_TARGET`, `INVALID_REQUEST` | Read `error.hint` and `details.reason`. For `move-file` the hint names the next step for that reason; follow it and preview again, or refactor by hand when the hint says so. For other commands the engine cannot do this; refactor by hand and verify. |
 | `UNSUPPORTED_SYNTAX` | The engine cannot parse this file; refactor by hand and verify. |
 | `PLAN_STALE` | Files changed after the preview. Preview again; never edit the plan. |
 | `PLAN_ALREADY_APPLIED` | The plan was already applied; check `git diff`. |

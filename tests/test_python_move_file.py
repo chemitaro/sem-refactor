@@ -1,12 +1,16 @@
+import ast
 import json
 import subprocess
 import time
 from pathlib import Path
 
 import pytest
+from rope.base.exceptions import RefactoringError  # pyright: ignore[reportMissingTypeStubs]
 from test_python_backend import request_for, run_python_backend
 
 from sem_refactor import backend
+from sem_refactor.backends.python.engine import open_project
+from sem_refactor.backends.python.environment import Environment
 from sem_refactor.backends.python.movefile import ImportChange, check_imports
 from sem_refactor.backends.python.protocol import BackendError
 from sem_refactor.changeplan import (
@@ -68,6 +72,118 @@ def move_plan(root: Path, source: str, destination: str, **options: object) -> C
     check_destinations(root, plan)
     assert not list(root.parent.glob("shadow-*"))
     return plan
+
+
+@pytest.fixture
+def import_move_target(target: Path) -> Path:
+    put(target, "pkg/__init__.py")
+    put(target, "pkg/old/__init__.py")
+    put(target, "pkg/new/__init__.py")
+    put(target, "pkg/old/rec.py", "X = 1\nZ = 2\n")
+    put(target, "pkg/keep.py", "Y = 3\n")
+    return target
+
+
+@pytest.mark.parametrize(
+    ("source", "destination", "new_module"),
+    [
+        pytest.param("pkg/old/rec.py", "pkg/new/rec.py", "pkg.new.rec", id="module-move"),
+        pytest.param("pkg/old", "pkg/new/old", "pkg.new.old.rec", id="package-move"),
+        pytest.param("pkg/old/rec.py", "pkg/old/renamed.py", "pkg.old.renamed", id="module-rename"),
+    ],
+)
+def test_move_file_rewrites_import_paths_in_place(
+    import_move_target: Path, source: str, destination: str, new_module: str
+) -> None:
+    original = (
+        "import sys\n"
+        "from os import path\n\n"
+        "sys.path.insert(0, path.dirname(__file__))\n"
+        "FLAG = 1\n\n"
+        "from pkg.old.rec import X  # noqa\n"
+        "from pkg.old.rec import (  # keep\n"
+        "    Z,\n"
+        ")\n"
+        "import pkg.old.rec  # noqa: E402\n"
+        "from pkg.keep import Y\n\n"
+        "print(X, Y, Z, pkg.old.rec)\n"
+    )
+    put(import_move_target, "env.py", original)
+
+    plan = move_plan(import_move_target, source, destination)
+
+    edits = {edit.path: edit.new_content for edit in plan.edits}
+    assert edits["env.py"].encode("utf-8") == original.replace("pkg.old.rec", new_module).encode(
+        "utf-8"
+    )
+
+
+def test_move_package_preserves_newline_only_initializers(import_move_target: Path) -> None:
+    initializers = ("__init__.py", "inner/__init__.py")
+    for path in initializers:
+        put(import_move_target, f"pkg/old/{path}", "\n")
+
+    plan = move_plan(import_move_target, "pkg/old", "pkg/new/old")
+
+    edits = {edit.path: edit.new_content for edit in plan.edits}
+    for path in initializers:
+        original = f"pkg/old/{path}"
+        assert Move(original, f"pkg/new/old/{path}") in plan.moves
+        assert edits.get(original, "\n") == "\n"
+
+
+def test_move_module_rebuilds_parent_import_after_path_setup(import_move_target: Path) -> None:
+    path_setup = 'sys.path.insert(0, ".")'
+    original = f"import sys\n\n{path_setup}\n\nfrom pkg.old import rec  # noqa\n\nprint(rec)\n"
+    put(import_move_target, "env2.py", original)
+
+    plan = move_plan(import_move_target, "pkg/old/rec.py", "pkg/new/rec.py")
+
+    edits = {edit.path: edit.new_content for edit in plan.edits}
+    rewritten = edits["env2.py"]
+    lines = rewritten.splitlines()
+    imports = [
+        statement
+        for statement in ast.parse(rewritten).body
+        if isinstance(statement, (ast.Import, ast.ImportFrom))
+    ]
+    import_line = next(
+        statement.lineno
+        for statement in imports
+        if isinstance(statement, ast.ImportFrom)
+        and statement.level == 0
+        and statement.module == "pkg.new"
+        and any(alias.name == "rec" for alias in statement.names)
+    )
+    assert lines.index(path_setup) + 1 < import_line
+    import_lines = {
+        number
+        for statement in imports
+        for number in range(statement.lineno, (statement.end_lineno or statement.lineno) + 1)
+    }
+    non_import_lines = [
+        line
+        for number, line in enumerate(lines, start=1)
+        if line.strip() and number not in import_lines
+    ]
+    assert non_import_lines == [path_setup, "print(rec)"]
+
+
+@pytest.mark.parametrize("raises", [False, True], ids=["success", "rope-error"])
+def test_move_module_restores_import_preference(import_move_target: Path, raises: bool) -> None:
+    with open_project(import_move_target, Environment((".",), (), "1.16")) as project:
+        prefs = project._project.prefs  # pyright: ignore[reportPrivateUsage]
+        assert prefs.pull_imports_to_top is True
+
+        if raises:
+            put(import_move_target, "nonpackage/member.py")
+            with pytest.raises(RefactoringError, match="Cannot move non-package folder"):
+                project.move_module("nonpackage", "pkg/new")
+        else:
+            project.move_module("pkg/old/rec.py", "pkg/new")
+            assert (import_move_target / "pkg/new/rec.py").is_file()
+
+        assert prefs.pull_imports_to_top is True
 
 
 def test_move_file_renames_a_module_and_its_imports(target: Path) -> None:

@@ -8,9 +8,9 @@ goal: "move-file の import の位置と空ファイルの保持、エスケー�
 // 開始のコミットは main の 98587ea から作る作業ブランチ chemitaro/iss-00042 の HEAD（タスク担当が state に記録する）。Node.js 20 以上を PATH の先頭に置いて実行する（機械のパスはコミットしない）。
 // 既存のテストを消したり緩めたりしない（F-01）。design D-01 が名指しする1件の期待の更新だけを許す。ほかの書き換えが要ると判断したら、止まってタスク担当に問う。
 steps: {
-	"S-01": {title: "move-file の間だけ import をその場で書き換える（D-01）: engine.py の context manager と3つの呼び出し、tests/test_python_move_file.py の (a)〜(f)、relative.py の期待の更新、変異の確かめの記録。確かめ: T-01、T-02、T-03。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "R-02", "R-03", "F-01"], status: "todo", session: "impl"}
-	"S-02": {title: "エスケープしたドットの照合（D-02）: leftover.py の _matcher、tests/test_leftover.py の2つの場合、docs/reference.md の説明。確かめ: T-04。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-04", "F-01"], status: "todo", after: ["S-01"], session: "impl"}
-	"S-03": {title: "文書（D-03）: SKILL.md の誤りの表と手順4・5、README の Known limitations、tests/test_docs.py のテスト。確かめ: T-05。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-05"], status: "todo", after: ["S-02"], session: "spec"}
+	"S-01": {title: "move-file の間だけ import をその場で書き換える（D-01）: engine.py の context manager と3つの呼び出し、tests/test_python_move_file.py の (a)〜(f)、relative.py の期待の更新、変異の確かめの記録。確かめ: T-01、T-02、T-03。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "R-02", "R-03", "F-01"], status: "done", session: "impl"}
+	"S-02": {title: "エスケープしたドットの照合（D-02）: leftover.py の _matcher、tests/test_leftover.py の2つの場合、docs/reference.md の説明。確かめ: T-04。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-04", "F-01"], status: "done", after: ["S-01"], session: "impl"}
+	"S-03": {title: "文書（D-03）: SKILL.md の誤りの表と手順4・5、README の Known limitations、tests/test_docs.py のテスト。確かめ: T-05。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-05"], status: "done", after: ["S-02"], session: "spec"}
 }
 
 tests: {

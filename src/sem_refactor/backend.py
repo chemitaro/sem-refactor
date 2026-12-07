@@ -46,6 +46,77 @@ HINTS = {
     "BACKEND_RACE": "Files changed while the plan was computed; run the command again.",
 }
 
+REASON_HINTS: dict[str, dict[str, str]] = {
+    "move-file": {
+        "namespace_package": (
+            "The source directory has no __init__.py, so it is a namespace package, which file "
+            "moves do not support. sem-refactor does not create __init__.py for you: if the "
+            "project should treat this directory as a regular package, add an empty __init__.py "
+            "to it and preview again; if it is a namespace package on purpose, move it by hand."
+        ),
+        "destination_not_in_package": (
+            "An existing directory on the destination path (details.path) has no __init__.py, or "
+            "the destination is the top level of a source folder. sem-refactor does not create "
+            "__init__.py in an existing directory: if details.path is a package directory that "
+            "should be a regular package, add an empty __init__.py to it and preview again. If "
+            "details.path is a source folder, do not add __init__.py there; choose a destination "
+            "inside a package."
+        ),
+        "source_not_in_package": (
+            "A directory between the source folder and the source (details.path) has no "
+            "__init__.py. sem-refactor does not create it for you: if that directory should be a "
+            "regular package, add an empty __init__.py to it and preview again."
+        ),
+        "source_folder_is_package": (
+            "The source folder (details.path) itself contains __init__.py. Pass the directory "
+            "above the top-level package with --source-root and preview again."
+        ),
+        "destination_inside_source": (
+            "A package cannot move into itself. Move it in two steps: first to a free sibling "
+            "path (for example pkg/a to pkg/b), then to the final destination (pkg/b to pkg/a/b). "
+            "The second move creates the missing pkg/a/__init__.py. Preview and apply each step. "
+            "The second move creates pkg/a/__init__.py only when pkg/a no longer exists; if pkg/a "
+            "remains (for example with files sem-refactor does not read, such as __pycache__), "
+            "add an empty __init__.py to it before the second move or remove the leftover files."
+        ),
+        "intermediate_exists": (
+            "This move changes both the directory and the name, and both one-step intermediate "
+            "paths already exist. Move in two steps through a free path: rename first, then move "
+            "the directory, or the reverse."
+        ),
+        "outside_source_folders": (
+            "The path is outside the Python source folders. Pass --source-root for the directory "
+            "that contains the top-level package (repeat it for several) and preview again."
+        ),
+        "source_folder": (
+            "A source folder itself cannot move. Move the packages or modules inside it."
+        ),
+        "init_module": (
+            "Move the package directory instead of its __init__.py, and do not use __init__.py as "
+            "a destination file name."
+        ),
+        "not_a_module": "Pass a .py module or a package directory that contains __init__.py.",
+        "not_a_module_path": (
+            "The destination must be a .py path for a module or a directory path for a package, "
+            "and each part must be a Python identifier that is not a keyword."
+        ),
+        "not_in_listing": (
+            "The source is excluded from the files sem-refactor reads (for example by "
+            ".gitignore). Move it by hand, or stop excluding it and preview again."
+        ),
+        "import_not_rewritten": (
+            "The engine left an import that still points at the old module (details.path, "
+            "details.line), for example inside a function. Change that import to a module-level "
+            "absolute import and preview again, or make the move by hand."
+        ),
+        "relative_import_not_rewritten": (
+            "The engine left a relative import that would resolve differently after the move "
+            "(details.path, details.line). Change it to an absolute import and preview again, or "
+            "make the move by hand."
+        ),
+    },
+}
+
 
 def failure_hint(code: str, language: str) -> str:
     hints = {
@@ -301,7 +372,11 @@ def _decode_response(stdout: bytes, operation: str, returncode: int) -> dict[str
     details = object_field(error.get("details", {}), "error.details")
     if code not in HINTS:
         raise _invalid_response("error.code", backend_code=code)
-    raise SemRefactorError(code, message, hint=HINTS[code], details=details)
+    hint = HINTS[code]
+    reason = details.get("reason")
+    if isinstance(reason, str):
+        hint = REASON_HINTS.get(operation, {}).get(reason, hint)
+    raise SemRefactorError(code, message, hint=hint, details=details)
 
 
 def run_backend(

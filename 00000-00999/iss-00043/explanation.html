@@ -9,51 +9,39 @@
 <!-- ▼ 説明資料の本文（Markdown）。編集するのはこのブロックだけです。 -->
 <script type="text/markdown" id="ds-source">
 ---
-title: この Scope の説明資料（題名を書き換えます）
-lead: この資料で理解できることを、初めて読む人にも分かるように1〜2文で書きます。
+title: パッケージの構成のエラーの案内
+lead: move-file がパッケージの構成で止まったとき、エージェントが迷わずに次の操作を選べるように、理由ごとのヒントとメッセージと Skill の対処をどう足すかを説明します。
 category: 説明資料
 audience: 本日チームに加わった新メンバー
-status: 下書き
+status: 仕様
 ---
-
-<!-- spec-dock:explanation-skeleton -->
-<!-- 雛形から書き換えたら、上の印の行を消します。印が残っていると、検査は「雛形のまま」と判定します。 -->
 
 ## この資料で分かること
 
 :::summary
-- 読み終えたときに理解できていることを、1文ずつ書きます。
-- 背景、仕組み、失敗時の動き、確認方法のうち、特に伝えたい点を選びます。
-- 短い Scope なら、1〜2項目でかまいません。
+- sem-refactor は namespace パッケージや自分の配下への移動のために `__init__.py` を自動で作らず、止まって案内する方針であること。
+- 理由（`details.reason`）ごとのヒントの仕組み。
+- Skill に足す対処（`__init__.py` を足す前の確かめ、2段の移動）。
 :::
 
 ## 背景と目的
 
-なぜこの Scope に取り組むのか、どの問題を解決するのかを具体的に説明します。
+実プロジェクトでの使用で、作業担当は namespace パッケージを移すために一時の `__init__.py` を作り、自分の配下への移動を2段で行いました。どちらも自分で考えた回避で、CLI のヒントはどの場合も「Check the command arguments against the target code.」だけでした。ファイルを勝手に作ると思わぬ副作用を招きうるので、ツールは今の仕様どおり止まり、適切な案内を出します。
 
-## 全体の構成
+## 直し方
 
-構成要素の役割と関係を説明します。図は、理解を大きく助ける場合だけ入れます。
+- **理由ごとのヒント**: 統合核が、バックエンドの誤りの `details.reason` に応じた文を `error.hint` に入れます。例えば `namespace_package` では、`__init__.py` を足してよいかを確かめてから preview し直すこと、`destination_inside_source` では空いている兄弟のパスを経る2段の移動を示します。
+- **メッセージ**: 「Expected a package」などを、何が足りないかが分かる文にします。
+- **Skill**: `UNSUPPORTED_TARGET` で手の書き換えに飛ばず、ヒントと理由を読むよう案内し、パッケージの構成の4つの理由の対処を書きます。
 
-```plantuml id=overview
-@startuml
-title 全体の構成
-top to bottom direction
-actor "利用者" as User
-component "説明対象の仕組み" as System
-database "データ" as Data
-User -> System : 操作する
-System -> Data : 読み書きする
-System --> User : 結果を返す
-@enduml
-```
+## 変えないもの
+
+誤りのコード、終了コード、`details` の項目と値、どの入力で止まるかは変えません。
 
 ## 確認方法
 
-読者が手元で確かめられる手順を書きます。
-
 ```sh
-spec-dock active show --json
+uv run pytest tests/test_backend.py tests/test_python_move_file.py tests/test_docs.py
 ```
 </script>
 <script src="../../../design-system/ds.js"></script>

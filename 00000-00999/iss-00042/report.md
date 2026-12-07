@@ -31,6 +31,8 @@ ID: "iss-00042"
 ## Verification
 
 - **最終品質ゲート 合格（2026-12-07、campaign iss-00042、attempt 1）**：合格のコミット 95ebfb8、基準 98587ea。review の lane（quality-gate-reviewer Opus 5.5 / medium）pass・指摘 0・coverage complete。second_opinion は none（standard）。試験の lane 9/9 exit 0（pytest 1095 passed / 3 skipped、TS 173 passed、README e2e 1 passed）。closure：worktree の `.workbench/final-quality-gate/iss-00042/closure.md`。
+- **マージ（2026-12-07）**：PR #44 を merge commit fedbc868b0b3017c8e661830f72473d1e9122cbe で main にマージした（`gh pr merge --merge --match-head-commit 95ebfb8`）。条件：merge agent と merge_permission（plan.cue）、本人の言葉（2026-12-07）『うん、あなたの方にマージを任せます。』『これはサブのツールであるため、ユーザーの承認は不要で、あなた自身がマージを進めてください。』、closure.md が 95ebfb8 を指し PR の head と一致、github-pr-checks の observer が exit 0（CI run 47745999116 success、OPEN・MERGEABLE・CLEAN）。
+- **この開発環境への導入と手の確かめ（2026-12-07）**：`uv tool install --force git+https://github.com/chemitaro/sem-refactor@fedbc86`、`sem-refactor install-skill`（SKILL.md を更新、main の SKILL.md と一致、`~/.claude/skills/semantic-refactoring` は `~/.agents/skills/semantic-refactoring` へのリンク）。Skill の同梱スクリプトで、`sys.path.insert` の後の `from pkg.old.rec import X  # noqa: E402`、改行だけの `__init__.py` 2件、正規表現 `^pkg[.]old[.]` を持つ一時の対象に `move-file pkg/old → pkg/new/old` を preview・apply した。env.py は元の位置でパスだけが変わりコメントも残った、`__init__.py` は改行1バイトのまま、`test_scan.py` の正規表現に LEFTOVER_REFERENCE が出た、apply 後に env.py が動いた、対象に `.ropeproject` などは作られなかった。
 
 ## Residual Risks / Follow-ups
 

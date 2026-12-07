@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from rope.base.exceptions import RefactoringError  # pyright: ignore[reportMissingTypeStubs]
+from test_preview import invoke
 from test_python_backend import request_for, run_python_backend
 
 from sem_refactor import backend
@@ -254,6 +255,142 @@ def move_error(
     assert "plan" not in response
     assert not list(root.parent.glob("shadow-*"))
     return response["error"]["code"], response["error"]["details"]
+
+
+@pytest.mark.parametrize(
+    ("source", "destination", "code", "reason", "path", "message"),
+    [
+        pytest.param(
+            "pkg/ns",
+            "pkg/a/ns",
+            "UNSUPPORTED_TARGET",
+            "namespace_package",
+            "pkg/ns",
+            "Source directory has no __init__.py (namespace package)",
+            id="namespace",
+        ),
+        pytest.param(
+            "pkg/a/x.py",
+            "pkg/plain/x.py",
+            "UNSUPPORTED_TARGET",
+            "destination_not_in_package",
+            "pkg/plain",
+            "Destination directory has no __init__.py or is the top level of a source folder",
+            id="destination-without-initializer",
+        ),
+        pytest.param(
+            "pkg/a",
+            "pkg/a/b",
+            "INVALID_REQUEST",
+            "destination_inside_source",
+            None,
+            "Cannot move a package into itself",
+            id="inside-source",
+        ),
+        pytest.param(
+            "pkg/ns/x.py",
+            "pkg/a/y.py",
+            "UNSUPPORTED_TARGET",
+            "source_not_in_package",
+            "pkg/ns",
+            "Source parent directory has no __init__.py",
+            id="source-parent-without-initializer",
+        ),
+        pytest.param(
+            "pkg/a/x.py",
+            "x.py",
+            "UNSUPPORTED_TARGET",
+            "destination_not_in_package",
+            ".",
+            "Destination directory has no __init__.py or is the top level of a source folder",
+            id="destination-at-source-root",
+        ),
+    ],
+)
+def test_move_file_cli_explains_package_layout_refusals(
+    target: Path,
+    capsys: pytest.CaptureFixture[str],
+    source: str,
+    destination: str,
+    code: str,
+    reason: str,
+    path: str | None,
+    message: str,
+) -> None:
+    put(target, "pkg/__init__.py")
+    put(target, "pkg/a/__init__.py")
+    put(target, "pkg/a/x.py", "W = 1\n")
+    put(target, "pkg/ns/x.py", "W = 2\n")
+    put(target, "pkg/plain/keep.py", "W = 3\n")
+
+    def snapshot() -> dict[Path, bytes | None]:
+        return {
+            entry.relative_to(target): entry.read_bytes() if entry.is_file() else None
+            for entry in target.rglob("*")
+        }
+
+    before = snapshot()
+    status, envelope = invoke(
+        capsys,
+        "move-file",
+        "--root",
+        str(target),
+        "--language",
+        "python",
+        "--from",
+        source,
+        "--to",
+        destination,
+    )
+
+    assert status == 3
+    assert envelope["ok"] is False
+    assert envelope["result"] is None
+    error = envelope["error"]
+    assert error["code"] == code
+    assert error["details"]["reason"] == reason
+    if path is None:
+        assert "path" not in error["details"]
+    else:
+        assert error["details"]["path"] == path
+    assert snapshot() == before
+    assert not list((target.parent / "state" / "plans").glob("*"))
+    assert error["message"] == message
+    assert error["hint"] == backend.REASON_HINTS["move-file"][reason]
+
+
+def test_move_package_cli_can_move_into_old_location_in_two_steps(
+    target: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    put(target, "pkg/__init__.py")
+    put(target, "pkg/a/__init__.py")
+    put(target, "pkg/a/x.py", "W = 1\n")
+    put(target, "main.py", "from pkg.a.x import W\n")
+
+    for source, destination in [("pkg/a", "pkg/b"), ("pkg/b", "pkg/a/b")]:
+        status, preview = invoke(
+            capsys,
+            "move-file",
+            "--root",
+            str(target),
+            "--language",
+            "python",
+            "--from",
+            source,
+            "--to",
+            destination,
+        )
+        assert status == 0, preview
+        assert preview["ok"] is True
+        plan_id = preview["result"]["plan_id"]
+        status, applied = invoke(capsys, "apply", "--root", str(target), "--plan", plan_id)
+        assert status == 0, applied
+        assert applied["ok"] is True
+        assert not (target / source).exists()
+
+    assert (target / "pkg/a/__init__.py").read_bytes() == b""
+    assert (target / "pkg/a/b/x.py").read_bytes() == b"W = 1\n"
+    assert (target / "main.py").read_bytes() == b"from pkg.a.b.x import W\n"
 
 
 @pytest.mark.parametrize(

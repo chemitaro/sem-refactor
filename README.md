@@ -270,7 +270,9 @@ See the [CLI reference](docs/reference.md) for options and output fields.
   the environment you pass with `--python-venv`.
 - File moves support `.py` modules and regular packages. Moving a
   namespace package, a standalone `.pyi`, `__init__.py` itself, or a module into the
-  source folder's top level is unsupported. Moving `a.py` leaves a matching
+  source folder's top level is unsupported. sem-refactor does not create
+  `__init__.py` to make such a move possible; it stops, and `error.hint`
+  explains the next step for each `details.reason`. Moving `a.py` leaves a matching
   `a.pyi` in place. A new destination subpackage can get an empty `__init__.py`.
   Existing package directories below the source folder must have one.
 - A file move is refused with `UNSUPPORTED_TARGET` if the engine detects old
@@ -364,7 +366,7 @@ ran, so read the individual diagnostics as well.
 | Code | What to do |
 | --- | --- |
 | `UNSUPPORTED_ENGINE` | Follow the diagnostics and use a supported engine version. |
-| `UNSUPPORTED_TARGET` | Review the reason in `error.details`, then change the request or make the refactor manually and verify it. |
+| `UNSUPPORTED_TARGET` | Read `error.hint` and `details.reason`. For `move-file`, the hint names the next step for the reason, such as checking whether a directory should get an empty `__init__.py` or moving a package in two steps. Otherwise change the request or make the refactor manually and verify it. |
 | `PLAN_STALE` | Preview again against the current files. |
 | `STATE_DIR_INSIDE_TARGET` | Set `SEM_REFACTOR_STATE_DIR` to a directory outside the target and its Git worktree. |
 | `BACKEND_TIMEOUT` | Check the target and retry with a larger `--timeout` if the CLI deadline is too short. |

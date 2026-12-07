@@ -13,6 +13,10 @@ from .protocol import BackendError
 from .source import try_parse_module
 from .workspace import source_lstat
 
+_DESTINATION_NOT_IN_PACKAGE_MESSAGE = (
+    "Destination directory has no __init__.py or is the top level of a source folder"
+)
+
 
 @dataclass(frozen=True)
 class MoveTarget:
@@ -49,15 +53,23 @@ class MoveTarget:
 
         parent = self.steps[-1].parent
         if parent == self.destination_folder:
-            _unsupported(parent.as_posix(), "destination_not_in_package", "Expected a package")
+            _unsupported(
+                parent.as_posix(), "destination_not_in_package", _DESTINATION_NOT_IN_PACKAGE_MESSAGE
+            )
         for directory in package_chain(parent, self.destination_folder):
             if directory not in self.new_directories and not has_initializer(shadow, directory):
                 _unsupported(
-                    directory.as_posix(), "destination_not_in_package", "Expected a package"
+                    directory.as_posix(),
+                    "destination_not_in_package",
+                    _DESTINATION_NOT_IN_PACKAGE_MESSAGE,
                 )
         for directory in package_chain(self.source.parent, self.source_folder):
             if not has_initializer(shadow, directory):
-                _unsupported(directory.as_posix(), "source_not_in_package", "Expected a package")
+                _unsupported(
+                    directory.as_posix(),
+                    "source_not_in_package",
+                    "Source parent directory has no __init__.py",
+                )
 
         folders = [self.destination_folder]
         if self.source.parent != self.source_folder:
@@ -119,7 +131,9 @@ def _source_is_package(root: Path, source: str, source_folders: tuple[str, ...])
             else:
                 if stat.S_ISREG(initializer.st_mode):
                     return True
-        _unsupported(source, "namespace_package", "Expected a package with a regular __init__.py")
+        _unsupported(
+            source, "namespace_package", "Source directory has no __init__.py (namespace package)"
+        )
     _unsupported(source, "not_a_module", "Expected a Python module or package")
 
 
@@ -221,7 +235,7 @@ def validate_move(
     if is_package and new.is_relative_to(old):
         raise BackendError(
             "INVALID_REQUEST",
-            "Destination is inside the source package",
+            "Cannot move a package into itself",
             {"reason": "destination_inside_source"},
         )
     old_folder = containing_folder(old, source_folders)

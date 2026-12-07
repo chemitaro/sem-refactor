@@ -619,6 +619,191 @@ def test_backend_error_code_mapping(
         assert error.value.hint
 
 
+@pytest.mark.parametrize(
+    ("operation", "code", "reason", "expected_hint"),
+    [
+        pytest.param(
+            "move-file",
+            "UNSUPPORTED_TARGET",
+            "namespace_package",
+            "The source directory has no __init__.py, so it is a namespace package, which "
+            "file moves do not support. sem-refactor does not create __init__.py for you: "
+            "if the project should treat this directory as a regular package, add an "
+            "empty __init__.py to it and preview again; if it is a namespace package on "
+            "purpose, move it by hand.",
+            id="namespace_package",
+        ),
+        pytest.param(
+            "move-file",
+            "UNSUPPORTED_TARGET",
+            "destination_not_in_package",
+            "An existing directory on the destination path (details.path) has no "
+            "__init__.py, or the destination is the top level of a source folder. "
+            "sem-refactor does not create __init__.py in an existing directory: if "
+            "details.path is a package directory that should be a regular package, add an "
+            "empty __init__.py to it and preview again. If details.path is a source "
+            "folder, do not add __init__.py there; choose a destination inside a package.",
+            id="destination_not_in_package",
+        ),
+        pytest.param(
+            "move-file",
+            "UNSUPPORTED_TARGET",
+            "source_not_in_package",
+            "A directory between the source folder and the source (details.path) has no "
+            "__init__.py. sem-refactor does not create it for you: if that directory "
+            "should be a regular package, add an empty __init__.py to it and preview "
+            "again.",
+            id="source_not_in_package",
+        ),
+        pytest.param(
+            "move-file",
+            "UNSUPPORTED_TARGET",
+            "source_folder_is_package",
+            "The source folder (details.path) itself contains __init__.py. Pass the "
+            "directory above the top-level package with --source-root and preview again.",
+            id="source_folder_is_package",
+        ),
+        pytest.param(
+            "move-file",
+            "INVALID_REQUEST",
+            "destination_inside_source",
+            "A package cannot move into itself. Move it in two steps: first to a free "
+            "sibling path (for example pkg/a to pkg/b), then to the final destination "
+            "(pkg/b to pkg/a/b). The second move creates the missing pkg/a/__init__.py. "
+            "Preview and apply each step. The second move creates pkg/a/__init__.py only "
+            "when pkg/a no longer exists; if pkg/a remains (for example with files "
+            "sem-refactor does not read, such as __pycache__), add an empty __init__.py "
+            "to it before the second move or remove the leftover files.",
+            id="destination_inside_source",
+        ),
+        pytest.param(
+            "move-file",
+            "DESTINATION_EXISTS",
+            "intermediate_exists",
+            "This move changes both the directory and the name, and both one-step "
+            "intermediate paths already exist. Move in two steps through a free path: "
+            "rename first, then move the directory, or the reverse.",
+            id="intermediate_exists",
+        ),
+        pytest.param(
+            "move-file",
+            "UNSUPPORTED_TARGET",
+            "outside_source_folders",
+            "The path is outside the Python source folders. Pass --source-root for the "
+            "directory that contains the top-level package (repeat it for several) and "
+            "preview again.",
+            id="outside_source_folders",
+        ),
+        pytest.param(
+            "move-file",
+            "UNSUPPORTED_TARGET",
+            "source_folder",
+            "A source folder itself cannot move. Move the packages or modules inside it.",
+            id="source_folder",
+        ),
+        pytest.param(
+            "move-file",
+            "UNSUPPORTED_TARGET",
+            "init_module",
+            "Move the package directory instead of its __init__.py, and do not use "
+            "__init__.py as a destination file name.",
+            id="init_module",
+        ),
+        pytest.param(
+            "move-file",
+            "UNSUPPORTED_TARGET",
+            "not_a_module",
+            "Pass a .py module or a package directory that contains __init__.py.",
+            id="not_a_module",
+        ),
+        pytest.param(
+            "move-file",
+            "INVALID_REQUEST",
+            "not_a_module_path",
+            "The destination must be a .py path for a module or a directory path for a "
+            "package, and each part must be a Python identifier that is not a keyword.",
+            id="not_a_module_path",
+        ),
+        pytest.param(
+            "move-file",
+            "UNSUPPORTED_TARGET",
+            "not_in_listing",
+            "The source is excluded from the files sem-refactor reads (for example by "
+            ".gitignore). Move it by hand, or stop excluding it and preview again.",
+            id="not_in_listing",
+        ),
+        pytest.param(
+            "move-file",
+            "UNSUPPORTED_TARGET",
+            "import_not_rewritten",
+            "The engine left an import that still points at the old module (details.path, "
+            "details.line), for example inside a function. Change that import to a "
+            "module-level absolute import and preview again, or make the move by hand.",
+            id="import_not_rewritten",
+        ),
+        pytest.param(
+            "move-file",
+            "UNSUPPORTED_TARGET",
+            "relative_import_not_rewritten",
+            "The engine left a relative import that would resolve differently after the "
+            "move (details.path, details.line). Change it to an absolute import and "
+            "preview again, or make the move by hand.",
+            id="relative_import_not_rewritten",
+        ),
+        pytest.param("move-file", "UNSUPPORTED_TARGET", "unknown_reason", None, id="unknown"),
+        pytest.param("move-file", "UNSUPPORTED_TARGET", None, None, id="missing"),
+        pytest.param("move-file", "UNSUPPORTED_TARGET", 42, None, id="non-string"),
+        pytest.param("move-symbol", "UNSUPPORTED_TARGET", "init_module", None, id="move-symbol"),
+        pytest.param(
+            "rename-symbol", "UNSUPPORTED_TARGET", "not_in_listing", None, id="rename-symbol"
+        ),
+    ],
+)
+def test_backend_selects_error_hint_by_operation_and_reason(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+    code: str,
+    reason: str | int | None,
+    expected_hint: str | None,
+) -> None:
+    root = (tmp_path / "target").resolve()
+    root.mkdir()
+    details: dict[str, object] = {"path": "pkg/a.py", "line": 7}
+    if reason is not None:
+        details["reason"] = reason
+    command = command_for(
+        tmp_path / "fake",
+        response={
+            "protocol": PROTOCOL,
+            "ok": False,
+            "error": {"code": code, "message": "problem", "details": details},
+        },
+        returncode=1,
+    )
+    monkeypatch.setitem(backend.LAUNCHERS, "python", lambda: command)
+
+    with pytest.raises(SemRefactorError) as error:
+        backend.run_backend(
+            language="python",
+            operation=operation,
+            root_real=root,
+            git_tops=(),
+            args={},
+            options={},
+            state_dir=tmp_path / "state",
+            timeout=10,
+        )
+
+    assert error.value.code == code
+    assert error.value.exit_code == 3
+    assert error.value.message == "problem"
+    assert error.value.details == details | {
+        "backend": {"language": "python", "stderr_tail": "", "returncode": 1}
+    }
+    assert error.value.hint == (backend.HINTS[code] if expected_hint is None else expected_hint)
+
+
 def test_keyboard_interrupt_before_popen_returns_reaps_backend(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -8,17 +8,17 @@ goal: "move-file の import の位置と空ファイルの保持、エスケー�
 // 開始のコミットは main の 98587ea から作る作業ブランチ chemitaro/iss-00042 の HEAD（タスク担当が state に記録する）。Node.js 20 以上を PATH の先頭に置いて実行する（機械のパスはコミットしない）。
 // 既存のテストを消したり緩めたりしない（F-01）。design D-01 が名指しする1件の期待の更新だけを許す。ほかの書き換えが要ると判断したら、止まってタスク担当に問う。
 steps: {
-	"S-01": {title: "move-file の間だけ import をその場で書き換える（D-01）: engine.py の context manager と3つの呼び出し、tests/test_python_move_file.py の (a)〜(e)、relative.py の期待の更新、変異の確かめの記録。確かめ: T-01、T-02、T-03。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "R-02", "R-03", "F-01"], status: "todo", session: "impl"}
+	"S-01": {title: "move-file の間だけ import をその場で書き換える（D-01）: engine.py の context manager と3つの呼び出し、tests/test_python_move_file.py の (a)〜(f)、relative.py の期待の更新、変異の確かめの記録。確かめ: T-01、T-02、T-03。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "R-02", "R-03", "F-01"], status: "todo", session: "impl"}
 	"S-02": {title: "エスケープしたドットの照合（D-02）: leftover.py の _matcher、tests/test_leftover.py の2つの場合、docs/reference.md の説明。確かめ: T-04。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-04", "F-01"], status: "todo", after: ["S-01"], session: "impl"}
 	"S-03": {title: "文書（D-03）: SKILL.md の誤りの表と手順4・5、README の Known limitations、tests/test_docs.py のテスト。確かめ: T-05。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-05"], status: "todo", after: ["S-02"], session: "spec"}
 }
 
 tests: {
-	"T-01": {title: "import の位置（tests/test_python_move_file.py）: sys.path の操作の後の import を持つ env.py で、モジュールの移動・パッケージの移動・同じ親の中の改名の3つの経路のそれぞれで、新しい内容が元の内容のパスの置き換えだけとバイトで一致する。D-01 の変異で落ちる", verifies: ["R-01", "F-01"]}
+	"T-01": {title: "import の位置（tests/test_python_move_file.py）: sys.path の操作の後に、移すモジュールを名指す import（行末のコメント、括弧の折り返しを含む）を持つ env.py で、モジュールの移動・パッケージの移動・同じ親の中の改名の3つの経路のそれぞれで、新しい内容が元の内容のパスの置き換えだけとバイトで一致する。`from pkg.old import rec` の形は、文が sys.path の操作の後に残り、import 以外の行が変わらない（D-01 (f)）。D-01 の変異で (a)・(b) が落ちる", verifies: ["R-01", "F-01"]}
 	"T-02": {title: "改行だけの __init__.py（tests/test_python_move_file.py）: パッケージの移動で、移した `__init__.py` の中身が `\\n` のまま（edit が無いか新しい内容が `\\n`）。D-01 の変異で落ちる", verifies: ["R-02"]}
 	"T-03": {title: "move-symbol の不変と設定の復帰: 既存の move-symbol と rename-symbol のテストが書き換えずに通り、move_module の成功と例外の後に prefs.pull_imports_to_top が True に戻る。integration の relative.py の期待だけを更新して全体が通る", verifies: ["R-03", "F-01"]}
 	"T-04": {title: "残りの参照（tests/test_leftover.py）: `pkg[.]old`・`pkg\\.old`・`pkg\\\\.old`・`pkg[.]old[.]sub` の4行に pkg.old の警告、`pkg[.]older`・`mypkg[.]old`・`pkg_old` には出ない。既存の場合の結果は変わらない", verifies: ["R-04", "F-01"]}
-	"T-05": {title: "文書（tests/test_docs.py）: SKILL.md の Reading errors の節に STATE_DIR_UNWRITABLE と SEM_REFACTOR_STATE_DIR、手順の節に `[.]`・`Path`・`--select I`、README の Known limitations の節に pull_imports_to_top。README の e2e のテストと test_docs_have_no_machine_specific_paths が通る", verifies: ["R-05"]}
+	"T-05": {title: "文書（tests/test_docs.py）: SKILL.md の Reading errors の節に STATE_DIR_UNWRITABLE と SEM_REFACTOR_STATE_DIR、手順の節に `[.]`・`\\.`・タプル・`Path`・`--select I`・走査するテストの件数、README の Known limitations の Python の節に pull_imports_to_top・改行だけのファイル・`from pkg.old import rec` の作り直し、General の節に `[.]`・`Path`（design D-03）。README の e2e のテストと test_docs_have_no_machine_specific_paths が通る", verifies: ["R-05"]}
 }
 
 verification: """

@@ -38,10 +38,11 @@ excludes: [
 requirements: {
 	"R-01": {
 		title: "move-file が import をほかの文の前へ動かさない"
-		text:  "Python の move-file で、移すモジュールを参照するファイルの import は、元の行の位置で書き換える。ほかの文（`sys.path.insert`、代入など）の後にある import を、先頭の import の塊へ動かさない。ほかの import の行も動かさない。"
+		text:  "Python の move-file で、移すモジュールを参照するファイルの import は、元の行の位置で書き換える。ほかの文（`sys.path.insert`、代入など）の後にある import を、先頭の import の塊へ動かさない。ほかの import の行も動かさない。移すモジュールそのものを名指す形（`from <移すモジュール> import 名前`、`import <移すモジュール>`）は、行末のコメントと括弧の折り返しを保ち、モジュールのパスだけを置き換える。親のパッケージから移すモジュールを取り込む形（`from <親> import <移すモジュール>`）を別のパッケージへ移すときは、Rope が文を作り直す（行末のコメントが消え、同じ親からの複数の文が1つにまとまる）が、文は元の位置に残る（R-05 で Rope の制限として記録する）。"
 		acceptance: [
-			"`sys.path.insert(...)` と代入の後に、移すモジュールの import と、移さないモジュールの import を置いたファイルで、move-file の後のファイルの内容が、元の内容の移すモジュールのパスだけを置き換えたものとバイトで一致する",
-			"パッケージを移す場合（`preserve_package_imports` と `move_module` の経路）と、同じ親の中の改名（`rename_module` の経路）の両方で、上が成り立つ",
+			"`sys.path.insert(...)` と代入の後に、`from pkg.old.rec import X  # noqa`、括弧で折り返して行末にコメントのある `from pkg.old.rec import (...)`、`import pkg.old.rec  # noqa: E402`、移さないモジュールの import を置いたファイルで、move-file の後のファイルの内容が、元の内容の `pkg.old.rec` を新しいパスに置き換えたものとバイトで一致する",
+			"モジュールの移動（`move_module` の経路）、パッケージの移動（`preserve_package_imports` と `move_module` の経路）、同じ親の中の改名（`rename_module` の経路）の3つで、上が成り立つ",
+			"`sys.path.insert(...)` の後の `from pkg.old import rec` を持つファイルで、`pkg/old/rec.py` を別のパッケージへ移すと、書き換えた import の文が `sys.path.insert(...)` の行より後にあり、ファイルの import 以外の行の順と内容が変わらない",
 		]
 	}
 	"R-02": {
@@ -70,12 +71,12 @@ requirements: {
 	}
 	"R-05": {
 		title: "README と Skill が、実使用で詰まった点の対処と Rope の問題を説明する"
-		text:  "Skill の誤りの表に `STATE_DIR_UNWRITABLE`（サンドボックスなどで既定の状態ディレクトリに書けないとき、対象と Git の木の外の書けるディレクトリを `SEM_REFACTOR_STATE_DIR` にする）を足す。Skill の確かめの手順に、移動の後の import の並びと折り返しの崩れを、対象の整形の道具（例 `ruff check --select I --fix`）で、変更したファイルに限って直すことを足す。残りの参照の手順に、文字列のパスを `/`、`.`、`\\.`、`[.]`、タプル、`Path` の組み立ての形で探すことと、ファイルを走査するテストが1件以上を見つけることを確かめることを足す。README の既知の制限に、Rope の2つの問題（既定の `pull_imports_to_top` による import の移動と、改行だけのファイルを空にする動き）と sem-refactor の回避、移動の後の整形、残りの参照の検出の範囲を書く。"
+		text:  "Skill の誤りの表に `STATE_DIR_UNWRITABLE`（サンドボックスなどで既定の状態ディレクトリに書けないとき、対象と Git の木の外の書けるディレクトリを `SEM_REFACTOR_STATE_DIR` にする）を足す。Skill の確かめの手順に、移動の後の import の並びと折り返しの崩れを、対象の整形の道具（例 `ruff check --select I --fix`）で、変更したファイルに限って直すことを足す。残りの参照の手順に、文字列のパスを `/`、`.`、`\\.`、`[.]`、タプル、`Path` の組み立ての形で探すことと、ファイルを走査するテストが1件以上を見つけることを確かめることを足す。README の既知の制限に、Rope の3つの問題（既定の `pull_imports_to_top` による import の移動、改行だけのファイルを空にする動き、`from <親> import <移すモジュール>` の文の作り直し）と sem-refactor の回避（前の2つ）、移動の後の整形、残りの参照の検出の範囲を書く。"
 		acceptance: [
 			"SKILL.md の Reading errors の表に `STATE_DIR_UNWRITABLE` の行があり `SEM_REFACTOR_STATE_DIR` に触れる",
 			"SKILL.md の手順に、整形の道具を変更したファイルに限ってかけることと、`[.]`・`\\.`・タプル・`Path` の形の点検と、走査するテストの件数の確かめがある",
-			"README の Known limitations の Python の節に `pull_imports_to_top` と改行だけのファイルの記述があり、General の節に残りの参照の検出の形の範囲がある",
-			"`tests/test_docs.py` に上を確かめるテストがあり、README の e2e のテストと機械固有のパスの検査が通る",
+			"README の Known limitations の Python の節に `pull_imports_to_top` と改行だけのファイルの記述と、`from <親> import <移すモジュール>` の形の文を Rope が作り直す（コメントが消え、文がまとまる）ことの記述があり、General の節に残りの参照の検出の形の範囲（`\\.`・`[.]` は見つけ、タプル・`Path` の組み立て・連結・選択肢は見つけない）がある",
+			"`tests/test_docs.py` に、上の3つの受け入れの各項目の語句（design D-03 のテストの一覧）を確かめるテストがあり、README の e2e のテストと機械固有のパスの検査が通る",
 		]
 	}
 }
@@ -97,5 +98,6 @@ decisions: [
 	"保証レベルは standard（理由は assurance.reason）。タスク担当、2026-12-07",
 	"設定は Project 全体でなく move-file の Rope の呼び出しの間だけ変える（全体だと move-symbol の既存のテストが落ちる。background）。タスク担当、2026-12-07",
 	"`relative.py` の期待の空行の追加は、元のファイルの空行を保つ正しい動きへの更新であり、テストを緩めることではない。タスク担当、2026-12-07",
+	"`from <親> import <移すモジュール>` の文の作り直し（コメントの消失と文の結合）は Rope の MoveModule の動きで、sem-refactor の設定では避けられないので、位置が保たれることだけを要件にし、README に記録する。spec-review round 1 の P1 の実測（2026-12-07）による。タスク担当",
 	"Rope の問題は README に記録し、上流への報告はしない（excludes）。利用者の指示『内部で使用しているライブラリに問題がある場合…文章で共有するように…記録に残すように』（2026-12-07）",
 ]

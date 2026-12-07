@@ -28,13 +28,14 @@ design: {
 			- `move_module` と `preserve_package_imports` は、変更の計算（`get_changes`、`relatives_to_absolutes`）と適用（`apply_changes`）をこの中で行う。`rename_module` は `_rename` の呼び出しをこの中で行う（`rename`（シンボルの改名）の経路は変えない）。`move_global` と `create_file`、`apply_changes` 単独の呼び出しは変えない。
 			- 適用（`project.do`）が設定を読まないとしても、計算と適用を同じ範囲に入れて、設定の範囲を呼び出しの単位にそろえる。
 			- テスト（`tests/test_python_move_file.py` に足す。既存の `move_request` と `put` と `run_python_backend` を使う）:
-			  (a) モジュールの移動: `env.py` に docstring、`import sys`、`from os import path`、空行、`sys.path.insert(0, path.dirname(__file__))`、`FLAG = 1`、空行、`from pkg.old.rec import X  # noqa`、`from pkg.keep import Y`、空行、`print(X, Y)` を置き、`pkg/old/rec.py` を `pkg/new/rec.py` へ移す（`pkg/new/__init__.py` は既存）。backend の応答の `env.py` の新しい内容が、元の内容の `pkg.old.rec` を `pkg.new.rec` に置き換えたものとバイトで一致する。
-			  (b) パッケージの移動: 同じ `env.py` で、`pkg/old`（`__init__.py` と `rec.py`）を `pkg/new/old` へ移し、(a) と同じく `pkg.old.rec` から `pkg.new.old.rec` への置き換えだけであることを確かめる。
-			  (c) 同じ親の中の改名: `pkg/old` を `pkg/renamed` へ移し（`rename_module` の経路）、置き換えだけであることを確かめる。
+			  (a) モジュールの移動: `env.py` に、`import sys`、`from os import path`、空行、`sys.path.insert(0, path.dirname(__file__))`、`FLAG = 1`、空行、`from pkg.old.rec import X  # noqa`、`from pkg.old.rec import (  # keep` ＋ `    Z,` ＋ `)`、`import pkg.old.rec  # noqa: E402`、`from pkg.keep import Y`、空行、`print(X, Y, Z, pkg.old.rec)` を置き、`pkg/old/rec.py`（`X`、`Z` を定義）を `pkg/new/rec.py` へ移す（`pkg/new/__init__.py` は既存）。backend の応答の `env.py` の新しい内容が、元の内容の `pkg.old.rec` をすべて `pkg.new.rec` に置き換えたものとバイトで一致する（タスク担当が D-01 の試作で、この形のコメントと折り返しが保たれることを実測した）。
+			  (b) パッケージの移動: 同じ `env.py` で、`pkg/old`（`__init__.py` と `rec.py`）を `pkg/new/old` へ移し、`pkg.old.rec` から `pkg.new.old.rec` への置き換えだけであることを確かめる。
+			  (c) 同じ親の中の改名: `pkg/old/rec.py` を `pkg/old/renamed.py` へ移し（`rename_module` の経路）、`pkg.old.rec` から `pkg.old.renamed` への置き換えだけであることを確かめる。
+			  (f) 親からの取り込み: `env2.py` に `import sys`、空行、`sys.path.insert(0, \".\")`、空行、`from pkg.old import rec  # noqa`、空行、`print(rec)` を置き、`pkg/old/rec.py` を `pkg/new/rec.py` へ移す。新しい内容で、`pkg.new` から `rec` を取り込む import の文が `sys.path.insert` の行より後にあり、import 以外の行（`import sys` を除く文と空行でない行）の順と内容が元と同じであることを確かめる（コメントの消失は Rope の制限で、確かめない）。
 			  (d) 改行だけの `__init__.py`: `pkg/old/__init__.py` と `pkg/old/inner/__init__.py` を `\\n` にしたパッケージを `pkg/new/old` へ移し、応答に、移した `__init__.py` の中身の変更が無い（edit が無いか、新しい内容が `\\n`）ことを確かめる。
 			  (e) 設定の復帰: `ProjectSession` を `open_project` で開き、`move_module`（成功）と、`MoveModule` が例外を投げる場合（例 存在しない親）の後に、`prefs.pull_imports_to_top` が開いた時の値（True）に戻っていることを確かめる。
 			- 期待の更新: `tests/fixtures/python/move_module/expected/src/pkg/relative.py` を、元の `relative.py` の空行を保った `import pkg.dest.new\\n\\nwidget = pkg.dest.new.Widget()\\n` にする（requirement の decisions）。ほかの期待とテストは変えない。もしほかに落ちるテストがあれば、止まってタスク担当に問う。
-			- 実装担当は、D-01 の context manager を外した状態（一時的な変異）で (a)〜(d) が落ちることを確かめて report に書く（変異はコミットしない）。
+			- 実装担当は、D-01 の context manager を外した状態（一時的な変異）で (a)・(b)・(d) のそれぞれが落ちることを確かめ、(c) と (f) の結果（落ちるか通るか）とともに report に書く（変異はコミットしない）。(a)・(b)・(d) のどれかが変異でも通るときは、止まってタスク担当に問う。
 			"""
 		satisfies: ["R-01", "R-02", "R-03", "F-01"]
 	}
@@ -54,9 +55,9 @@ design: {
 			- SKILL.md の「Reading errors」の表に `STATE_DIR_UNWRITABLE` の行を足す: 既定の状態ディレクトリに書けない（サンドボックスなど）。対象と Git の木の外の書けるディレクトリを `SEM_REFACTOR_STATE_DIR` にし、preview と apply に同じ値を渡す。
 			- SKILL.md の手順4（Verify）に、移動は import のパスを書き換えるが並べ替えや折り返しはしないので、対象が使う整形の道具を、変更したファイルに限ってかける（例 `ruff check --select I --fix <files>`）ことを足す。
 			- SKILL.md の手順5（leftovers）に、文字列のパスを `/`、`.`、`\\.`、`[.]`、タプル、`Path` の組み立ての形で探すこと、ファイルやモジュールを走査して見つけるテストは、走査先が在ることと見つけた件数が1以上であることを確かめること（古いパスのままだと何も見つけずに通る）を足す。rg の例を `'pkg\\.old|pkg\\[\\.\\]old|pkg\\\\\\.old|pkg/old|OldName'` の形に広げる（実装の時に rg で実際に当たることを確かめる）。
-			- README の「Known limitations」の Python の節に足す: (1) Rope 1.16 の既定（`pull_imports_to_top=True`）は、変更するファイルのトップレベルの import をすべて先頭の塊へ集め直し、`sys.path` の操作などの後の import の順を壊し、改行だけのファイルを空にする。sem-refactor は move-file の間だけこれを False にして避ける。move-symbol は新しい import の置き場所にこの既定を使うので、move-symbol で変更されるファイルでは、import が先頭の塊へ動くことがある（diff を確かめる）。(2) 移動は import のパスを書き換えるだけで、並べ替えと折り返しはしないので、対象の整形の道具をかける。General の節の残りの参照の項に、ドットの名前は `.`・`\\.`・`[.]` の形を照合し、タプル、`Path` の組み立て、文字列の連結、正規表現の選択肢に分かれた名前は見つけられないことを足す。
+			- README の「Known limitations」の Python の節に足す: (0) Rope は、親のパッケージから移すモジュールを取り込む形（`from pkg.old import rec`）を別のパッケージへ移すとき、文を作り直す。行末のコメントが消え、同じ親からの複数の文が1つにまとまる（文の位置は保たれる）。diff を確かめ、要ればコメントを手で戻す。(1) Rope 1.16 の既定（`pull_imports_to_top=True`）は、変更するファイルのトップレベルの import をすべて先頭の塊へ集め直し、`sys.path` の操作などの後の import の順を壊し、改行だけのファイルを空にする。sem-refactor は move-file の間だけこれを False にして避ける。move-symbol は新しい import の置き場所にこの既定を使うので、move-symbol で変更されるファイルでは、import が先頭の塊へ動くことがある（diff を確かめる）。(2) 移動は import のパスを書き換えるだけで、並べ替えと折り返しはしないので、対象の整形の道具をかける。General の節の残りの参照の項に、ドットの名前は `.`・`\\.`・`[.]` の形を照合し、タプル、`Path` の組み立て、文字列の連結、正規表現の選択肢に分かれた名前は見つけられないことを足す。
 			- README の e2e の印の付いた囲みには触れない。
-			- テスト（`tests/test_docs.py`）: SKILL.md の Reading errors の節に `STATE_DIR_UNWRITABLE` と `SEM_REFACTOR_STATE_DIR`、手順の節に `[.]`、`Path`、`--select I` があること、README の Known limitations の節に `pull_imports_to_top` があることを確かめる。
+			- テスト（`tests/test_docs.py`）: SKILL.md の Reading errors の節に `STATE_DIR_UNWRITABLE` と `SEM_REFACTOR_STATE_DIR`、手順の節に `[.]`、`Path`、`--select I` があること、README の Known limitations の Python の節に `pull_imports_to_top`、改行だけのファイル（例 `blank line` か `newline`）、`from pkg.old import rec` の形の作り直し、General の節に `[.]` と `Path` があることを、節ごとに切り出して確かめる。SKILL.md の手順の節に `\\.` と `tuple`（タプル）と、走査するテストの件数（例 `at least one`）があることも確かめる。
 			"""
 		satisfies: ["R-05"]
 	}

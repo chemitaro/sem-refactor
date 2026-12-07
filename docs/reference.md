@@ -203,7 +203,7 @@ Review each warning before applying a preview. Warnings do not prevent applicati
 
 | Code | Meaning |
 | --- | --- |
-| `LEFTOVER_REFERENCE` | The post-preview text scan found an old name or path. Check the reported location. |
+| `LEFTOVER_REFERENCE` | The post-preview text scan found an old name or path. For dotted names, each dot also matches `[.]` or a dot preceded by one or more backslashes, such as `\.`. Check the reported location. |
 | `LEFTOVER_SCAN_UNAVAILABLE` | The leftover text scan could not run. Search the target manually. |
 | `IMPORT_REMOVED` | Rope removed an import while moving a Python symbol. Review the diff. |
 | `UNSURE_REFERENCE` | Rope left a Python reference it could not resolve with certainty. |

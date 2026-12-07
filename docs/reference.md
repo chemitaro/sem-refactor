@@ -197,6 +197,27 @@ A successful command exits with code 0.
 | `APPLY_FAILED_PARTIAL` | 6 | Some changes could not be rolled back. Inspect `error.details` and Git status before proceeding. |
 | `BACKUP_CORRUPT` | 6 | A backup needed for rollback could not be read or verified. Rollback stopped before making any further changes. Inspect `error.details.backup_dir`, `error.details.unrestored`, and Git status. |
 
+## Error hints by reason
+
+For a `move-file` error whose `error.details.reason` is listed below, `error.hint` gives the next step for that reason; for other reasons and other commands it is the general hint for the code. The code, exit status, and details do not change. `move-file` never creates `__init__.py` to make one of these moves possible.
+
+| Reason | Meaning |
+| --- | --- |
+| `namespace_package` | The source directory has no `__init__.py`. Add one if it should be a regular package. |
+| `destination_not_in_package` | A directory on the destination path has no `__init__.py`, or the destination is the top level of a source folder. |
+| `source_not_in_package` | A directory above the source has no `__init__.py`. |
+| `source_folder_is_package` | The source folder itself contains `__init__.py`. Pass the directory above with `--source-root`. |
+| `destination_inside_source` | A package cannot move into itself. Move it in two steps through a free sibling path. |
+| `intermediate_exists` | Both one-step intermediate paths exist. Move in two steps through a free path. |
+| `outside_source_folders` | The path is outside the Python source folders. Pass `--source-root`. |
+| `source_folder` | A source folder cannot move. Move the packages or modules inside it. |
+| `init_module` | Move the package directory instead of `__init__.py`. |
+| `not_a_module` | The source is not a `.py` module or a package directory with `__init__.py`. |
+| `not_a_module_path` | The destination is not a valid module or package path. |
+| `not_in_listing` | The source is excluded from the files sem-refactor reads. |
+| `import_not_rewritten` | The engine left an import pointing at the old module. |
+| `relative_import_not_rewritten` | The engine left a relative import that would resolve differently. |
+
 ## Warnings
 
 Review each warning before applying a preview. Warnings do not prevent application.

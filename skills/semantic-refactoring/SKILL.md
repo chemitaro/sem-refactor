@@ -67,8 +67,10 @@ Exit codes: `2` bad arguments, `3` refused safely (nothing written), `4` engine 
 | `INVALID_ARGUMENT`, `PLAN_NOT_FOUND` | Fix the command or the plan id. |
 | `LANGUAGE_AMBIGUOUS` | Pass `--language`. |
 | `SYMBOL_NOT_FOUND`, `SYMBOL_AMBIGUOUS` | Check the symbol name and file; use a more specific file or name. |
-| `DESTINATION_EXISTS`, `NAME_CONFLICT`, `PLAN_CONFLICT` | Choose another destination or name. |
-| `UNSUPPORTED_SYNTAX`, `UNSUPPORTED_TARGET` | The engine cannot do this; refactor by hand and verify. |
+| `DESTINATION_EXISTS` | Read `error.hint` and `details.reason`. Choose another destination, or for `intermediate_exists` move in two steps through a free path as the hint says. |
+| `NAME_CONFLICT`, `PLAN_CONFLICT` | Choose another destination or name. |
+| `UNSUPPORTED_TARGET`, `INVALID_REQUEST` | Read `error.hint` and `details.reason`; for `move-file` the hint names the next step for that reason. Follow it and preview again. Refactor by hand only when the hint says so. |
+| `UNSUPPORTED_SYNTAX` | The engine cannot parse this file; refactor by hand and verify. |
 | `PLAN_STALE` | Files changed after the preview. Preview again; never edit the plan. |
 | `PLAN_ALREADY_APPLIED` | The plan was already applied; check `git diff`. |
 | `PATH_OUTSIDE_ROOT`, `PATH_IS_SYMLINK` | Use paths inside `--root` that are not symbolic links. |
@@ -81,6 +83,16 @@ Exit codes: `2` bad arguments, `3` refused safely (nothing written), `4` engine 
 | `APPLY_FAILED_ROLLED_BACK` | Nothing was changed; read `details`, fix the cause, and preview again. |
 | `APPLY_FAILED_PARTIAL` | Stop. Show `details` to the user and inspect `git status` before anything else. |
 | `BACKUP_CORRUPT` | Stop. A backup could not be read or verified, so rollback stopped partway. Show `details.backup_dir` and `details.unrestored` to the user and inspect `git status`. Do not retry the apply or the preview yourself. |
+
+### Package layout refusals
+
+`move-file` stops without writing anything when the package layout does not fit. sem-refactor does not create `__init__.py` for you, because adding one changes how Python and other tools see the directory. Decide, then preview again:
+
+- `namespace_package`: the source directory has no `__init__.py`. A namespace package can be on purpose (for example for pytest import settings or packaging), so check the project before you add one, and ask the user when unsure. If it should be a regular package, add an empty `__init__.py` and preview again.
+- `destination_not_in_package`, `source_not_in_package`: a directory at `details.path` has no `__init__.py`. Add an empty one if that directory should be a regular package. If `details.path` is a source folder, do not add one there; choose a destination inside a package.
+- `destination_inside_source`: a package cannot move into itself. Move it in two steps: first to a free sibling path (`pkg/a` to `pkg/b`), then to the final destination (`pkg/b` to `pkg/a/b`), previewing and applying each step.
+
+If you add an `__init__.py` only to make the move possible, decide after the move whether to keep it, and check `git diff` if you remove it.
 
 Warnings do not block a plan. `LEFTOVER_REFERENCE` marks text that still mentions the old path or name; `LEFTOVER_SCAN_UNAVAILABLE` means the leftover search could not run, so rely on step 5.
 

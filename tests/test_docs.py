@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from readme_blocks import BLOCK_NAMES, INSTALL_URL, extract_blocks
 
+from sem_refactor.backend import REASON_HINTS
 from sem_refactor.errors import ERROR_EXIT_CODES
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -260,3 +261,51 @@ def test_readme_records_rope_import_behavior_and_leftover_scope() -> None:
     general = _subsection(readme, "### General")
     for word in ("[.]", "\\.", "Path(", "tuples"):
         assert word in general, word
+
+
+LAYOUT_REASONS = (
+    "namespace_package",
+    "destination_not_in_package",
+    "source_not_in_package",
+    "destination_inside_source",
+)
+
+
+def test_reference_lists_move_file_reason_hints() -> None:
+    reference = (ROOT / "docs/reference.md").read_text(encoding="utf-8")
+    table = _section(reference, "## Error hints by reason")
+    reasons = {
+        line.split("|")[1].strip(" `") for line in table.splitlines() if line.startswith("| `")
+    }
+    assert reasons == set(REASON_HINTS["move-file"])
+    assert "move-file" in table
+
+
+def test_skill_reads_hints_and_explains_package_layout_refusals() -> None:
+    skill = (ROOT / "skills/semantic-refactoring/SKILL.md").read_text(encoding="utf-8")
+    errors = _section(skill, "## Reading errors")
+    for word in ("error.hint", "details.reason", *LAYOUT_REASONS):
+        assert word in errors, word
+    rows = {
+        code: line
+        for line in errors.splitlines()
+        if line.startswith("|")
+        for code in ("UNSUPPORTED_TARGET", "DESTINATION_EXISTS")
+        if f"`{code}`" in line
+    }
+    assert set(rows) == {"UNSUPPORTED_TARGET", "DESTINATION_EXISTS"}
+    for line in rows.values():
+        assert "error.hint" in line
+    layout = errors.partition("\n### Package layout refusals\n")[2]
+    assert layout, "Package layout refusals"
+    for word in ("does not create", "on purpose", "two steps"):
+        assert word in layout, word
+
+
+def test_readme_points_to_reason_hints() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    troubleshooting = _section(readme, "## Troubleshooting")
+    row = next(
+        line for line in troubleshooting.splitlines() if line.startswith("| `UNSUPPORTED_TARGET`")
+    )
+    assert "error.hint" in row and "details.reason" in row

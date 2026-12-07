@@ -8,8 +8,8 @@ goal: "パッケージの構成で止まるときの理由ごとのヒントと�
 // 開始のコミットは main の fedbc86 から作る作業ブランチ chemitaro/iss-00043 の HEAD。Node.js 20 以上を PATH の先頭に置き、pnpm の install は CI=1 を付けて実行する（機械のパスはコミットしない）。
 // 既存のテストを消したり緩めたりしない（F-01）。既存のテストの書き換えが要ると判断したら、止まってタスク担当に問う。
 steps: {
-	"S-01": {title: "理由ごとのヒントとメッセージ（D-01、D-02）: backend.py の REASON_HINTS と _decode_response、movefile.py のメッセージ（movesymbol.py は変えない）、tests/test_backend.py と tests/test_python_move_file.py のテスト。確かめ: T-01、T-02、T-03。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "R-02", "R-03", "F-01"], status: "todo", session: "impl"}
-	"S-02": {title: "文書（D-03）: SKILL.md の Reading errors と Package layout refusals、README の Troubleshooting と Known limitations、docs/reference.md の Error hints by reason、tests/test_docs.py。確かめ: T-04。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-04"], status: "todo", after: ["S-01"], session: "spec"}
+	"S-01": {title: "理由ごとのヒントとメッセージ（D-01、D-02）: backend.py の REASON_HINTS と _decode_response、movefile.py のメッセージ（movesymbol.py は変えない）、tests/test_backend.py と tests/test_python_move_file.py のテスト。確かめ: T-01、T-02、T-03。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "R-02", "R-03", "F-01"], status: "done", session: "impl"}
+	"S-02": {title: "文書（D-03）: SKILL.md の Reading errors と Package layout refusals、README の Troubleshooting と Known limitations、docs/reference.md の Error hints by reason、tests/test_docs.py。確かめ: T-04。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-04"], status: "done", after: ["S-01"], session: "spec"}
 }
 
 tests: {

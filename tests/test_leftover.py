@@ -27,6 +27,18 @@ def hashes(root: Path, *paths: str) -> dict[str, str]:
         ("pkg.mod2\npkg.mod.sub\n", ["pkg.mod"], [(2, "pkg.mod")]),
         ("path/older\nprefix/pkg/module\n", ["/old", "pkg/mod"], [(1, "/old"), (2, "pkg/mod")]),
         ("prefix-x\nprefix-x2\n", ["-x"], [(1, "-x")]),
+        pytest.param(
+            "pkg[.]old\npkg\\.old\npkg\\\\.old\npkg[.]old[.]sub\n",
+            ["pkg.old"],
+            [(1, "pkg.old"), (2, "pkg.old"), (3, "pkg.old"), (4, "pkg.old")],
+            id="escaped-dots",
+        ),
+        pytest.param(
+            "pkg[.]older\nmypkg[.]old\npkg_old\n",
+            ["pkg.old"],
+            [],
+            id="escaped-dot-boundaries",
+        ),
     ],
 )
 def test_preview_leftover_pattern_boundaries(

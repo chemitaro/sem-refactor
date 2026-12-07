@@ -20,7 +20,8 @@ def _matcher(pattern: str) -> Callable[[str], bool]:
     character = _IDENTIFIER_CHAR.pattern
     start = rf"(?<!{character})" if _IDENTIFIER_CHAR.fullmatch(pattern[0]) else ""
     end = rf"(?!{character})" if _IDENTIFIER_CHAR.fullmatch(pattern[-1]) else ""
-    expression = re.compile(start + re.escape(pattern) + end)
+    dotted_pattern = r"(?:\.|\\+\.|\[\.\])".join(re.escape(part) for part in pattern.split("."))
+    expression = re.compile(start + dotted_pattern + end)
     return lambda line: expression.search(line) is not None
 
 

@@ -46,13 +46,15 @@ Check the common diagnostics and the diagnostics for the language you are refact
    - Python: `ruff check`, `pyright` (or its configured type checker), `pytest`.
    - TypeScript: `tsc --noEmit` (for every tsconfig), `eslint`, `vitest` (or its configured test runner).
 
+   A move rewrites import paths in place but does not sort or rewrap imports. If the linter then reports import order or line length, run the target's own formatter on the changed files only, for example `ruff check --select I --fix <changed files>`.
+
 5. **Search for leftovers.** Search for the old module path, file path, and symbol name, and fix what remains:
 
    ```sh
-   rg -n 'pkg\.old|pkg/old|OldName' <repo>
+   rg -n 'pkg\.old|pkg\[\.\]old|pkg\\+\.old|pkg/old|OldName' <repo>
    ```
 
-   Treat each `LEFTOVER_REFERENCE` warning from the preview as a place to check here.
+   Treat each `LEFTOVER_REFERENCE` warning from the preview as a place to check here. Old paths in strings can take several shapes: `pkg/old`, `pkg.old`, regular expressions such as `pkg\.old` or `pkg[.]old`, tuples such as `("pkg", "old")`, and `Path("pkg") / "old"` or `Path(` calls that join parts. Search for the last segment alone (for example `old`) when a path may be split. A test that scans files or modules (discovery, registries, architecture rules) passes silently when its path is stale, so check that its target exists and that it finds at least one item.
 
 sem-refactor never stages or commits. Review `git status` and `git diff` yourself afterwards.
 
@@ -71,6 +73,7 @@ Exit codes: `2` bad arguments, `3` refused safely (nothing written), `4` engine 
 | `PLAN_ALREADY_APPLIED` | The plan was already applied; check `git diff`. |
 | `PATH_OUTSIDE_ROOT`, `PATH_IS_SYMLINK` | Use paths inside `--root` that are not symbolic links. |
 | `STATE_DIR_INSIDE_TARGET` | Set the SEM_REFACTOR_STATE_DIR environment variable to a directory outside the target. |
+| `STATE_DIR_UNWRITABLE` | The state directory cannot be written, for example inside a sandbox. Set the SEM_REFACTOR_STATE_DIR environment variable to a writable directory outside the target and its Git worktree, and use the same value for the preview and the apply. |
 | `APPLY_LOCKED` | Another apply is running on this root; wait and retry. |
 | `BACKEND_START_FAILED`, `UNSUPPORTED_ENGINE` | Run `doctor` and follow its hints. |
 | `BACKEND_TIMEOUT` | Retry with a larger `--timeout`. |

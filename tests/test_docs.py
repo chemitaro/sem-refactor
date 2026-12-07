@@ -225,3 +225,38 @@ def test_reference_documents_envelope_and_preview_keys() -> None:
         section = reference.split(f"\n## {heading}\n", 1)[1].split("\n## ", 1)[0]
         for key in keys:
             assert f"`{key}`" in section
+
+
+def _subsection(text: str, heading: str) -> str:
+    _, found, tail = text.partition(f"\n{heading}\n")
+    assert found, heading
+    return tail.partition("\n## ")[0].partition("\n### ")[0]
+
+
+def test_skill_explains_sandbox_state_dir_formatting_and_string_paths() -> None:
+    skill = (ROOT / "skills/semantic-refactoring/SKILL.md").read_text(encoding="utf-8")
+    errors = _section(skill, "## Reading errors")
+    rows = [
+        line
+        for line in errors.splitlines()
+        if line.startswith("|") and "`STATE_DIR_UNWRITABLE`" in line
+    ]
+    assert len(rows) == 1
+    assert "SEM_REFACTOR_STATE_DIR" in rows[0]
+
+    workflow = _section(skill, "## Workflow")
+    for word in ("--select I", "[.]", "\\.", "tuple", "Path(", "at least one"):
+        assert word in workflow, word
+
+
+def test_readme_records_rope_import_behavior_and_leftover_scope() -> None:
+    readme = "\n" + _section(
+        (ROOT / "README.md").read_text(encoding="utf-8"), "## Supported scope and known limitations"
+    )
+    python = _subsection(readme, "### Python")
+    for word in ("pull_imports_to_top", "only a newline", "from pkg.old import rec", "--select I"):
+        assert word in python, word
+
+    general = _subsection(readme, "### General")
+    for word in ("[.]", "\\.", "Path(", "tuples"):
+        assert word in general, word

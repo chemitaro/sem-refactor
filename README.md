@@ -252,6 +252,12 @@ See the [CLI reference](docs/reference.md) for options and output fields.
   directory in the short interval after the final check.
 - The leftover scan matches text. A new name starting with the old name can
   produce a `LEFTOVER_REFERENCE` warning even when the rewrite is correct.
+- For a dotted name such as `pkg.old`, the leftover scan also matches the
+  regular-expression forms `pkg\.old` and `pkg[.]old`. It cannot find a path
+  split into tuples (`("pkg", "old")`), built with `Path("pkg") / "old"` or
+  other `Path(` calls, joined from several strings, or spread across
+  alternatives in a regular expression. Search for those by hand, and make
+  tests that scan for files or modules assert that they find at least one.
 - With `install-skill --force`, keep the state directory and Skill destination
   disjoint. Case aliases on a case-insensitive filesystem can evade the overlap
   check.
@@ -270,6 +276,21 @@ See the [CLI reference](docs/reference.md) for options and output fields.
 - A file move is refused with `UNSUPPORTED_TARGET` if the engine detects old
   imports or relative imports that would resolve differently after moving.
   Imports inside functions are among the positions Rope can leave untouched.
+- File moves rewrite each import where it stands. By default Rope 1.16
+  (`pull_imports_to_top=True`) lifts every top-level import of a changed file
+  into one block at the top, which breaks imports placed after `sys.path`
+  changes or other setup code, and empties a file containing only a newline.
+  sem-refactor turns this setting off for file moves. Symbol moves keep Rope's
+  default because they rely on it to place new imports, so imports in files
+  changed by `move-symbol` can still move to the top block; check the diff.
+- When a module moves to another package, Rope rebuilds an import that takes
+  the module from its parent package, such as `from pkg.old import rec`. The
+  statement stays in place, but its trailing comment (such as `# noqa`) is
+  lost and several such statements from the same parent are merged into one.
+  Restore the comment by hand if you need it.
+- Moves rewrite import paths but do not sort or rewrap imports. Run the
+  target's formatter on the changed files afterwards, for example
+  `ruff check --select I --fix <changed files>`.
 - Rename skips method overrides in subclasses and refuses property renames with
   `UNSUPPORTED_TARGET`. References inferred only from annotations stay unchanged
   and may generate `UNSURE_REFERENCE`. A Python source file containing NUL bytes

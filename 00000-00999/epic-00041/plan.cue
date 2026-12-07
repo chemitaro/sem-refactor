@@ -1,33 +1,20 @@
 package spec
 
-// 計画（Epic）。型 specdock/v1。
-// Epic の計画は、子の Scope への切り分けを持つ。実装の手順とテストは子の Scope が持つので、
-// steps と tests は書かない。
+// 計画（Epic）。
 
-// 目標（任意）。
-// goal: "..."
+goal: "実使用で見つかった問題を2つの Issue で直し、それぞれ最終品質ゲートと PR の CI に合格してマージする。"
 
-// 子の Scope への切り分け。子の ID（iss-00001 など）をキーにする。covers（子に任せる要件・失敗の条件の番号）が必須。
-// すべての要件を、いずれかの子に任せる。standard 以上では、それが「確かめるテストがある」にも当たり、
-// strict 以上では、すべての失敗の条件を任せ、どの子にも、任せる番号を書く。
-// 子の題名は GitHub に、子の保証レベルは子の requirement.cue にあるので、ここには書かない。
 slices: {
-	// "iss-00001": {
-	// 	covers: ["R-01", "F-01"]
-	// 	text:   "この Issue に任せること"
-	// 	after: ["iss-00002"]
-	// 	session: "coord"
-	// }
+	"iss-00042": {
+		covers: ["R-01", "R-02", "R-03", "R-04", "F-01"]
+		text:   "Rope の設定、残りの参照の検出、文書"
+	}
+	"iss-00043": {
+		covers: ["R-05", "R-06", "F-01"]
+		text:   "自分の下への移動と namespace パッケージの移動"
+		after: ["iss-00042"]
+	}
 }
 
-// 検証のしかた、戻し方、終わりの条件（任意）。critical では、切り分けがあれば rollback が要る。
-// verification: "..."
-// rollback:     "..."
-// exit:         "..."
-
-// 実行の割り当て（任意）。切り分けの session は、ここのセッションの名前を指す。
-// レビューの after は、どの切り分けの後かを指す。モデルと推論の名前は、どんな文字列でもよい。
-// execution: {
-// 	sessions: coord: {task: "統括", model: "...", effort: "...", rationale: "..."}
-// 	reviews: gate: {role: "最終の確かめ", after: "iss-00001", model: "...", effort: "..."}
-// }
+verification: "子の Issue ごとに最終品質ゲートと PR の CI。2つのマージの後に、この開発環境へ導入して手で確かめる（利用者の指示 2026-12-04）。"
+exit:         "2つの Issue がマージされ、手の確かめを report.md に記録した。"

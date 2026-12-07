@@ -14,6 +14,11 @@ ID: "iss-00042"
 
 - 2026-12-07：利用者が共有した実使用の記録（Python の move-file 560 ファイル）の分析から、epic-00041 と本 Issue、iss-00043 を作った。タスク担当（Claude Opus 5.5 / high、利用者との会話のセッション）が仕様を書いた。
 
+- 2026-12-07：worktree `iss-00042`（branch `chemitaro/iss-00042`、開始のコミット main 98587ea）。実装担当 impl（Codex gpt-6.2-sol / medium、dispatch ctx_d801df3eb968、起動の値は計画と一致）が S-01（1af857f）・S-02（736b964）を実装した。開始のコミットの baseline は test_commands 9件すべて exit 0（pytest 1084 passed）。タスク担当が差分と記録を確かめた。
+- D-01 の変異（context manager を無処理にする）：(a) モジュールの移動、(b) パッケージの移動、(d) 改行だけの `__init__.py`、(f) 親からの import が落ち、(c) 同じ親の中の改名は通った（Rope の Rename は import を集め直さない）。復帰だけを外す変異では (e) の成功・例外の両方が落ちた。記録は worktree の `.workbench/implement/iss-00042/report.md`。
+- 2026-12-07：S-03（文書）をタスク担当が書いた（95ebfb8）。Skill の既存のテスト `test_skill_documents_the_verified_workflow` は誤りのコード以外の大文字の語をバッククォートで囲むことを許さないので、環境変数は既存の行と同じくバッククォートなしで書いた。pnpm の install は TTY の無い環境で node_modules の作り直しを中断する（ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY）ので、test_commands の2つ目は `CI=1` を付けて流した（環境の差で、コードの問題ではない）。
+- 2026-12-07：PR https://github.com/chemitaro/sem-refactor/pull/44（head 95ebfb8、`Refs #42`）。
+
 ## レビュー記録
 
 - **仕様レビュー 合格（2026-12-07、round 2）**。合格した文書の sha256：
@@ -25,4 +30,10 @@ ID: "iss-00042"
 
 ## Verification
 
+- **最終品質ゲート 合格（2026-12-07、campaign iss-00042、attempt 1）**：合格のコミット 95ebfb8、基準 98587ea。review の lane（quality-gate-reviewer Opus 5.5 / medium）pass・指摘 0・coverage complete。second_opinion は none（standard）。試験の lane 9/9 exit 0（pytest 1095 passed / 3 skipped、TS 173 passed、README e2e 1 passed）。closure：worktree の `.workbench/final-quality-gate/iss-00042/closure.md`。
+
 ## Residual Risks / Follow-ups
+
+- Rope の既知の問題（README の Known limitations に記録）：(1) 既定の `pull_imports_to_top=True` は import を先頭の塊へ集め直し、改行だけのファイルを空にする。move-file では回避したが、move-symbol は新しい import の置き場所にこの既定を使うので、move-symbol で変わるファイルの import は先頭へ動きうる。(2) `from <親> import <移すモジュール>` の形を別のパッケージへ移すと、Rope の MoveModule が文を作り直し、行末のコメントが消え、同じ親からの文が1つにまとまる（位置は保たれる）。上流への報告はしていない（公開の外部への送信は利用者に確かめる）。
+- 残りの参照の検出は行の文字列の照合なので、タプル・`Path` の組み立て・文字列の連結・正規表現の選択肢に分かれた古いパスは見つけない（README と Skill に記録）。
+- 自分の下への移動と namespace パッケージの移動は iss-00043。

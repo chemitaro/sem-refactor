@@ -8,15 +8,15 @@ goal: "パッケージの構成で止まるときの理由ごとのヒントと�
 // 開始のコミットは main の fedbc86 から作る作業ブランチ chemitaro/iss-00043 の HEAD。Node.js 20 以上を PATH の先頭に置き、pnpm の install は CI=1 を付けて実行する（機械のパスはコミットしない）。
 // 既存のテストを消したり緩めたりしない（F-01）。既存のテストの書き換えが要ると判断したら、止まってタスク担当に問う。
 steps: {
-	"S-01": {title: "理由ごとのヒントとメッセージ（D-01、D-02）: backend.py の REASON_HINTS と _decode_response、movefile.py（と movesymbol.py の同じ理由）のメッセージ、tests/test_backend.py と tests/test_python_move_file.py のテスト。確かめ: T-01、T-02、T-03。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "R-02", "R-03", "F-01"], status: "todo", session: "impl"}
+	"S-01": {title: "理由ごとのヒントとメッセージ（D-01、D-02）: backend.py の REASON_HINTS と _decode_response、movefile.py のメッセージ（movesymbol.py は変えない）、tests/test_backend.py と tests/test_python_move_file.py のテスト。確かめ: T-01、T-02、T-03。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-01", "R-02", "R-03", "F-01"], status: "todo", session: "impl"}
 	"S-02": {title: "文書（D-03）: SKILL.md の Reading errors と Package layout refusals、README の Troubleshooting と Known limitations、docs/reference.md の Error hints by reason、tests/test_docs.py。確かめ: T-04。完了: test_commands が通る。区切りのレビューなし", realizes: ["R-04"], status: "todo", after: ["S-01"], session: "spec"}
 }
 
 tests: {
-	"T-01": {title: "理由ごとのヒント（tests/test_backend.py）: 表の各理由で hint が表の文、code・message・details は応答のまま。表に無い理由、reason の無い誤り、文字列でない reason では HINTS[code]", verifies: ["R-01", "F-01"]}
+	"T-01": {title: "理由ごとのヒント（tests/test_backend.py）: 表の各理由で hint が表の文、code・message・details は応答のまま。表に無い理由、reason の無い誤り、文字列でない reason、move-symbol と rename-symbol の操作の誤りでは HINTS[code]", verifies: ["R-01", "F-01"]}
 	"T-02": {title: "3つの場合（tests/test_python_move_file.py）: namespace パッケージ、__init__.py の無い既存のフォルダー、自分の配下への移動が、今と同じ code と reason と path で止まり、メッセージが足りないものを名指し、hint が表の文で、対象と plans/ が変わらない", verifies: ["R-02", "F-01"]}
 	"T-03": {title: "2段の移動（tests/test_python_move_file.py）: pkg/a → pkg/b → pkg/a/b の2回の preview と apply で pkg/a/__init__.py が空、pkg/a/b/x.py があり、参照が pkg.a.b.x", verifies: ["R-03"]}
-	"T-04": {title: "文書（tests/test_docs.py）: reference の表の理由が REASON_HINTS のキーと一致、SKILL.md の Reading errors の節に4つの理由と error.hint と details.reason、UNSUPPORTED_TARGET の行に error.hint。README の e2e、機械固有のパス、test_skill_documents_the_verified_workflow が通る", verifies: ["R-04"]}
+	"T-04": {title: "文書（tests/test_docs.py）: reference の表の理由が REASON_HINTS のキーと一致、SKILL.md の Reading errors の節に4つの理由と error.hint と details.reason、UNSUPPORTED_TARGET と DESTINATION_EXISTS の行に error.hint。README の e2e、機械固有のパス、test_skill_documents_the_verified_workflow が通る", verifies: ["R-04"]}
 }
 
 verification: """

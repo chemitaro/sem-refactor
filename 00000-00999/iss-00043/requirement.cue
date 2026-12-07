@@ -36,10 +36,10 @@ excludes: [
 requirements: {
 	"R-01": {
 		title: "理由ごとのヒント"
-		text:  "バックエンドが返す誤りの `details.reason` が design D-01 の表にあるとき、CLI の `error.hint` はその理由のヒントになる。表に無い理由と、`reason` の無い誤りは、今と同じコードごとのヒントになる。ヒントは、何が足りないかと、次に取る操作（`__init__.py` を足すかを確かめてから preview し直す、2段で移す、`--source-root` を渡す、など）を述べ、sem-refactor が `__init__.py` を自動で作らないことを、namespace パッケージと `__init__.py` の無いフォルダーの理由で述べる。"
+		text:  "move-file の操作でバックエンドが返す誤りの `details.reason` が design D-01 の move-file の表にあるとき、CLI の `error.hint` はその理由のヒントになる。表に無い理由、`reason` の無い誤り、ほかの操作（move-symbol、rename-symbol）の誤りは、今と同じコードごとのヒントになる。ヒントは、何が足りないかと、次に取る操作（`__init__.py` を足すかを確かめてから preview し直す、2段で移す、`--source-root` を渡す、など）を述べ、sem-refactor が `__init__.py` を自動で作らないことを、namespace パッケージと `__init__.py` の無いフォルダーの理由で述べる。"
 		acceptance: [
 			"D-01 の表のすべての理由で、偽のバックエンドの誤りの応答から作った CLI の誤りの `hint` が表の文と一致し、`code`、終了コード、`details` は応答のまま",
-			"表に無い理由と `reason` の無い誤りでは、`hint` が今のコードごとのヒントと一致する",
+			"表に無い理由、`reason` の無い誤り、move-symbol と rename-symbol の操作の誤り（表にある理由の名前でも）では、`hint` が今のコードごとのヒントと一致する",
 		]
 	}
 	"R-02": {
@@ -54,7 +54,7 @@ requirements: {
 	}
 	"R-03": {
 		title: "ヒントの2段の移動が、実際に成り立つ"
-		text:  "`destination_inside_source` のヒントの手順（`pkg/a` → `pkg/b`、次に `pkg/b` → `pkg/a/b`）を sem-refactor の2回の move-file で行うと、2回目で `pkg/a/__init__.py` が作られ、参照が `pkg.a.b` に書き換わる。"
+		text:  "`destination_inside_source` のヒントの手順（`pkg/a` → `pkg/b`、次に `pkg/b` → `pkg/a/b`）を sem-refactor の2回の move-file で行うと、1回目の後に `pkg/a` が残っていなければ、2回目で `pkg/a/__init__.py` が作られ、参照が `pkg.a.b` に書き換わる。`pkg/a` が残る場合（読まれないファイルが残るとき）は、ヒントが `__init__.py` を足すか残りを消すことを述べる。"
 		acceptance: [
 			"`pkg/a`（`__init__.py` と `x.py`）と `from pkg.a.x import W` を持つ対象で、2回の preview と apply の後、`pkg/a/__init__.py` が空のファイルとしてあり、`pkg/a/b/x.py` があり、参照が `from pkg.a.b.x import W` になる",
 		]
@@ -63,7 +63,7 @@ requirements: {
 		title: "Skill と文書が理由ごとの対処を示す"
 		text:  "Skill の「Reading errors」は、`UNSUPPORTED_TARGET` と `INVALID_REQUEST` で `error.hint` と `details.reason` を読むことを案内し、パッケージの構成の理由（`namespace_package`、`destination_not_in_package`、`source_not_in_package`、`destination_inside_source`）の対処を書く。namespace パッケージは意図的な場合がある（pytest の import の設定、配布の都合）ので `__init__.py` を足す前に確かめること、移すためだけに足した `__init__.py` は移した後に消すかを決めることを書く。README の Troubleshooting と `docs/reference.md` は理由ごとのヒントがあることと理由の一覧を書く。"
 		acceptance: [
-			"SKILL.md の Reading errors の節に4つの理由と `error.hint` と `details.reason` があり、`UNSUPPORTED_TARGET` の行が「refactor by hand」だけを案内しない",
+			"SKILL.md の Reading errors の節に4つの理由と `error.hint` と `details.reason` があり、`UNSUPPORTED_TARGET` と `DESTINATION_EXISTS` の行が hint を読むことを案内し、`UNSUPPORTED_TARGET` の行が「refactor by hand」だけを案内しない",
 			"`docs/reference.md` に D-01 の表の理由の一覧があり、`tests/test_docs.py` がそれと D-01 の表（実装の表）の一致を確かめる",
 		]
 	}
@@ -85,6 +85,6 @@ constraints: [
 decisions: [
 	"`__init__.py` を自動で作らず、エラーの案内で扱う。利用者の言葉（2026-12-07）『ファイルの自動生成ではなくて、適切なエラーメッセージを提供し、迷わずに作業できることが重要』『このリファクタリングのツールの仕様に合わせてエラーを発生させる。この適切なエラーメッセージ、エージェントが迷わないような案内を出すようにしてください』",
 	"自分の配下への移動も同じ考え方で、2段の移動を案内する（利用者、2026-12-07『うん。OKです。』）",
-	"ヒントの仕組みは統合核に置き、表は理由の名前をキーにする（バックエンドの応答の形を変えないため）。タスク担当、2026-12-07",
+	"ヒントの仕組みは統合核に置き、表は操作と理由の名前をキーにし、今は move-file だけに適用する（spec-review round 1 の P1。同じ理由の名前を他の操作も返すため）（バックエンドの応答の形を変えないため）。タスク担当、2026-12-07",
 	"保証レベルは standard（理由は assurance.reason）。タスク担当、2026-12-07",
 ]

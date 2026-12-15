@@ -1,6 +1,6 @@
 package spec
 steps: {
- "S-01": {title: "安全に注釈付き参照元を移動する", realizes: ["R-01","R-02","F-01"], status: "todo", session: "impl", text: "T-01〜03 を順に Red→Green。uv run pytest tests/test_python_move_file.py で全条件を満たし、全検査合格で完了。途中審査なし。"}
+ "S-01": {title: "安全に注釈付き参照元を移動する", realizes: ["R-01","R-02","F-01"], status: "done", session: "impl", text: "T-01〜03 を順に Red→Green。uv run pytest tests/test_python_move_file.py で全条件を満たし、全検査合格で完了。途中審査なし。"}
 }
 tests: {
  "T-01": {title: "Rope で3例と複合例の既定値・後続文の位置、復元を確認", verifies: ["R-01"]}

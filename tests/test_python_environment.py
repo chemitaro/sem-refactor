@@ -84,7 +84,7 @@ def test_newer_target_python_is_not_supported(tmp_path: Path) -> None:
     assert failure.value.details["cli_python"] == f"{major}.{minor}"
 
 
-@pytest.mark.parametrize("version", [None, "1.14.9", "2.0.0"])
+@pytest.mark.parametrize("version", [None, "1.14.9", "1.15.0", "1.16.1", "2.0.0"])
 def test_rope_is_required(monkeypatch: pytest.MonkeyPatch, version: str | None) -> None:
     def find_spec(_name: str) -> object | None:
         return object() if version else None

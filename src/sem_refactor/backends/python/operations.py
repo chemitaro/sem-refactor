@@ -78,7 +78,7 @@ def move_file(request: Request, cwd: Path) -> dict[str, object]:
     )
 
     def operate(shadow: Path, env: Environment) -> OperationResult:
-        from .engine import open_project
+        from .engine import annotated_arguments, open_project
 
         move.check_listing(shadow)
         originals = {
@@ -90,7 +90,7 @@ def move_file(request: Request, cwd: Path) -> dict[str, object]:
         }
         events: list[ResourceEvent] = []
         warnings: list[Warning] = []
-        with open_project(shadow, env) as project:
+        with annotated_arguments(), open_project(shadow, env) as project:
             for directory in move.new_directories:
                 if not (shadow / directory).is_dir():
                     project.create_folder(directory.as_posix())

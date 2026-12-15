@@ -21,7 +21,7 @@ def _rope_check() -> Check:
             "id": "rope",
             "status": "error",
             "message": str(error),
-            "hint": "Install rope>=1.15,<2 in the CLI environment.",
+            "hint": "Install rope==1.16.0 in the CLI environment.",
         }
     return {"id": "rope", "status": "ok", "message": version}
 

@@ -264,7 +264,8 @@ See the [CLI reference](docs/reference.md) for options and output fields.
 
 ### Python
 
-- The CLI bundles Rope (1.15 or later, below 2). By default it searches the
+- The CLI requires Rope 1.16.0. Python file moves use a version-specific fix
+  for argument annotations containing keyword arguments. By default it searches the
   target root and an existing `src/`. Repeat `--source-root` to choose directories
   inside the target. Rope reads `site-packages` from the target's `.venv` or from
   the environment you pass with `--python-venv`.

@@ -1,6 +1,6 @@
 # CLI参照（Current）
 
-通常packageの外部 `spec-dock` が公開71 leafの入口です。正確な文法は `spec-dock help COMMAND` または `spec-dock COMMAND --help` で確認します。通常Scope TARGETとGitHub取込用REFは別の文法です。曖昧な対象は副作用前に拒否します。
+通常packageの外部 `spec-dock` が公開84 leafの入口です。正確な文法は `spec-dock help COMMAND` または `spec-dock COMMAND --help` で確認します。通常Scope TARGETとGitHub取込用REFは別の文法です。曖昧な対象は副作用前に拒否します。
 
 | 用途 | 入力 | 境界 |
 |---|---|---|
@@ -10,7 +10,7 @@
 
 新規ScopeはGitHub番号が正本です。Requirement・Design・Planが一次仕様、Artifactは証拠、Workbenchは一時作業です。Syncはその時点の観測で、派生状態を保存しません。
 
-SpecDock 0.5.0 は宣言の版4（canonical モード）だけを扱います（版3の宣言では、`canonical check` のほかのどのコマンドも `CANONICAL_NOT_MIGRATED` で止まります。移し方は[導入・移行・保全](migration.md)）。Scope のディレクトリは `spec-dock/initiatives/<区切り>/<ID>/`（区切りは番号の千ごとの範囲。例 `00000-00999/iss-00454/`）に平らに並びます。ID は `<種類>-<番号5桁>` で、入力は0埋めしなくてよく（`iss-454`）、slug はありません（`scope create` と `scope import github` に `--slug` の引数はありません。`scope import github` の `--title` は使わずに GitHub の題名で進め `CANONICAL_TITLE_IGNORED` を警告します）。題名は GitHub の題名が正本、親子と依存は GitHub だけにあり、場所と親子は `scope show <ID> --json` で確かめます。`work start` の既定のbranch名は `<ID>` です。canonical モードの用意、ツールの設定、エラーのコードと次の1手の一覧は[canonical モードの使い方](canonical.md)にあります。
+SpecDock 0.5.0 は宣言の版4（canonical モード）だけを扱います（版3の宣言では、`canonical check` と登録簿を直接扱う `canonical unregister` を除き、宣言を必要とするコマンドは `CANONICAL_NOT_MIGRATED` で止まります。移し方は[導入・移行・保全](migration.md)）。Scope のディレクトリは `spec-dock/initiatives/<区切り>/<ID>/`（区切りは番号の千ごとの範囲。例 `00000-00999/iss-00454/`）に平らに並びます。ID は `<種類>-<番号5桁>` で、入力は0埋めしなくてよく（`iss-454`）、slug はありません（`scope create` と `scope import github` に `--slug` の引数はありません。`scope import github` の `--title` は使わずに GitHub の題名で進め `CANONICAL_TITLE_IGNORED` を警告します）。題名は GitHub の題名が正本、親子と依存は GitHub だけにあり、場所と親子は `scope show <ID> --json` で確かめます。`work start` の既定のbranch名は `<ID>` です。canonical モードの用意、ツールの設定、エラーのコードと次の1手の一覧は[canonical モードの使い方](canonical.md)にあります。
 
 業務コマンドの対応OSはLinuxとmacOS、Pythonは3.10以上です。その他のOSではproject解決やGit/GitHub・file操作より前に `UNSUPPORTED_PLATFORM` / exit3 / effects=[]を返します。help・version・completionはこの業務判定やOS固有の依存を読み込まず利用できます。
 
@@ -91,8 +91,27 @@ SpecDock 0.5.0 は宣言の版4（canonical モード）だけを扱います（
 | C69 | `todo reopen` | `ID [--due WHEN] [--note] [--by] [--role]` | 閉じたタスクかサブタスクを開き直します。前の答えは経緯に残ります。 | カタログの`todos/` |
 | C70 | `todo check` | 共通optionのみ | `todos/`の全部のファイルを、Pythonの検査と、`cue`（v0.17.1以上）があれば`cue vet`で確かめます。誤りはファイル、欄、出どころつきで、終了コード7（`TODO_CHECK_FAILED`）です。`cue`がなければ`TODO_CUE_SKIPPED`を警告してPythonの検査で決めます。 | 読取りのみ |
 | C71 | `todo settings` | 共通optionのみ | 件数の目安と既定の期限の、効いている値と出どころ（初めの値、利用者の設定、リポジトリの設定）を示します。チェックアウトの外でも動きます。 | 読取りのみ |
+| C72 | `pr link` | `--branch NAME [--no-close]` | 通常は一意な Issue の Closes 行、途中や対象外なら Refs 行または空行と spec-dock:no-close を提案します。 | 読取りのみ |
+| C73 | `pr gate` | `--repo OWNER/REPO --pr N` | 開いた PR の関連付け、競合、依存、通常完了の仕様を再取得します。合格は終了値 0、規則違反は 3、観測不能は 5 です。マージ前に最終文面も照合します。 | 読取りのみ |
+| C74 | `canonical unregister` | `--catalog PATH [--state-root ROOT] [--dry-run] [--yes] [--json]` | 廃止した登録の絶対パスを指定します。リポジトリ外で実行でき、`--project`、`--expect-current`、`--expect-backend` は使えません。 | 既定は予行。予行なしの `--yes` で登録1行と同期状態だけを削除。自動退避なし。[事前確認と復旧](canonical.md#廃止した登録を外す) |
+| C75 | `experiment create` | `ID ISSUE --path ABS --base SHA [--yes]` | 同じcloneの普通のチェックアウトから、統括が実験を1つ作ります。保存済みの構造で引いたIssueと祖先の通常ファイルを、`spec-dock/canonical`のHEADと同じ`--base`の木から、新しいdetachedのworktreeの中のremoteのない独立したGit（sidecar、`spec-dock/.agent/experiment-spec`）に写して初期コミットし、印と`spec-dock/initiatives`のリンクを置きます。`--yes`なしと`--dry-run`は計画だけです。GitHubに接続しません。本稼働の編集はcwdを実験のworktreeとするCodexのworkspace-writeで、実効の権限を確かめてからだけです（[canonical モードの使い方](canonical.md)の「実験のworktree」）。 | 新しいworktreeとその管理情報、sidecar、clone内の`spec-dock-experiments/v1/records/` |
+| C76 | `experiment list` | 共通optionのみ | このcloneの実験の記録をIDの順に、状態（`ready`、`missing`、`invalid`、`creating`、`removing`）と編集の状態つきで返します。記録がなければ空の一覧です。 | 読取りのみ |
+| C77 | `experiment show` | `ID` | 1つの実験のID、Scope、worktree、sidecarの実パス、Base、初期コミット、状態、編集の状態（`committed`、`staged`、`unstaged`、`untracked`、`ignored`）を示します。 | 読取りのみ |
+| C78 | `experiment diff` | `ID` | `ready`の実験の、初期コミットから今のファイルまでの版1のパッチ（削除と置き換えのJSONの操作の列）を返します。Gitのindex、object、ファイルを変えません。 | 読取りのみ |
+| C79 | `experiment remove` | `ID --path ABS [--save\|--discard] [--yes]` | 照合できた1つの実験のworktreeとsidecarだけを消します。編集があれば`--save`（cloneの中の`spec-dock-experiments/v1/saved/ID/`に記録の写し、パッチ、sidecar全体を保全）か`--discard`が要り、製品の変更があればどちらでも止まります。`--save`の計画と結果は保全先を`saved_ref`（`base`は`git_common_dir`、`relative`は`spec-dock-experiments/v1/saved/ID`、`experiment_id`）と`disposition`で示し、秘匿で形の変わる場所では`saved`・`identity`・効果の対象を`null`にします（cwdや保全なしの意味ではありません）。確かめてから同じ指定に`--yes`を加えます。古い出力から回収する手順は[canonical モードの使い方](canonical.md)の「旧表示からの回収」です。`git clean -ffdx`や`git worktree remove --force`では印と仕様が保全なしに消えます。 | 保全先、worktreeとsidecarの削除、記録 |
+| C80 | `experiment compare` | `ID` | 同じcloneの普通のチェックアウトから、`ready`の1つの実験について、開始時の正本（Base）、今のローカルの正本のHEAD（Current）、実験の今の中身（`experiment diff`と同じ最終状態）を、対象Issueと祖先の範囲でパスごとに比べます。各行は`unchanged`、`current_only`、`experiment_only`、`same_change`、`conflict`のどれかと、採れるか（`eligible`）とその理由です。採れるのは、実験だけが変えた対象Issue直下の`requirement.cue`、`design.cue`、`plan.cue`だけです。比べた結果を固定する`comparison_sha256`を返します。競合も比べた結果で、終了コードは0です。本文は出しません。通信せず、同期を頼みません。`--yes`は使えません。 | 読取りのみ |
+| C81 | `experiment adopt` | `ID --decision ABS [--review ABS] [--yes]` | 統括の採否の記録（`--decision`）で選んだ文書だけを今の正本に重ねた候補を、3文書まとめて`scope check`相当で検査し、変わる受け入れ条件（`acceptance_changes`）と審査の鍵（`review_key`）を返します。`--yes`なしと`--dry-run`は計画だけです（`--offline`は計画だけで使えます）。実行には、`review_key`に合う独立者の審査の記録（`--review`）と`--yes`が要ります。実行は排他の中ですべてを照合し直してから、選んだ文書を1つずつ置き換え、1つの変更の束にして、通常の同期で保存とpushを確かめ（最大180秒）、保存版と候補が同じことを確かめてから成功を返します。両側の別の変更（`conflict`）が1つでもあれば計画から止まります。2つの記録は、実験、正本、Gitの管理の外にある、所有者だけが読める絶対パスのファイルです。 | 選んだIssueの文書、カタログの変更の束、通常の同期 |
+| C82 | `experiment request` | `ID --stdin [--yes]` | 同じcloneの普通のチェックアウトから、統括が通常の依頼に添える実験の条件（頭の項目、七欄、統括の確認）の一版を、標準入力のJSONで固定します。実験の作成の前でも固定でき、予約も作成もしません。版は1から1つずつ増やし、同じ版を上書きしません。七欄がそろっても許可にはならず、結果は常に`execution_authorized: false`で、今は提案で止めます。 | このcloneの非公開の履歴に1行 |
+| C83 | `experiment record` | `ID --stdin [--yes]` | 最新の依頼の版に対する判断を1件、標準入力のJSONで追記します。測定の判断（`measurement`）は登録済みで`ready`の実験と一致する依頼だけ、停止の判断（`stop`）は履歴にある依頼に未照合のまま結び付けます。判断は許可にならず、実験を始めません。 | このcloneの非公開の履歴に1行 |
+| C84 | `experiment history` | `ID [--ref H]` | その実験IDの履歴を保存の順に、または行のsha256がHの1件（判断ならその依頼を先に）を返します。実験を消した後も読めます。過去に入力された値で、今の実験との一致や許可を示しません。 | 読取りのみ |
 
-ARTIFACT_SCOPEの@rootはArtifact所有者だけで、Scope作成/Startの対象ではありません。通常操作はworkspaceの版4の新writer宣言を検証します。help/version/completion、raw doctor、installation、canonical checkは各leafの限定的なcontextを使います。
+実験（C75〜C79）のエラー：知らないIDは`EXPERIMENT_NOT_FOUND`（4）、不正・重複・不整合・保全が要る・競合は`EXPERIMENT_BLOCKED`（3）、I/OとGitの障害は`EXPERIMENT_IO_FAILED`（5）。一部を変えてから止まれば同じコードで`partial`（6）。実験の中では5つとも`CANONICAL_EXPERIMENT_CHECKOUT`（3）です。
+
+実験（C80とC81）のエラー：知らないIDは`EXPERIMENT_NOT_FOUND`（4）。古い比較値、両側の別の変更、未保存の変更、記録・審査・候補の検査に通らない、秘匿で値が変わるときは`EXPERIMENT_BLOCKED`（3）、I/OとGitの障害は`EXPERIMENT_IO_FAILED`（5）で、どれも何も変えません。保存を確かめられなければ`CANONICAL_SAVE_UNCONFIRMED`、保留があれば`CANONICAL_SAVE_HELD`です。置き換えてから止まれば`partial`（6）で、置き換えた文書、変更の束の名前、確かめた版を返します。実験の中では2つとも`CANONICAL_EXPERIMENT_CHECKOUT`（3）です。手順は[canonical モードの使い方](canonical.md)の「正本と比べて採る」にあります。
+
+実験（C82〜C84）のエラー：引数の誤りは2。登録のない測定の判断、履歴のない判断、履歴のない`history`、ない`--ref`は`EXPERIMENT_NOT_FOUND`（4）。入力の不備、版・登録の不一致、登録を要する操作での未完了・`removed`、危険な置き方、破損、秘匿で値が変わる、排他の競合は`EXPERIMENT_BLOCKED`（3）、I/OとGitの障害は`EXPERIMENT_IO_FAILED`（5）で、どれも何も変えません。公開の後で止まれば同じコードで`partial`（6）です。自動で再送せず、`experiment history`で直前の版と行を突き合わせます。実験の中では3つとも`CANONICAL_EXPERIMENT_CHECKOUT`（3）です。手順は[canonical モードの使い方](canonical.md)の「提案と判断の記録」にあります。
+
+ARTIFACT_SCOPEの@rootはArtifact所有者だけで、Scope作成/Startの対象ではありません。通常操作はworkspaceの版4の新writer宣言を検証します。help/version/completion、raw doctor、installation、canonical check、canonical unregisterは各leafの限定的なcontextを使います。
 
 ## Start・Finishと排他
 
@@ -189,6 +208,15 @@ ARTIFACT_SCOPEの@rootはArtifact所有者だけで、Scope作成/Startの対象
 
 連携を止めるときは`config.json`に`"orca_web": {"enabled": false}`を書きます（タブも印も消え、画面は orca-web に何も要求しません）。送信だけを止めるときは、orca-web の設定の`sendEnabled`を false にします。
 
+## VS Code で開く
+
+Scope の横の欄の「Open（VS Code で開く）」を押すと、使える最初の worktree が、押した端末の VS Code で開きます。このボタンは orca-web の設定にかかわらず使えます。
+
+- **設定**：利用者の `config.json` の最上位に `"vscode": {"enabled": true, "ssh_host": null}` を書けます。節と各項目は省けます。既定は有効で、SSH の接続先は自動で決まります。設定の変更は次の要求から効きます。節の形や値に誤りがあるとボタンは消え、理由は `dashboard list` の `config_problems` と API の `server.vscode.problem` に出ます。
+- **開き方**：サーバーは接続元の TCP アドレスを見て、ループバックまたはホスト自身の Tailscale アドレスならホストの VS Code で、それ以外なら Remote-SSH で開くリンクを返します。リモートの接続先は `ssh_host` → ダッシュボードを開いた `Host` の名前 → MagicDNS → Tailscale の IPv4 の順で選びます。`Host` の名前はポート番号を除き、ホストの Tailscale の IPv4 か MagicDNS と一致する場合に使います。たとえば `192.0.2.10` で開くとその IP を、`host.example.ts.net` で開くとその名前を使います。`ssh_host` にはホスト名、SSH の設定の別名、IPv4 を指定でき、必要なら `user@` を付けます。
+- **表示されない場合**：`enabled: false`、使える worktree がない、worktree の記録を読めない、幅 390px 以下、埋め込み画面（`?embed=1`）、リモートで接続先が決まらない場合は、ボタンが出ません。接続先が決まらない場合もホストではローカルの worktree を開けます。
+- **端末の準備**：押す端末に VS Code を入れます。別の端末から開くには Remote-SSH 拡張を入れ、Tailscale 経由でホストへ SSH 接続できるようにしておきます。初回の接続でプラットフォームを聞かれたらホストの OS を選びます。作業中のウィンドウを保ちたいときは `window.openFoldersInNewWindow` を有効にすることを勧めます。ブラウザーや VS Code の確認が出たら、接続先を確かめてから開きます。
+
 ## 人のタスクの契約（`specdock.todo/v1`、`specdock.todo-list/v1`）
 
 `todo`のコマンドが書くのは、そのチェックアウトのリポジトリのカタログ（`spec-dock/initiatives/todos/`）だけです。読むのも同じカタログですが、`todo list --all-repositories`／`--repository`と`todo show <REF>`は、このPCの登録簿にある全カタログの`todos/`を読みます。どれもGitHubに要求を送らず、構造のスナップショットも取り直しません。Scopeの状態、`dependency check`、`work start`の判定は、人のタスクで変わりません（止めている印を示すだけです）。項目を足すのは版を変えずに行い、消すか意味を変えるときは版を上げます。
@@ -196,7 +224,7 @@ ARTIFACT_SCOPEの@rootはArtifact所有者だけで、Scope作成/Startの対象
 - **記録（`specdock.todo/v1`）**：`todos/<作った年月（UTC）>/t-xxxx.json`に1件1つ。閉じても動かさず、消しません。IDは`t-`と4文字（`0-9`と`i`、`l`、`o`、`u`を除く小文字。大文字の入力も受けます）、サブタスクは`t-xxxx.1`。欄は`schema`、`id`、`title`（1行、200文字まで）、`kind`（`decide`、`check`、`operate`、`act`、`todo`、`checklist`）、`status`（`open`、`snoozed`、`done`、`cancelled`）、`created_at`、`updated_at`、`origin {by, role}`、`body`、`options [{key, text}]`、`recommendation {key, reason}`、`reply_to`、`effort`、`due`、`snooze_until`、`scopes {related, blocks}`、`links`、`tags`、`subtasks [{id, title, status, created_at, updated_at, resolution}]`、`resolution {at, by, role, choice, note, record}`、`history [{at, by, role, action, target, note, fields}]`。時刻はUTCの`YYYY-MM-DDTHH:MM:SSZ`。知らない欄は誤りにせず、書き換えるときに残します。型の定義はパッケージの`cue/todo/v1/todo.cue`（`#Todo`）です。
 - **1件の結果**（`add`、`show`、`update`、`done`、`snooze`、`cancel`、`reopen`の`data.result`）：`{todo, derived, ref, repository, path, warnings_detail}`。`derived`は`effective_status`（延期の時刻を過ぎれば`open`）、`overdue`、`due_soon`（24時間以内）、`blocking`、`parent_closable`、`open_subtasks`、`subtask_counts`。`ref`は`<owner>/<name>/t-xxxx`。
 - **一覧（`specdock.todo-list/v1`）**：`schema`、`generated_at`、`mode`、`filters`、`repositories [{repository, catalog, main_checkout, hidden, status, problem, counts {open, blocking, overdue, snoozed, agent_parents {count, limit, source}}, invalid_files, conflict_copies}]`、`items [{ref, repository, path, derived, todo}]`。`filters`は受け取った絞り込みで、`repositories`は`--repository`の鍵の配列です。`mode`は、チェックアウトの中の`repository`（そのカタログの1行）か、集約の`all_repositories`（登録簿の全行。リポジトリ、`main_checkout`、カタログの順）です。`status`は`ok`（形の正しくない記録と衝突の写しは`invalid_files`と`conflict_copies`に並べ、ほかの記録は`items`に返します）、`unreadable`（カタログか`todos/`が読めない。`problem {code, message, next_step}`で、次の1手は`main_checkout`での`canonical link`）、`duplicate`（同じリポジトリの2つ目のクローン。`main_checkout`の道の順で最初の行だけを読みます）。`unreadable`と`duplicate`の行の`counts`は`null`です。`hidden`はダッシュボードに出さないか（出すリポジトリの決まりの最終の値）で、隠したリポジトリも集約に入ります。`repository`の分からない行は`repository`と`ref`が`null`です。集まるのはこのPCの登録簿に載ったカタログだけで、`canonical link --no-schedule`でリンクしたカタログは、そのチェックアウトの中の`todo list`で読みます。
-- **設定の3段**：初めの値（`parent_limit` 20、`subtask_limit` 30、`default_due` `4h`）< 利用者の設定`$XDG_CONFIG_HOME/spec-dock/config.json`（なければ`~/.config/spec-dock/config.json`。`{"schema": "specdock.config/v1", "todo": {...}, "dashboard": {...}, "orca_web": {...}}`）< リポジトリの設定`todos/settings.json`（`{"schema": "specdock.todo-settings/v1", ...}`）。鍵ごとに後の段が勝ちます。壊れた段は丸ごと飛ばし、`TODO_SETTINGS_INVALID`を警告します。同じファイルの`dashboard`の節は、ダッシュボードの契約の「出すリポジトリの決まり」に従い、壊れていれば飛ばさずに隠す側に倒します（`todo`の節の誤りはダッシュボードに影響しません）。`orca_web`の節は、「orca-web との連携」の節に従い、壊れていれば連携しない側に倒します。SpecDockは設定のファイルを作りません。
+- **設定の3段**：初めの値（`parent_limit` 20、`subtask_limit` 30、`default_due` `4h`）< 利用者の設定`$XDG_CONFIG_HOME/spec-dock/config.json`（なければ`~/.config/spec-dock/config.json`。`{"schema": "specdock.config/v1", "todo": {...}, "dashboard": {...}, "orca_web": {...}, "vscode": {...}}`）< リポジトリの設定`todos/settings.json`（`{"schema": "specdock.todo-settings/v1", ...}`）。鍵ごとに後の段が勝ちます。壊れた段は丸ごと飛ばし、`TODO_SETTINGS_INVALID`を警告します。同じファイルの`dashboard`の節は、ダッシュボードの契約の「出すリポジトリの決まり」に従い、壊れていれば飛ばさずに隠す側に倒します（`todo`の節の誤りはダッシュボードに影響しません）。`orca_web`と`vscode`の節は、それぞれ「orca-web との連携」と「VS Code で開く」の節に従い、壊れていれば対応する連携を無効にします。SpecDockは設定のファイルを作りません。
 - **件数の目安**：開いている、エージェントが登録した、`checklist`でない親のタスクの数（`parent_limit`）と、1つの親の開いたサブタスクの数（`subtask_limit`）。超えても登録し、`TODO_LIMIT_EXCEEDED`を警告します。
 - **エラーと警告**：`TODO_INVALID`（2、入力の誤り。`details.problems`、`details.missing`）、`TODO_NESTING_TOO_DEEP`（2）、`TODO_NOT_FOUND`、`TODO_ID_AMBIGUOUS`、`TODO_STATE_INVALID`、`TODO_SUBTASKS_OPEN`、`TODO_PARENT_CLOSED`、`TODO_RECORD_INVALID`、`TODO_SCHEMA_UNSUPPORTED`、`TODO_ID_EXHAUSTED`、`TODO_REGISTRY_UNREADABLE`（登録簿が読めない）、`TODO_REPOSITORY_UNKNOWN`、`TODO_REPOSITORY_UNREADABLE`（どちらも`show <REF>`）（いずれも3）、`TODO_REPOSITORY_INVALID`（2、`--repository`か`REF`の形の誤り）、`TODO_WRITE_INCOMPLETE`（6）、`TODO_CHECK_FAILED`（7）。警告は`TODO_LIMIT_EXCEEDED`、`TODO_SCOPE_UNKNOWN`、`TODO_SETTINGS_INVALID`、`TODO_CONFLICT_COPY`（中身を元のファイルに統合してから写しを消す）、`TODO_RECORD_INVALID`（一覧で読めない記録）、`TODO_FILE_UNKNOWN`、`TODO_CUE_SKIPPED`、`TODO_CUE_FAILED`、集約の`TODO_REPOSITORY_UNREADABLE`、`TODO_REPOSITORY_DUPLICATE`、`TODO_REPOSITORY_UNKNOWN`（登録簿にない`--repository`）。リンクがなければ、ほかのコマンドと同じく`CANONICAL_NOT_LINKED`（次の1手`spec-dock canonical link`）で何も書かずに止まります。
 

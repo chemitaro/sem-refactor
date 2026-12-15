@@ -345,6 +345,49 @@ SpecDock 0.5.0 は、`spec-dock/workspace.json` の `schema_version` が 4 の�
 - 常駐のダッシュボードは、パッケージの版の更新の後に、自動で起動し直します（0.9.12 のサーバーは版を15秒ごとに読み直します。`dashboard service install` のやり直しは要りません）。前面の `serve` は自分で起動し直します。開いているページは読み込み直すと新しい画面になります。
 - 戻し方：0.9.13 に問題があれば、パッケージを 0.9.12 に戻します。行は1段の並びに戻ります。ブラウザーの保存のキーは変わらないので、範囲と形の選択は残ります。配布資産を 0.9.13 に上げた後なら、その更新の PR（版のファイル `spec-dock/system/spec-dock-version` を含む）を `git revert` して、配布資産を前のバイトに戻します。版のファイルだけを戻すと、0.9.12 の `canonical check` が 0.9.13 の資産を知らない変更として CI を止めます。
 
+## 0.9.14 への更新
+
+0.9.14 は、ダッシュボードの Scope の横の欄に「VS Code で開く」（VS Code のロゴと `Open`）を足す版です（#710）。押した端末の VS Code で、その Scope の worktree を開きます。コマンドの数（71）、カタログの形式（format 1）、`workspace.json` の版（4）、コマンドの引数、CLI の JSON、ダッシュボードの JSON の版（`specdock.dashboard/v1`）、画面の道、ブラウザーの保存のキーとその形は変わりません。ダッシュボードの `GET /api/v1/repositories` の `server` に `server.vscode`（`{enabled, client, authority, problem}`）が増えるだけで、ほかの鍵は変わりません（ほかの契約の変更はありません）。変わる配布資産は、`docs/reference_cli.md`（「VS Code で開く」の節）、この `docs/migration.md`、版のファイル `spec-dock/system/spec-dock-version`（0.9.14）の3つです。
+
+- 各リポジトリの `installation update` は必須ではありません。ボタンと判定はパッケージが配るので、パッケージを 0.9.14 に上げるだけで届きます。0.9.13 以前（0.9.0 から）の配布資産のままでも動き、`canonical check` も通ります。参照文書と版のファイルをそろえたいときだけ、パッケージを上げた後に各リポジトリで `spec-dock installation update --target <チェックアウト> --backup-dir <新しい外のディレクトリ> --yes` を実行し、通常の PR でコミットします。
+- VS Code で開く（#710）：横の欄の見出しの「Orca で開く」の隣に出ます（orca-web の有無によりません）。使える worktree のない Scope、`?embed=1` の画面、幅 390px 以下の画面には出ません。ホストの画面（接続元が loopback かホスト自身の Tailscale のアドレス）では `vscode://file/<worktree のパス>/` でホストの VS Code が開き、ほかの端末では `vscode://vscode-remote/ssh-remote+<接続先>/<worktree のパス>/` で Remote-SSH がホストの worktree を開きます。接続先は、設定の `ssh_host`、画面を開いた `Host` の名前（ホストの Tailscale の IPv4 か MagicDNS の名前のとき）、MagicDNS の名前、Tailscale の IPv4 の順です。
+- 設定：利用者の `config.json` の最上位の節 `vscode`（`{"vscode": {"enabled": true, "ssh_host": null}}`、どちらも省けます）。既定は有効です。壊れた節はボタンを出さない側に倒し、理由は `dashboard list` の `config_problems` に出ます。ほかの節には影響しません。
+- 端末の側の前提：押す端末に VS Code、別の端末から開くには Remote-SSH 拡張と、Tailscale 経由のホストへの SSH の接続が要ります。ブラウザーと VS Code が開く前に確認を出します。作業中の窓を置き換えたくないときは、VS Code の `window.openFoldersInNewWindow` を `on` にします。
+- 常駐のダッシュボードは、パッケージの版の更新の後に、自動で起動し直します（`dashboard service install` のやり直しは要りません）。前面の `serve` は自分で起動し直します。開いているページは読み込み直すと新しい画面になります。
+- 戻し方：0.9.14 に問題があれば、パッケージを 0.9.13 に戻します。ボタンは消え、設定の節 `vscode` は読まれなくなります（消さなくてかまいません）。配布資産を 0.9.14 に上げた後なら、その更新の PR（版のファイル `spec-dock/system/spec-dock-version` を含む）を `git revert` して、配布資産を前のバイトに戻します。版のファイルだけを戻すと、0.9.13 の `canonical check` が 0.9.14 の資産を知らない変更として CI を止めます。
+
+## 0.9.15 への更新
+
+0.9.15 は、ダッシュボードの構造の図と横断の構造で、Orca の指揮の線（黄色い線）を、PC の負荷が高いときにも見えるようにし、画面を軽くする版です（#722、#725）。コマンドの数（71）、カタログの形式（format 1）、`workspace.json` の版（4）、コマンドの引数、CLI の JSON、ダッシュボードの JSON の版（`specdock.dashboard/v1`）とその鍵、設定、画面の道、ブラウザーの保存のキーとその形は変わりません（公開の契約の変更はありません）。変わる配布資産は、この `docs/migration.md` と、版のファイル `spec-dock/system/spec-dock-version`（0.9.15）の2つです。
+
+- 各リポジトリの `installation update` は必須ではありません。画面の直しはパッケージが配るので、パッケージを 0.9.15 に上げるだけで届きます。0.9.14 以前（0.9.0 から）の配布資産のままでも動き、`canonical check` も通ります。この文書と版のファイルをそろえたいときだけ、パッケージを上げた後に各リポジトリで `spec-dock installation update --target <チェックアウト> --backup-dir <新しい外のディレクトリ> --yes` を実行し、通常の PR でコミットします。
+- 流れる線の実線（#722）：流れる指揮の線の下に、細く薄い実線を描きます。点はその上を流れます。点のアニメーションが描けないほど重いときも、線は実線として見えます。待つ線と終わった線は今までどおりです。
+- Orca を読めない間の保持（#722）：Orca の要約を一時的に読めない間も、最後に読めた要約で、最大5分は指揮の線と帯を描き続けます。5分を過ぎても読めなければ、今までどおり線と帯を外します。Orca の印と「Orca で開く」は今までどおりで、読めない間は出ません（線の端は箱の上辺につきます）。
+- 作り直しを減らす（#725）：取得の時刻だけが違う要約では、指揮の線と帯を作り直しません。
+- 重い間は点を止める（#725）：ページの長いタスクが続く間（重い間）は、流れる点を止めて線ごとに1枚にします。静かになれば、また流れます。
+- 常駐のダッシュボードは、パッケージの版の更新の後に、自動で起動し直します（`dashboard service install` のやり直しは要りません）。前面の `serve` は自分で起動し直します。開いているページは読み込み直すと新しい画面になります。
+- 戻し方：0.9.15 に問題があれば、パッケージを 0.9.14 に戻します。線は 0.9.14 の描き方に戻ります。配布資産を 0.9.15 に上げた後なら、その更新の PR（版のファイル `spec-dock/system/spec-dock-version` を含む）を `git revert` して、配布資産を前のバイトに戻します。版のファイルだけを戻すと、0.9.14 の `canonical check` が 0.9.15 の資産を知らない変更として CI を止めます。
+
+## 0.9.16 への更新
+
+0.9.16 は、実験の worktree から共有の仕様や GitHub を誤って変更するのを防ぎます。保護を有効にするには、実験を始める前に外部 CLI を更新し、`spec-dock --version` で 0.9.16 を確認してください。
+
+- 実験の検出（#728）。`spec-dock/.agent/experiment.json` があれば、印が壊れていても実験として扱います。実験の中では `canonical status`、`workspace doctor`、`worktree list`、`worktree show` に警告が付き、`canonical link` や `work start` などは `CANONICAL_EXPERIMENT_CHECKOUT`（終了コード3）で止まります。リンクを張り直さず、実験の統括に知らせてください。
+- 実験の保護と復旧案内（#730）。通常のチェックアウトから実験を対象に `worktree remove` や `worktree bootstrap` を実行すると、`CANONICAL_EXPERIMENT_PROTECTED`（終了コード3）で止まります。印に含まれる `spec-dock canonical link` の案内も実験用の案内に置き換わります。実験の後片付けは統括に任せてください。
+- 保護のために各リポジトリの `installation update` は必須ではありません。0.9.15 から変わる配布資産は `spec-dock/docs/canonical.md`、`.agents/skills/spec-dock/SKILL.md`、`spec-dock/docs/migration.md`、`spec-dock/system/spec-dock-version` の4つです。手引きとスキルもそろえるには、CLI の更新後に通常のチェックアウトで `spec-dock installation update --target <チェックアウト> --backup-dir <新しい外のディレクトリ> --yes` を実行し、差分を PR にまとめます。
+- 0.9.15 に戻すと実験の保護がなくなります。先に実験を止め、配布資産を更新した場合は更新の PR を取り消して4つとも元の内容に戻し、0.9.15 の wheel を入れ直してください。版のファイルだけを戻すと、旧版の `canonical check` が残りの変更を認識できません。
+
+## 0.9.17 への更新
+
+実験の操作を含め、全84コマンドになりました。外部 CLI を更新し、通常のチェックアウトで `spec-dock --version` が 0.9.17 を返すことを確認してください。
+
+- 実験の作業場所（#716）。`spec-dock experiment create` で実験用の worktree を作り、`experiment list` と `experiment show` で状態を、`experiment diff` で差分を確認できます。終了時は `experiment remove ID --path W --save` で保全と削除を計画し、対象を確かめてから `--yes` を付けて実行します。
+- 比較と採用（#717）。`experiment compare`（C80）で開始時の正本、今の正本、実験の案を比べます。競合があれば採用は止まります。`experiment adopt`（C81）で選べるのは実験だけが変更した対象 Issue の仕様3文書です。実行には採否の記録、候補に合う独立審査の記録、`--yes` が必要です。
+- 保全先の確認（#747）。削除時の `saved_ref` の `experiment_id` と対象 ID を照合し、同じ clone の Git 共通ディレクトリを基点に `relative` が示す `spec-dock-experiments/v1/saved/<ID>/` を確認します。表示上の絶対パスが伏せられていても、保全なしとは限りません。回収前に `record.json` の ID・基点、`manifest.json`、`patch.json` と `sidecar/` の写しを照合してください。
+- 提案と判断（#748）。`experiment request`（C82）で提案の版を固定し、`experiment record`（C83）で判断を追記します。`experiment history`（C84）で削除後も履歴を参照できます。記録だけで実行や採用が許可されることはありません。
+- 実験の操作に各リポジトリの `installation update` は必須ではありません。0.9.16 から変わる配布資産は `.agents/skills/spec-dock/SKILL.md`、`spec-dock/docs/README.md`、`spec-dock/docs/canonical.md`、`spec-dock/docs/cli-redesign-guide.html`、`spec-dock/docs/reference_cli.md`、`spec-dock/docs/todo.md`、`spec-dock/docs/migration.md`、`spec-dock/system/spec-dock-version` の8件です。そろえるには CLI 更新後に通常のチェックアウトで `spec-dock installation update --target <チェックアウト> --backup-dir <新しい外のディレクトリ> --yes` を実行し、差分を PR にまとめます。
+- 0.9.16 に戻すと、実験の操作や履歴の参照が使えなくなります。先に実験を止め、案と判断の記録を保全してください。配布資産を更新した場合は更新の PR を取り消すか退避先から8件すべてを復元し、0.9.16 の wheel を入れ直します。
+
 ## 新規導入
 
 ```sh

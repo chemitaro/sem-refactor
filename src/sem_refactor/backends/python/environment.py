@@ -136,14 +136,12 @@ def rope_version() -> str:
             version = importlib.metadata.version("rope")
     except (ImportError, ValueError):
         pass
-    # Installed distribution metadata uses normalized release versions.
-    if version is not None:
-        match = re.fullmatch(r"1\.([0-9]+)(?:\.[0-9]+)*(?:\.post[0-9]+)?(?:\+[a-z0-9.]+)?", version)
-        if match and int(match[1]) >= 15:
-            return version
+    # move-file relies on private patchedast APIs from this exact release.
+    if version == "1.16.0":
+        return version
     raise BackendError(
         "UNSUPPORTED_ENGINE",
-        "Rope is missing or outside the supported range",
+        "Rope is missing or not version 1.16.0",
         {
             "rope": version,
         },

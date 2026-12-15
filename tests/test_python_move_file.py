@@ -10,7 +10,7 @@ from test_preview import invoke
 from test_python_backend import request_for, run_python_backend
 
 from sem_refactor import backend
-from sem_refactor.backends.python.engine import open_project
+from sem_refactor.backends.python.engine import annotated_arguments, open_project
 from sem_refactor.backends.python.environment import Environment
 from sem_refactor.backends.python.movefile import ImportChange, check_imports
 from sem_refactor.backends.python.protocol import BackendError
@@ -915,3 +915,163 @@ def test_import_check_accepts_new_name_and_dotted_prefix_boundaries(
     content = f"import {reference}\n".encode()
     change = ImportChange("src/client.py", content, "src/client.py", content)
     check_imports([change], ("src",), old, new)
+
+
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        'x: H("y") = None',
+        'x: H(k="y")',
+        'x: H(k="y") = None',
+        'x: H(k="y") = None, /, y: int = 2, *, z: H(k="z") = 3',
+        'x: (H(\n        k="日本語 # ) = (",  # ) =\n    )) = None, *args: H(k=1), '
+        'z: H(k="z") = 3, **kw: H(k=2)',
+    ],
+)
+def test_move_argument_regions(parameters: str) -> None:
+    from rope.refactor import patchedast  # pyright: ignore[reportMissingTypeStubs]
+
+    source = f"async def outer():\n    async def f({parameters}): pass\n    return f\n"
+    tree = ast.parse(source)
+    outer = tree.body[0]
+    assert isinstance(outer, ast.AsyncFunctionDef)
+    inner = outer.body[0]
+    assert isinstance(inner, ast.AsyncFunctionDef)
+    args = inner.args
+    with annotated_arguments():
+        patchedast.patch_ast(tree, source, sorted_children=True)  # pyright: ignore[reportUnknownMemberType]
+    assert patchedast.write_ast(tree) == source  # pyright: ignore[reportUnknownMemberType]
+    for node in [
+        *args.posonlyargs,
+        *args.args,
+        args.vararg,
+        *args.kwonlyargs,
+        args.kwarg,
+        *args.defaults,
+        *args.kw_defaults,
+        inner.body[0],
+        outer.body[1],
+    ]:
+        if node is not None:
+            start, end = getattr(node, "region", (-1, -1))
+            assert source[start:end] == ast.get_source_segment(source, node)
+
+
+def _snapshot(root: Path) -> dict[str, bytes]:
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def _preview_rec(root: Path, capsys: pytest.CaptureFixture[str]):
+    return invoke(
+        capsys,
+        "move-file",
+        "--root",
+        str(root),
+        "--language",
+        "python",
+        "--from",
+        "pkg/old/rec.py",
+        "--to",
+        "pkg/new/rec.py",
+    )
+
+
+@pytest.mark.parametrize(
+    "consumer",
+    [
+        "from pkg.old.rec import X\n"
+        'async def f(authorization: Annotated[str | None, Header(alias="Authorization")] = None):\n'
+        "    return X\n",
+        """from typing import Annotated
+from fastapi import Header
+from pkg.old.rec import X
+
+async def outer():
+    async def endpoint(
+        authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+        *,
+        other: (Annotated[str, Header(
+            alias="日本語 # (=)",  # ) =
+        )]) = "x",
+    ):
+        return X, authorization, other
+    return endpoint
+""",
+    ],
+)
+def test_move_annotated_consumer(
+    import_move_target: Path, capsys: pytest.CaptureFixture[str], consumer: str
+) -> None:
+    root = import_move_target
+    put(root, "app.py", consumer)
+    before = _snapshot(root)
+    status, preview = _preview_rec(root, capsys)
+    assert status == 0, preview
+    assert _snapshot(root) == before
+    status, applied = invoke(
+        capsys, "apply", "--root", str(root), "--plan", preview["result"]["plan_id"]
+    )
+    assert status == 0, applied
+    expected = before.copy()
+    expected["pkg/new/rec.py"] = expected.pop("pkg/old/rec.py")
+    expected["app.py"] = before["app.py"].replace(b"from pkg.old.rec", b"from pkg.new.rec")
+    assert _snapshot(root) == expected
+
+
+def test_move_reports_unmatched_token_without_plan(
+    import_move_target: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = import_move_target
+    # A separate Rope mismatch in a return annotation, outside the argument fix.
+    put(root, "app.py", 'from pkg.old.rec import X\nasync def f(x) -> H(k=":"):\n    return X\n')
+    before = _snapshot(root)
+    status, response = _preview_rec(root, capsys)
+    assert status == 4
+    assert response["error"]["code"] == "ENGINE_ERROR"
+    details = response["error"]["details"]
+    assert details["exception"] == "MismatchedTokenError"
+    assert (details["path"], details["line"], details["column"]) == ("app.py", 3, 12)
+    assert response["result"] is None
+    assert not list((root.parent / "state").rglob("*.json"))
+    assert _snapshot(root) == before
+
+
+@pytest.mark.parametrize(
+    "drift",
+    [
+        "import importlib.metadata; importlib.metadata.version = lambda name: '1.16.1'",
+        "from rope.refactor import patchedast; del patchedast._PatchingASTWalker.AtomicNode",
+    ],
+)
+def test_move_rejects_incompatible_rope(import_move_target: Path, drift: str) -> None:
+    root = import_move_target
+    before = _snapshot(root)
+    reply = run_python_backend(
+        root.parent,
+        move_request(root, "pkg/old/rec.py", "pkg/new/rec.py"),
+        script=(
+            f"{drift}\nfrom sem_refactor.backends.python.protocol import main\n"
+            "raise SystemExit(main())"
+        ),
+    )
+    response = json.loads(reply.stdout)
+    assert response["ok"] is False
+    assert response["error"]["code"] == "UNSUPPORTED_ENGINE"
+    assert "plan" not in response
+    assert _snapshot(root) == before
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_move_restores_rope_after_analysis(interrupt: bool) -> None:
+    from rope.refactor import patchedast  # pyright: ignore[reportMissingTypeStubs]
+
+    source = 'def f(x: H(k="y") = None): pass\n'
+    try:
+        with annotated_arguments():
+            patchedast.get_patched_ast(source)  # pyright: ignore[reportUnknownMemberType]
+            if interrupt:
+                raise RuntimeError("interrupted")
+    except RuntimeError as error:
+        assert interrupt and str(error) == "interrupted"
+    with pytest.raises(patchedast.MismatchedTokenError):
+        patchedast.get_patched_ast(source)  # pyright: ignore[reportUnknownMemberType]

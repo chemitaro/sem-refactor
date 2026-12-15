@@ -1,9 +1,14 @@
 # pyright: reportMissingTypeStubs=false, reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownParameterType=false, reportUnknownVariableType=false
+import ast
+import re
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Any
+from unittest.mock import patch
 
+from rope.base import pyscopes
 from rope.base.change import (
     Change,
     ChangeContents,
@@ -16,6 +21,7 @@ from rope.base.change import (
 from rope.base.exceptions import ModuleSyntaxError
 from rope.base.project import Project
 from rope.base.pyobjectsdef import PyModule
+from rope.refactor import patchedast
 from rope.refactor.importutils import ImportTools
 from rope.refactor.importutils.importinfo import FromImport, ImportContext, ImportStatement
 from rope.refactor.move import MoveGlobal, MoveModule
@@ -272,3 +278,87 @@ def _project(shadow: Path, environment: Environment) -> Project:
         validate_objectdb=False,
         save_history=False,
     )
+
+
+def _arguments(walker: Any, node: ast.arguments) -> None:
+    # Rope omits positional-only and keyword-only arguments, and consumes
+    # variadics as bare names. Pair defaults with the correct AST arguments.
+    positional = [*node.posonlyargs, *node.args]
+    defaults = [None] * (len(positional) - len(node.defaults)) + node.defaults
+    children: list[ast.AST | str] = []
+    for arg, default in zip(positional, defaults, strict=True):
+        walker._add_args_to_children(children, arg, default)
+    if node.vararg:
+        children.extend(["*", node.vararg])
+    for arg, default in zip(node.kwonlyargs, node.kw_defaults, strict=True):
+        walker._add_args_to_children(children, arg, default)
+    if node.kwarg:
+        children.extend(["**", node.kwarg])
+    walker._handle(node, children)
+
+
+@contextmanager
+def annotated_arguments() -> Generator[None]:
+    """Patch only during move-file in a single-request backend subprocess."""
+    walker = getattr(patchedast, "_PatchingASTWalker", None)
+    scope = getattr(pyscopes, "GlobalScope", None)
+    calculate = getattr(scope, "_calculate_scope_regions", None)
+    methods = ("_arg", "_arguments", "_handle", "_add_args_to_children")
+    if (
+        walker is None
+        or not callable(calculate)
+        or not callable(getattr(getattr(patchedast, "_Source", None), "consume_node", None))
+        or not hasattr(walker, "AtomicNode")
+        or not all(callable(getattr(walker, name, None)) for name in methods)
+    ):
+        raise BackendError("UNSUPPORTED_ENGINE", "Incompatible Rope AST walker", {})
+
+    original_arg = walker._arg
+    original_arguments = walker._arguments
+
+    def visit_arg(self: Any, node: ast.arg) -> None:
+        if node.annotation is None:
+            original_arg(self, node)
+            return
+        # AtomicNode uses Rope's UTF-8-aware ASTLinesAdapter. Searching for
+        # "=" after just the name can land inside the annotation.
+        self._handle(node, [self.AtomicNode])
+
+    def visit_arguments(self: Any, node: ast.arguments) -> None:
+        # Keep Rope's original traversal for ordinary parameter lists.
+        if not (node.posonlyargs or node.kwonlyargs or node.vararg or node.kwarg):
+            original_arguments(self, node)
+            return
+        args = [*node.posonlyargs, *node.args, node.vararg, *node.kwonlyargs, node.kwarg]
+        if any(arg is not None and arg.annotation is not None for arg in args):
+            _arguments(self, node)
+        else:
+            original_arguments(self, node)
+
+    def calculate_regions(module_scope: Any) -> None:
+        try:
+            calculate(module_scope)
+        except patchedast.MismatchedTokenError as error:
+            # Only this boundary has both the resource and the scan failure.
+            match = re.search(r" at \((\d+), (\d+)\) cannot be matched$", str(error))
+            resource = module_scope.pyobject.resource
+            if match is None or resource is None:
+                raise
+            raise BackendError(
+                "ENGINE_ERROR",
+                "Rope could not match a token at the reported scan position",
+                {
+                    "exception": type(error).__name__,
+                    "message": str(error),
+                    "path": resource.path,
+                    "line": int(match[1]),
+                    "column": int(match[2]),
+                },
+            ) from error
+
+    with (
+        patch.object(walker, "_arg", visit_arg),
+        patch.object(walker, "_arguments", visit_arguments),
+        patch.object(scope, "_calculate_scope_regions", calculate_regions),
+    ):
+        yield

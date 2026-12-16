@@ -19,18 +19,23 @@ class _Segment:
     is_definition: bool
 
 
+def _statement_start(node: ast.stmt, lines: list[str]) -> int:
+    if not isinstance(node, _DEFINITIONS) or not node.decorator_list:
+        return node.lineno - 1
+    start = node.decorator_list[0].lineno - 1
+    # A parenthesized decorator expression can start after its @ line.
+    while not lines[start].startswith("@"):
+        start -= 1
+    return start
+
+
 def _segments(module: ast.Module, lines: list[str]) -> list[_Segment]:
     segments: list[_Segment] = []
     for node in module.body:
-        start = node.lineno - 1
+        start = _statement_start(node, lines)
         stop = node.end_lineno
         assert stop is not None
         is_definition = isinstance(node, _DEFINITIONS)
-        if isinstance(node, _DEFINITIONS) and node.decorator_list:
-            start = node.decorator_list[0].lineno - 1
-            # A parenthesized decorator expression can start after its @ line.
-            while not lines[start].startswith("@"):
-                start -= 1
         if segments and start < segments[-1].stop:
             previous = segments.pop()
             start = previous.start
@@ -115,6 +120,40 @@ def _restore_header(lines: list[str], segments: list[_Segment], header: list[str
     # Preserve the line boundary if the header previously ended an unterminated file.
     header_lines[-1] = header_lines[-1].removesuffix("\n") + "\n"
     return "".join(header_lines + moved_lines + lines[start:])
+
+
+def place_after_bases(source: str, symbol: str) -> str:
+    """Rope removes self imports but inserts the child before local base classes."""
+    module = try_parse_module(source)
+    if module is None:
+        return source
+    classes = [node for node in module.body if isinstance(node, ast.ClassDef)]
+    moved = [node for node in classes if node.name == symbol]
+    if len(moved) != 1:
+        return source
+    child = moved[0]
+    bases: set[str] = set()
+    for base in child.bases:
+        if isinstance(base, ast.Subscript):
+            base = base.value
+        if isinstance(base, ast.Name):
+            bases.add(base.id)
+    parents = [node for node in classes if node.name in bases and node.lineno > child.lineno]
+    if not parents:
+        return source
+
+    lines = list(io.StringIO(source))
+    first = start = _statement_start(child, lines)
+    stop = child.end_lineno
+    assert stop is not None
+    while start and lines[start - 1].startswith("#"):
+        start -= 1
+    if not start:
+        start = max(_file_directives(lines[:first]), default=-1) + 1
+    end = parents[-1].end_lineno
+    assert end is not None
+    lines[end - 1] = lines[end - 1].removesuffix("\n") + "\n"
+    return "".join(lines[:start] + lines[stop:end] + lines[start:stop] + lines[end:])
 
 
 def tidy_module(original: str | None, final: str, *, keep_header: bool) -> str:

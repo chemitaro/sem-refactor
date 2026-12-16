@@ -30,6 +30,7 @@ from rope.refactor.rename import Rename
 
 from .environment import Environment
 from .protocol import BackendError
+from .source import try_parse_module
 from .symbols import SymbolLocation
 from .workspace import OperationResult, ResourceEvent, Warning
 
@@ -39,6 +40,26 @@ def _resource_path(path: str) -> PurePosixPath:
     if relative.is_absolute() or ".." in relative.parts or not relative.name:
         raise ValueError(f"Invalid shadow resource: {path!r}")
     return relative
+
+
+class _SymbolMove(MoveGlobal):
+    def _get_moving_element_with_imports(self) -> Any:
+        # Rope 1.16 seeds the extracted fragment with all source globals. Its
+        # unused-import pass always keeps __all__ and everything exported by it.
+        # Only suppress that seed, never the exports of either real module.
+        original = ImportTools.get_from_import
+
+        def from_import(tools: ImportTools, resource: Any, name: Any) -> FromImport:
+            if resource == self.source and isinstance(name, list) and "__all__" in name:
+                fragment = try_parse_module(self._get_moving_element())
+                if fragment is not None and not any(
+                    isinstance(n, ast.Name) and n.id == "__all__" for n in ast.walk(fragment)
+                ):
+                    name = [item for item in name if item != "__all__"]
+            return original(tools, resource, name)
+
+        with patch.object(ImportTools, "get_from_import", from_import):
+            return super()._get_moving_element_with_imports()
 
 
 @dataclass(frozen=True)
@@ -111,7 +132,7 @@ class ProjectSession:
         previous_style = preferences.preferred_import_style
         preferences.preferred_import_style = "from-global"
         try:
-            changes = MoveGlobal(self._project, resource, offset).get_changes(target)
+            changes = _SymbolMove(self._project, resource, offset).get_changes(target)
         finally:
             preferences.preferred_import_style = previous_style
         return self.apply_changes(ShadowChanges(self._project, changes))

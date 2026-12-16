@@ -509,3 +509,73 @@ def test_move_symbol_formats_python_through_cli_and_apply(
         timeout=10,
     )
     assert _files(target) == expected | {".gitignore": before[".gitignore"]}
+
+
+@pytest.mark.parametrize("exports", ["", '__all__ = ["OtherError"]\n'], ids=["plain", "exports"])
+def test_move_symbol_to_base_module(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], exports: str
+) -> None:
+    target = tmp_path / "target"
+    pkg = target / "pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").touch()
+    base = "class SemanticError(Exception):\n    pass\n"
+    child = "class InternalDataInconsistencyError(SemanticError):\n    pass\n"
+    (pkg / "base_exceptions.py").write_text(base)
+    other = "class OtherError(SemanticError):\n    pass\n" if exports else ""
+    (pkg / "internal_exceptions.py").write_text(
+        "from pkg.base_exceptions import SemanticError\n"
+        + exports
+        + "\n\n"
+        + child
+        + "\n\n"
+        + other
+    )
+    (pkg / "user.py").write_text(
+        "from pkg.internal_exceptions import InternalDataInconsistencyError\n"
+        "error = InternalDataInconsistencyError()\n"
+    )
+    subprocess.run(["git", "init", "-q", str(target)], check=True)
+    subprocess.run(["git", "-C", str(target), "add", "."], check=True)
+    before = _files(target)
+    status, preview = invoke(
+        capsys,
+        "move-symbol",
+        "--root",
+        str(target),
+        "--language",
+        "python",
+        "--from",
+        "pkg/internal_exceptions.py",
+        "--symbol",
+        "InternalDataInconsistencyError",
+        "--to",
+        "pkg/base_exceptions.py",
+        "--json",
+    )
+    assert _files(target) == before
+    assert status == 0 and preview["ok"], preview
+    status, applied = invoke(
+        capsys, "apply", "--root", str(target), "--plan", preview["result"]["plan_id"], "--json"
+    )
+    assert status == 0 and applied["ok"], applied
+    assert (pkg / "base_exceptions.py").read_text() == base + "\n\n" + child
+    source = (pkg / "internal_exceptions.py").read_text()
+    assert "InternalDataInconsistencyError" not in source
+    assert exports in source and other in source
+    assert (pkg / "user.py").read_text() == (
+        "from pkg.base_exceptions import InternalDataInconsistencyError\n"
+        "error = InternalDataInconsistencyError()\n"
+    )
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            "from pkg.user import error; from pkg.base_exceptions import SemanticError; "
+            "assert type(error).__bases__ == (SemanticError,); import pkg.internal_exceptions",
+        ],
+        cwd=target,
+        check=True,
+    )

@@ -2,20 +2,36 @@
   "schema": "specdock.todo/v1",
   "id": "t-hmn8",
   "title": "APIFY_API_TOKEN と BING_SUBSCRIPTION_KEY の失効と再発行",
-  "kind": "operate",
+  "kind": "decide",
   "status": "open",
   "created_at": "2026-12-04T12:56:52Z",
-  "updated_at": "2026-12-04T12:56:52Z",
+  "updated_at": "2026-12-16T07:19:50Z",
   "origin": {
     "by": "human",
     "role": null
   },
-  "body": "iss-00015 の e2e テストの初回の失敗表示で、2つの値が Codex の会話に入った（2026-12-04）。Git・作業ツリー・SpecDock・GitHub には値なしを統括が確認済み。本人が後で差し替えると回答済み。",
-  "options": [],
-  "recommendation": null,
-  "reply_to": null,
-  "effort": null,
-  "due": "2026-12-04T16:56:52Z",
+  "body": "1. 何を決めるか：12/04 に Codex の会話に表示された2つの鍵（APIFY_API_TOKEN、BING_SUBSCRIPTION_KEY）を、失効・再発行したか。\n\n2. 背景と事実：sem-refactor の iss-00015 の e2e テストの初回の失敗表示で、2つの値が Codex の会話（手元の会話記録）に入った。Git・作業ツリー・SpecDock・GitHub には値がないことを統括が確認済み。本人は「後で差し替える」と回答済み。エージェントは鍵の発行元の管理画面に入れないため、差し替えたかを確かめられない。\n\n3. 選択肢ごとの影響：\n   - done（差し替え済み）：この todo を閉じる。\n   - later（まだ。差し替える）：期限を延ばして残す。それまで値は会話記録に残ったまま有効。\n   - keep（差し替えない）：会話記録が手元だけで外に出ていないと判断して、そのまま使う。この todo を閉じる。\n\n4. 分析と推奨：推奨は later→done（差し替える）。値は手元の会話記録に残り、会話記録は検索の索引などにも取り込まれ得るため、失効させて再発行する方が安全。どちらも数分の操作。\n\n5. 止まる仕事と進める仕事：止まる仕事はない。\n\n6. 期限と答えた後：期限は 12/20。答えたら CTO が todo を閉じる（later なら期限を延ばす）。再発行した新しい値は、エージェントに渡さず本人の設定の場所に置く。\n",
+  "options": [
+    {
+      "key": "done",
+      "text": "差し替え済み"
+    },
+    {
+      "key": "later",
+      "text": "まだ。これから差し替える"
+    },
+    {
+      "key": "keep",
+      "text": "差し替えない"
+    }
+  ],
+  "recommendation": {
+    "key": "later",
+    "reason": "値が手元の会話記録に残っており、失効させて再発行する方が安全。数分の操作"
+  },
+  "reply_to": "CTO",
+  "effort": "10m",
+  "due": "2026-12-20T14:59:59Z",
   "snooze_until": null,
   "scopes": {
     "related": [],
@@ -34,6 +50,23 @@
       "target": null,
       "note": null,
       "fields": []
+    },
+    {
+      "at": "2026-12-16T07:19:50Z",
+      "by": "agent",
+      "role": "CTO",
+      "action": "updated",
+      "target": null,
+      "note": "棚卸し（12/16）：決定シートに書き直し、期限を更新",
+      "fields": [
+        "body",
+        "kind",
+        "due",
+        "reply_to",
+        "effort",
+        "options",
+        "recommendation"
+      ]
     }
   ]
 }

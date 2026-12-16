@@ -1,6 +1,6 @@
 package spec
 steps: {
- "S-01": {title: "親の定義後に移動し不要な逆向き依存を防ぐ", realizes: ["R-01","R-02","F-01"], status: "doing", session: "impl", text: "合成入力で CLI の Red を確認し、定義順と依存を順に修正。実際の import と全試験で確認する。"}
+ "S-01": {title: "親の定義後に移動し不要な逆向き依存を防ぐ", realizes: ["R-01","R-02","F-01"], status: "done", session: "impl", text: "合成入力で CLI の Red を確認し、定義順と依存を順に修正。実際の import と全試験で確認する。"}
 }
 tests: {
  "T-01": {title: "親子の移動を preview・apply し参照元から読み込む", verifies: ["R-01"]}

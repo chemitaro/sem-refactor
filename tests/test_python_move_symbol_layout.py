@@ -161,3 +161,16 @@ def test_move_function_restores_docstring_below_the_shebang_and_encoding(target:
     encoding, _ = tokenize.detect_encoding(BytesIO(edits["b.py"].encode("utf-8")).readline)
     assert encoding == "iso-8859-1"
     assert ast.get_docstring(ast.parse(edits["b.py"])) == "Dest."
+
+
+def test_move_subclass_after_last_base_with_decorator_and_comment(target: Path) -> None:
+    moved = "# Child documentation\n@decorate\nclass Child(First, Second): pass\n"
+    (target / "a.py").write_text("from b import First, Second, decorate\n\n" + moved)
+    header = '"""Bases."""\n\n\ndef decorate(cls): return cls\n\n\n'
+    bases = "class First: pass\n\n\nclass Second: pass"
+    (target / "b.py").write_text(header + bases)
+
+    plan = _plan(target, "Child")
+
+    edits = {edit.path: edit.new_content for edit in plan.edits}
+    assert edits["b.py"] == header + bases + "\n\n\n" + moved

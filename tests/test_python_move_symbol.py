@@ -616,3 +616,34 @@ def test_move_symbol_reports_removal_of_unused_source_and_client_imports(target:
             "path": "src/pkg/client.py",
         },
     )
+
+
+@pytest.mark.parametrize("exports", ["", "__all__ = []\n"])
+def test_move_symbol_keeps_one_way_import(target: Path, exports: str) -> None:
+    put(target, "a.py", "from b import Base\n" + exports + "class Keep(Base): pass\nvalue = 2\n")
+    put(target, "b.py", "class Base: pass\n")
+    reply = run_python_backend(target.parent, move_request(target))
+    assert reply.returncode == 0, (reply.stdout, reply.stderr)
+    decoded = backend._decode_response(reply.stdout, "move-symbol", reply.returncode)  # pyright: ignore[reportPrivateUsage]
+    edits = {edit.path: edit.new_content for edit in parse_change_plan(decoded["plan"]).edits}
+    assert "from b import Base" in edits["a.py"]
+    assert edits["b.py"] == "value = 2\n\n\nclass Base: pass\n"
+
+
+@pytest.mark.parametrize("dependency", ["constant", "__all__"])
+def test_move_symbol_keeps_real_back_dependency(target: Path, dependency: str) -> None:
+    put(
+        target,
+        "a.py",
+        (
+            "from b import Base\n"
+            "__all__ = ['Keep']\n"
+            "constant = 1\n"
+            "class Keep(Base): pass\n"
+            f"class Child(Base):\n    code = {dependency}\n"
+        ),
+    )
+    put(target, "b.py", "class Base: pass\n")
+    error = move_error(target, move_request(target, symbol="Child"))
+    assert error.code == "UNSUPPORTED_TARGET"
+    assert error.details["reason"] == "circular_import"

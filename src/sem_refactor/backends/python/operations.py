@@ -3,7 +3,7 @@ import stat
 from pathlib import Path, PurePosixPath
 
 from .environment import Environment, resolve_environment
-from .layout import tidy_module
+from .layout import place_after_bases, tidy_module
 from .movefile import ImportChange, check_imports, validate_move
 from .protocol import BackendError, Request
 from .source import decode_source
@@ -189,7 +189,10 @@ def move_symbol(request: Request, cwd: Path) -> dict[str, object]:
                 final = project.read_source(path)
                 original_bytes = originals.get(path)
                 original = decode_source(original_bytes) if original_bytes is not None else None
-                tidied = tidy_module(original, final, keep_header=path == move.destination)
+                ordered = (
+                    place_after_bases(final, move.symbol) if path == move.destination else final
+                )
+                tidied = tidy_module(original, ordered, keep_header=path == move.destination)
                 if tidied != final:
                     tidied_sources[path] = tidied
             if tidied_sources:

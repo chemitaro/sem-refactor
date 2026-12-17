@@ -148,6 +148,18 @@ def test_rewrite_import_spellings(
             "    from .b import (\n        value,  # noqa: E501\n    )\n",
         ),
         (
+            "src/pkg/client.py",
+            "from .a import (  # retain\n    value,\n); run()\n",
+            "from .b import (  # retain\n    value,\n); run()\n",
+        ),
+        (
+            "src/pkg/client.py",
+            "from .a import \\\n    (  # isort: skip\n        value,  # moved\n"
+            "        keep,  # retained\n    )\n",
+            "from .a import (  # isort: skip\n    keep,  # retained\n)\n"
+            "from .b import (\n    value,  # moved\n)\n",
+        ),
+        (
             "src/pkg/b.py",
             "from .a import (\n    keep,  # noqa: F401\n    value,  # noqa: E501\n)\n",
             "from .a import (\n    keep,  # noqa: F401\n)\n",

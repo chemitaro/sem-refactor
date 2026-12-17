@@ -661,8 +661,9 @@ def _import_comments(
     """Attribute each comment inside an import to its opening line or to one imported name.
 
     A comment belongs to a name when that name is the only one on the comment's line and ends
-    before it; it is the opening comment when it precedes every name on the first line. Any
-    other comment has no owner that a split could keep, so the import is refused.
+    before it; it is the opening comment when it follows the opening parenthesis and precedes
+    every name. Any other comment has no owner that a split could keep, so the import is
+    refused.
     """
     spans: list[tuple[int, int, int]] = []
     for index, alias in enumerate(node.names):
@@ -679,7 +680,7 @@ def _import_comments(
         row = node.lineno + token.start[0] - 1
         col = token.start[1] + (column if token.start[0] == 1 else 0)
         owners = {index for index, line, _ in spans if line == row}
-        if not owners and row == node.lineno and lines[row - 1][:col].rstrip().endswith("("):
+        if not owners and (row, col) < spans[0][1:] and lines[row - 1][:col].rstrip().endswith("("):
             opening = token.string
             continue
         if len(owners) != 1:
@@ -708,9 +709,9 @@ def _render_import(
     module, names = statement
     positions = {id(alias): index for index, alias in enumerate(node.names)}
     owned = [comments.get(positions[id(alias)]) for alias in names]
-    if not any(owned):
-        text = _import_text(module, names)
-        return f"{text}  {opening}" if opening else text
+    if not any(owned) and not opening:
+        # A comment ends its line, so it is never put before code that may follow the import.
+        return _import_text(module, names)
     head = f"from {module} import ({f'  {opening}' if opening else ''}"
     body = [
         f"{indent}    {_alias_text(alias)},{f'  {comment}' if comment else ''}"

@@ -1,15 +1,15 @@
 package spec
 steps: {
- "S-03": {title: "型依存をガード内に保つ", realizes: ["R-03"], status: "todo", session: "impl", text: "合成コードで移動後の import 元、ガードと読み込みを確かめる。"}
- "S-04": {title: "追加した import の検証", realizes: ["R-04"], status: "todo", session: "impl", text: "結果検査で欠落と型専用を拒否し、正しい再公開を許すことを確認。全試験を実施。"}
- "S-01": {title: "変更ファイルの先頭を保護", realizes: ["R-01"], status: "todo", session: "impl", text: "合成入力で preview と apply を試し、各ファイルの先頭順とコンパイル成功を確認。"}
- "S-02": {title: "構文違反の計画を拒否", realizes: ["R-02","F-01"], status: "todo", session: "impl", text: "書換え結果に構文違反を与え、計画失敗と診断を確認する。変更なしの対照と全試験も確認。"}
+ "S-01": {title: "変更ファイルの先頭を保護", realizes: ["R-01"], status: "done", session: "impl", text: "合成入力で preview と apply を試し、各ファイルの先頭順とコンパイル成功を確認。"}
+ "S-02": {title: "構文違反の計画を拒否", realizes: ["R-02","F-01"], status: "done", session: "impl", text: "書換え結果に構文違反を与え、計画失敗と診断を確認する。変更なしの対照と全試験も確認。"}
+ "S-03": {title: "型依存をガード内に保つ", realizes: ["R-03"], status: "done", session: "impl", text: "合成コードで移動後の import 元、ガードと読み込みを確かめる。"}
+ "S-04": {title: "追加した import の検証", realizes: ["R-04"], status: "doing", session: "impl", text: "結果検査で欠落と型専用を拒否し、正しい再公開を許すことを確認。全試験を実施。"}
 }
 tests: {
- "T-03": {title: "型専用の依存を持つクラスを移動し実行時に読み込む", verifies: ["R-03"]}
- "T-04": {title: "追加した名前の欠落、型専用、定義と再公開を区別", verifies: ["R-04"]}
  "T-01": {title: "移動先・移動元・参照元のヘッダーと import の順序", verifies: ["R-01"]}
  "T-02": {title: "変更した結果だけを検査し、文法違反や future の位置違反で計画が返らない", verifies: ["R-02","F-01"]}
+ "T-03": {title: "型専用名を注釈に使うクラスを future 文のない既存・新規の移動先へ移し、future annotations の配置と実行時の読み込みを確認。別名、既存ガード、衝突の拒否も確認", verifies: ["R-03"]}
+ "T-04": {title: "追加した名前の欠落、型専用、定義、再公開、動的生成の区別", verifies: ["R-04"]}
 }
 execution: sessions: {
  spec: {task: "仕様", provider: "codex", model: "gpt-6.3-astra", effort: "high", rationale: "統括指定"}

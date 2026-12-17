@@ -355,6 +355,9 @@ def _unparsable_files(originals: Mapping[str, bytes]) -> list[dict[str, object]]
                     "message": str(error),
                 }
             )
+        except Exception:
+            # Another Rope failure has no scan position to report; keep collecting.
+            continue
     return failures
 
 

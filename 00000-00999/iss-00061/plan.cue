@@ -1,8 +1,8 @@
 package spec
 steps: {
-	"S-01": {title: "テスト先行で文全体のコメントを分割後のすべての文に写す", realizes: ["R-01", "R-02", "R-03", "R-05", "F-01"], status: "todo", session: "impl"}
-	"S-02": {title: "テスト先行でコメントの消失の警告を足す", realizes: ["R-04"], status: "todo", after: ["S-01"], session: "impl"}
-	"S-03": {title: "README と reference を更新する", realizes: ["R-06"], status: "todo", after: ["S-02"], session: "impl"}
+	"S-01": {title: "テスト先行で文全体のコメントを分割後のすべての文に写す", realizes: ["R-01", "R-02", "R-03", "R-05", "F-01"], status: "done", session: "impl"}
+	"S-02": {title: "テスト先行でコメントの消失の警告を足す", realizes: ["R-04"], status: "done", after: ["S-01"], session: "impl"}
+	"S-03": {title: "README と reference を更新する", realizes: ["R-06"], status: "done", after: ["S-02"], session: "impl"}
 }
 tests: {
 	"T-01": {title: "開き括弧、1行の末尾、閉じ括弧の後のコメントが分割後のすべての文に付く（利用者の再現の形を含む）", verifies: ["R-01"]}

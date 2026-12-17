@@ -1,6 +1,6 @@
 package spec
 steps: {
-	"S-01": {title: "テスト先行で案内を足し、回避策を確かめ、文書を更新する", realizes: ["R-01", "R-02", "R-03", "R-04", "F-01"], status: "todo", session: "impl"}
+	"S-01": {title: "テスト先行で案内を足し、回避策を確かめ、文書を更新する", realizes: ["R-01", "R-02", "R-03", "R-04", "F-01"], status: "done", session: "impl"}
 }
 tests: {
 	"T-01": {title: "source_not_in_package と destination_not_in_package の hint、および import_root（__init__.py のないディレクトリが複数並ぶ場合を含む）", verifies: ["R-01", "R-02", "F-01"]}

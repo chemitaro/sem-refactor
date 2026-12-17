@@ -1,23 +1,8 @@
 package spec
-
-// 設計（Issue）。型 specdock/v1。
-
-// 設計目標、今の状態と、この Issue の後の状態（任意）。
-// goals: ["..."]
-// current: "..."
-// target:  "..."
-
-// 設計の単位（責務、interface、data など）。番号（D-01、…）をキーにする。
-// title と satisfies（満たす要件・失敗の条件の番号）が必須。
-// standard 以上では、すべての要件に、それを満たす設計が要る。
+current: "移動先だけにあるヘッダー復元は文の文字列一致に依存する。ast.parse だけでは future 文の位置違反を検出できない。"
 design: {
-	// "D-01": {
-	// 	title:     "〜の部品"
-	// 	text:      "責務と interface"
-	// 	satisfies: ["R-01"]
-	// }
+ "D-03": {title: "型専用依存の移送", satisfies: ["R-03"], text: "移動前 AST の TYPE_CHECKING と typing.TYPE_CHECKING を調べる。移動定義が使う型専用名について Rope が生成する実行時 import を除き、元の import 先を解決してガード内に置く。既存の型用 import を再利用し、衝突・曖昧な場合は拒否。遅延評価が必要な注釈に注意する。"}
+ "D-04": {title: "実行時の名前解決", satisfies: ["R-04"], text: "最終 AST から型ガードを除外し、新規の実行時 import を元との差で識別。ローカル定義、再公開、パッケージのサブモジュールを照合し、欠落なら UNSUPPORTED_TARGET。対象コードを実行しない静的検査とし、対象外の外部ライブラリや動的生成の完全な解決は保証しない。"}
+ "D-01": {title: "影のファイルで先頭を整える", satisfies: ["R-01"], text: "Rope 後、変更した各モジュールの AST と元のヘッダーを照合する。絶対 import の future 文を通常の import と区別し、先頭コメント、docstring、複数行の文を保って順序を復元する。参照元には不要な空白整形を行わない。"}
+ "D-02": {title: "最終バイト列の検査", satisfies: ["R-02","F-01"], text: "move-symbol の結果検査で元と異なる .py と .pyi の全てを compile の exec モード、dont_inherit=True で検査し、実行しない。SyntaxError を既存の UNSUPPORTED_SYNTAX に変換し、計画の保存前に止める。"}
 }
-
-// 移行・互換性、リスク（任意）。
-// compatibility: "..."
-// risks: ["..."]

@@ -277,8 +277,9 @@ def test_reference_lists_move_file_reason_hints() -> None:
     reasons = {
         line.split("|")[1].strip(" `") for line in table.splitlines() if line.startswith("| `")
     }
-    assert reasons == set(REASON_HINTS["move-file"])
+    assert reasons == set(REASON_HINTS["move-file"]) | set(REASON_HINTS["move-symbol"])
     assert "move-file" in table
+    assert "move-symbol" in table
 
 
 def test_skill_reads_hints_and_explains_package_layout_refusals() -> None:

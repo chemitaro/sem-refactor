@@ -202,6 +202,67 @@ def test_move_symbol_checks_source_bindings(
         assert error.details["path"] == "a.py"
 
 
+SETTINGS = (
+    "class Settings:\n"
+    "    RESET_TTL_SECONDS = 60\n"
+    "    LIMIT: int = 3\n"
+    "    def reset(self):\n"
+    "        return self.RESET_TTL_SECONDS\n"
+    "class Other:\n"
+    "    LIMIT = 5\n"
+    "value = 1\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("symbol", "classes", "line"),
+    [
+        ("Settings.RESET_TTL_SECONDS", ["Settings"], 2),
+        ("RESET_TTL_SECONDS", ["Settings"], 2),
+        ("Settings.LIMIT", ["Settings"], 3),
+        ("Other.LIMIT", ["Other"], 7),
+        ("LIMIT", ["Settings", "Other"], 3),
+        ("Settings.reset", ["Settings"], 4),
+    ],
+)
+def test_move_symbol_refuses_class_attributes(
+    target: Path, symbol: str, classes: list[str], line: int
+) -> None:
+    put(target, "a.py", SETTINGS)
+    error = move_error(target, move_request(target, symbol=symbol))
+    assert error.code == "UNSUPPORTED_TARGET"
+    assert error.details == {
+        "path": "a.py",
+        "reason": "class_attribute_not_supported",
+        "symbol": symbol,
+        "classes": classes,
+        "line": line,
+    }
+    assert classes[0] in error.message
+    assert error.hint == backend.REASON_HINTS["move-symbol"]["class_attribute_not_supported"]
+
+
+@pytest.mark.parametrize(
+    ("symbol", "code"),
+    [
+        ("Settings.missing", "INVALID_REQUEST"),
+        ("value.real", "INVALID_REQUEST"),
+        ("Missing.LIMIT", "INVALID_REQUEST"),
+        ("Settings.reset.x", "INVALID_REQUEST"),
+        ("Settings.class", "INVALID_REQUEST"),
+        ("missing", "SYMBOL_NOT_FOUND"),
+    ],
+)
+def test_move_symbol_keeps_other_dotted_and_missing_errors(
+    target: Path, symbol: str, code: str
+) -> None:
+    put(target, "a.py", SETTINGS)
+    error = move_error(target, move_request(target, symbol=symbol))
+    assert error.code == code
+    if code == "INVALID_REQUEST":
+        assert error.details == {"field": "symbol"}
+
+
 @pytest.mark.parametrize(
     ("content", "line"),
     [

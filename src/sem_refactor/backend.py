@@ -115,6 +115,13 @@ REASON_HINTS: dict[str, dict[str, str]] = {
             "make the move by hand."
         ),
     },
+    "move-symbol": {
+        "class_attribute_not_supported": (
+            "The symbol is an attribute of a class (details.classes, details.line), and "
+            "move-symbol moves only top-level classes, functions, and assignments. Move class "
+            "attributes and update their references by hand, then verify."
+        ),
+    },
 }
 
 

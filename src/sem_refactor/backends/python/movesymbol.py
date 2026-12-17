@@ -63,12 +63,42 @@ def _assignment_value(node: ast.stmt) -> ast.expr | None:
     return None
 
 
+def _refuse_class_attribute(
+    module: ast.Module, path: str, symbol: str, owner: str | None, name: str
+) -> None:
+    owners: dict[str, int] = {}
+    for binding in bindings(module.body):
+        if not isinstance(binding.node, ast.ClassDef) or (
+            owner is not None and not _same_name(binding.name, owner)
+        ):
+            continue
+        members = [item for item in bindings(binding.node.body) if _same_name(item.name, name)]
+        if members:
+            owners.setdefault(binding.name, members[0].node.lineno)
+    if not owners:
+        return
+    classes = list(owners)
+    raise BackendError(
+        "UNSUPPORTED_TARGET",
+        f"Cannot move symbol: {name} is an attribute of class {', '.join(classes)}; "
+        "move-symbol moves only top-level symbols",
+        {
+            "path": path,
+            "reason": "class_attribute_not_supported",
+            "symbol": symbol,
+            "classes": classes,
+            "line": owners[classes[0]],
+        },
+    )
+
+
 def _selected_statement(
     module: ast.Module, path: str, symbol: str
 ) -> tuple[ast.stmt, SymbolLocation]:
     scope = bindings(module.body)
     matches = [binding for binding in scope if _same_name(binding.name, symbol)]
     if not matches:
+        _refuse_class_attribute(module, path, symbol, None, symbol)
         candidates = list(
             dict.fromkeys(
                 binding.name for binding in scope if not isinstance(binding.node, ast.alias)
@@ -818,6 +848,10 @@ def _read_module(root: Path, path: str) -> ast.Module:
     return parse_module(content, path)
 
 
+def _invalid_symbol() -> NoReturn:
+    raise BackendError("INVALID_REQUEST", "Expected a Python identifier", {"field": "symbol"})
+
+
 def validate_move_symbol(
     root: Path,
     source: str,
@@ -825,8 +859,9 @@ def validate_move_symbol(
     destination: str,
     source_folders: tuple[str, ...],
 ) -> SymbolMove:
-    if not _identifier(symbol):
-        raise BackendError("INVALID_REQUEST", "Expected a Python identifier", {"field": "symbol"})
+    parts = symbol.split(".")
+    if not all(_identifier(part) for part in parts) or len(parts) > 2:
+        _invalid_symbol()
     normalized = unicodedata.normalize("NFKC", symbol)
     _check_source(root, source)
     if destination == source:
@@ -844,6 +879,10 @@ def validate_move_symbol(
         _invalid_path(destination, "not_a_module_path", "to")
     exists = _destination_exists(root, destination)
     original = _read_module(root, source)
+    if len(parts) == 2:
+        owner, name = normalized.split(".")
+        _refuse_class_attribute(original, source, symbol, owner, name)
+        _invalid_symbol()
     selected, location = _selected_statement(original, source, normalized)
     move = SymbolMove(
         source,

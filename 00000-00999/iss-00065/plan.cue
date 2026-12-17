@@ -1,8 +1,8 @@
 package spec
 steps: {
-	"S-01": {title: "テスト先行で rename と move-symbol に注釈付きの引数のパッチを当てる", realizes: ["R-01"], status: "todo", session: "impl"}
-	"S-02": {title: "テスト先行で解析できないファイルをすべて集めて拒否する", realizes: ["R-02", "F-01"], status: "todo", after: ["S-01"], session: "impl"}
-	"S-03": {title: "案内と文書", realizes: ["R-03"], status: "todo", after: ["S-02"], session: "impl"}
+	"S-01": {title: "テスト先行で rename と move-symbol に注釈付きの引数のパッチを当てる", realizes: ["R-01"], status: "done", session: "impl"}
+	"S-02": {title: "テスト先行で解析できないファイルをすべて集めて拒否する", realizes: ["R-02", "F-01"], status: "done", after: ["S-01"], session: "impl"}
+	"S-03": {title: "案内と文書", realizes: ["R-03"], status: "done", after: ["S-02"], session: "impl"}
 }
 tests: {
 	"T-01": {title: "利用者の形の最小の再現で rename-symbol と move-symbol が成功する", verifies: ["R-01"]}

@@ -23,5 +23,13 @@ failures: {
  "F-07": {title: "名前の衝突と循環は拒否", text: "B に同名がある NAME_CONFLICT。m1 が B を import し m2 が m1 を import する等の実行時の新規循環は circular_import。B が対象外の種類のクラスなら unsupported_destination_class。"}
 }
 constraints: ["対象に書かず、影で計画し、既存の計画保存・hash 検査・boundary・leftover の検査を使う。", "疑わしければ拒否する（偽の拒否は許し、誤った書き換えは許さない）。拒否は全ての site を details に並べる。"]
-decisions: ["move-symbol を拡張せず別の操作にする。引数（--class、複数の --symbol）と拒否の規則が違うため。"]
-questions: ["CTO: 第2段階として self.X・cls.X を B.X に書き換える（A の階層に上書き・代入・__getattr__ がないと証明できる場合）を入れるか。利用者の実例でこれが多いかは未確認。", "CTO: A に旧名を別名（X = B.X）で残すモードを入れるか。動的参照を安全にできるが、移行が完了しない。"]
+decisions: [
+ "move-symbol を拡張せず別の操作にする。引数（--class、複数の --symbol）と拒否の規則が違うため。",
+ "CTO 決定（2026-12-17）: 第1段階を仕様どおり実装する。",
+ "CTO 決定（2026-12-17）: self.X・cls.X は第1段階では書き換えず、F-02 のとおり全ての site を示して拒否する。",
+ "CTO 決定（2026-12-17）: 旧名を A に別名で残すモードは第1段階に入れない。",
+]
+followups: [
+ "self.X・cls.X を B.X に書き換える（A の階層に上書き・代入・__getattr__ がないと証明できる場合）。",
+ "A に旧名を別名（X = B.X）で残すモード。動的参照を安全にできるが、移行が完了しない。",
+]

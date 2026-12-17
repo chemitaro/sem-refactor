@@ -17,7 +17,7 @@ tests: {
  "T-08": {title: "無関係のクラスの同名属性は続行、解決できない受け手は拒否", verifies: ["F-04"]}
  "T-09": {title: "残る属性への依存、名前の衝突、循環、対象外の B の拒否", verifies: ["F-06", "F-07"]}
 }
-exit: "CTO の判断の後に実装する。questions の2点の決定で S-02・S-03 の範囲が変わる。"
+exit: "4手順の完了、最終品質ゲートの合格、PR の CI の合格。マージは CTO。"
 execution: sessions: {
  spec: {task: "仕様化", provider: "claude", model: "claude-opus-5-5", effort: "medium", rationale: "統括の起動の値"}
  impl: {task: "実装", provider: "codex", model: "未定", effort: "未定", rationale: "実装の開始時に policy で決める"}

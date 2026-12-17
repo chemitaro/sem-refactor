@@ -2,6 +2,7 @@ import errno
 import stat
 from pathlib import Path, PurePosixPath
 
+from .comments import removed_comments
 from .environment import Environment, resolve_environment
 from .evaluation import place_after_dependencies
 from .layout import order_future_imports, tidy_module
@@ -114,14 +115,18 @@ def move_file(request: Request, cwd: Path) -> dict[str, object]:
                     warnings.extend(renamed.warnings)
                 current = destination
         paths = final_paths(originals, tuple(events))
-        check_imports(
-            (
-                ImportChange(original, content, path, (shadow / path).read_bytes())
-                for path, original in paths.items()
-                if original is not None and (content := originals[original]) is not None
-            ),
-            env.source_folders,
-            *move.module_names(),
+        changes = [
+            ImportChange(original, content, path, (shadow / path).read_bytes())
+            for path, original in paths.items()
+            if original is not None and (content := originals[original]) is not None
+        ]
+        check_imports(changes, env.source_folders, *move.module_names())
+        warnings.extend(
+            removed_comments(
+                ([(change.original_path, change.original)], [change.content])
+                for change in changes
+                if change.content != change.original
+            )
         )
         return OperationResult(tuple(events), tuple(warnings))
 
@@ -219,8 +224,21 @@ def move_symbol(request: Request, cwd: Path) -> dict[str, object]:
                 for path, content in tidied_sources.items():
                     changes.edit(path, content)
                 events.extend(project.apply_changes(changes))
-        warnings = move.check_result(originals, before_rope, _python_sources(shadow))
-        return OperationResult(tuple(events), warnings)
+        final = _python_sources(shadow)
+        warnings = move.check_result(originals, before_rope, final)
+        pooled = sorted({move.source, move.destination})
+        groups = [
+            ([(path, originals[path])], [content])
+            for path, content in sorted(final.items())
+            if path not in pooled and path in originals and content != originals[path]
+        ]
+        groups.append(
+            (
+                [(path, originals[path]) for path in pooled if path in originals],
+                [final[path] for path in pooled if path in final],
+            )
+        )
+        return OperationResult(tuple(events), warnings + removed_comments(groups))
 
     result = build_plan(request.root, cwd, request.started_at_ns, environment, operate)
     return {

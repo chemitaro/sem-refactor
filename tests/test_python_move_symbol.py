@@ -454,6 +454,8 @@ def test_move_symbol_checks_shadow_rules(
     details: dict[str, object] = {"reason": reason, "path": path}
     if line is not None:
         details["line"] = line
+    if reason == "source_not_in_package":
+        details["import_root"] = path
     error = move_error(target, request)
     assert (error.code, error.details) == ("UNSUPPORTED_TARGET", details)
 

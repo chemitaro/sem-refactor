@@ -262,3 +262,20 @@ def test_move_rejects_unrelated_guarded_definition(target: Path) -> None:
     payload = json.loads(result.stdout)
     assert not payload["ok"] and "plan" not in payload
     assert payload["error"]["details"]["reason"] == "destination_name_collision"
+
+
+def test_move_refuses_to_promote_from_a_guarded_import_with_an_inner_comment(
+    target: Path,
+) -> None:
+    (target / "a.py").write_text(
+        "from datetime import date as Day\n\ndef today(): return Day.today()\n"
+    )
+    (target / "b.py").write_text(
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n"
+        "    from datetime import (  # keep\n        date as Day,\n        time,\n    )\n"
+    )
+    result = run_python_backend(target.parent, move_request(target, symbol="today"))
+    payload = json.loads(result.stdout)
+    assert not payload["ok"] and "plan" not in payload
+    assert payload["error"]["details"]["reason"] == "import_not_rewritable"

@@ -4,9 +4,9 @@ assurance: {level: "light", reason: "拒否の案内文の追加と文書のみ�
 purpose: "__init__.py のないディレクトリ（pytest のテストのディレクトリなど）にある移動元からの move-symbol の拒否で、理由と回避策を案内する。"
 background: "移動元のディレクトリに __init__.py がないと UNSUPPORTED_TARGET（source_not_in_package）になるが、hint は汎用の文だけだった。"
 requirements: {
-	"R-01": {title: "move-symbol の source_not_in_package の案内", text: "error.hint は、__init__.py のないディレクトリのモジュールは import の名前が実行のしかた（pytest の rootdir と import mode、sys.path）で変わり、安全に決められないので拒否することと、回避策（そのディレクトリのモジュールを基本名で import する構成、たとえば pytest の既定の prepend モードなら、既存の source root に加えて details.path を --source-root に渡す。--source-root を渡すと既定の source root は置き換わるので、既存のものも並べる。通常のパッケージにするなら __init__.py を足す）を示す。"}
+	"R-01": {title: "move-symbol の source_not_in_package の案内", text: "拒否の details に、従来の path（source folder から下って最初の __init__.py のないディレクトリ）に加えて import_root（移動元のモジュールに最も近い、__init__.py のないディレクトリ。pytest の prepend モードの basedir に当たり、移動元はそこから下が通常のパッケージである）を入れる。error.hint は、__init__.py のないディレクトリのモジュールは import の名前が実行のしかた（pytest の rootdir と import mode、sys.path）で変わり、安全に決められないので拒否することと、回避策（そのディレクトリのモジュールを import_root からの名前で import する構成、たとえば pytest の既定の prepend モードなら、既存の source root に加えて details.import_root を --source-root に渡す。--source-root を渡すと既定の source root は置き換わるので、既存のものも並べる。通常のパッケージにするなら __init__.py を足す）を示す。"}
 	"R-02": {title: "move-symbol の destination_not_in_package の案内", text: "error.hint は __init__.py を足すか、パッケージの中の移動先を選ぶよう案内する。"}
-	"R-03": {title: "回避策が通ること", text: "移動元のディレクトリを --source-root に足すと、移動と基本名の import の書き換えが成功する。"}
+	"R-03": {title: "回避策が通ること", text: "details.import_root を --source-root に足すと、移動と、import_root からの名前による import の書き換えが成功する。__init__.py のないディレクトリが複数並ぶ場合（app/tests と app/tests/unit の両方にない）も、import_root は移動元のディレクトリを指し、回避策が通る。"}
 	"R-04": {title: "文書", text: "README と docs/reference.md の move-symbol の理由の表に記載する。"}
 }
 failures: {"F-01": {title: "__init__.py のないディレクトリの移動元は、従来どおり拒否する（計画は作らない）。"}}

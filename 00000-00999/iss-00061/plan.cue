@@ -6,7 +6,7 @@ steps: {
 }
 tests: {
 	"T-01": {title: "開き括弧、1行の末尾、閉じ括弧の後のコメントが分割後のすべての文に付く（利用者の再現の形を含む）", verifies: ["R-01"]}
-	"T-02": {title: "名前ごとのコメントと拒否の既存のテスト", verifies: ["R-02", "R-03", "F-01"]}
+	"T-02": {title: "名前ごとのコメントと拒否の既存のテスト、およびコメントを含む TYPE_CHECKING の import の統合が import_not_rewritable で拒否される新しいテスト", verifies: ["R-02", "R-03", "F-01"]}
 	"T-03": {title: "COMMENT_REMOVED の出る場合と出ない場合（単体と move-file・move-symbol の結合）", verifies: ["R-04"]}
 	"T-04": {title: "import の形を列挙し、コメントの保存または拒否を確かめる不変条件のテスト", verifies: ["R-05"]}
 	"T-05": {title: "文書の記載", verifies: ["R-06"]}

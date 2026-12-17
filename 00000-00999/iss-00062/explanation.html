@@ -17,7 +17,7 @@ status: 検証中
 ---
 
 ## 振る舞い
-`source_not_in_package` の hint は、そのディレクトリのモジュールを基本名で import する構成（pytest の既定の prepend モードなど）なら、既存の source root に加えて `details.path` を `--source-root` に渡すよう案内します。
+`source_not_in_package` の hint は、そのディレクトリのモジュールを基本名で import する構成（pytest の既定の prepend モードなど）なら、既存の source root に加えて `details.import_root`（移動元に最も近い __init__.py のないディレクトリ）を `--source-root` に渡すよう案内します。
 </script>
 <script src="../../../design-system/ds.js"></script>
 </head>

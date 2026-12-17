@@ -18,7 +18,7 @@ requirements: {
 	"R-02": {
 		title: "名前ごとのコメントは従来どおりその名前に付ける"
 		text:  "名前がその行の唯一の名前で、コメントがその名前の後にあり、文がその行で終わらないとき、コメントはその名前のもの（PR #56 の規則）。"
-		acceptance: ["既存の名前ごとのコメントのテストが変わらず通る"]
+		acceptance: ["名前ごとのコメントだけを持つ既存のテストの例が変わらず通る。開き括弧または閉じ括弧の後のコメントを先頭または最後の文だけに残すことを期待していた既存の例（test_rewrite_keeps_each_name_trailing_comment の `# isort: skip` と `# noqa: I001` の2例、test_rewrite_splits_aliases_preserving_other_names_and_indent の `# retain`）は、R-01 に合わせて期待値を改める"]
 	}
 	"R-03": {
 		title: "どちらにも分類できないコメントがあれば拒否する"

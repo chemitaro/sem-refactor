@@ -19,7 +19,7 @@ class _Segment:
     is_definition: bool
 
 
-def _statement_start(node: ast.stmt, lines: list[str]) -> int:
+def statement_start(node: ast.stmt, lines: list[str]) -> int:
     if not isinstance(node, _DEFINITIONS) or not node.decorator_list:
         return node.lineno - 1
     start = node.decorator_list[0].lineno - 1
@@ -32,7 +32,7 @@ def _statement_start(node: ast.stmt, lines: list[str]) -> int:
 def _segments(module: ast.Module, lines: list[str]) -> list[_Segment]:
     segments: list[_Segment] = []
     for node in module.body:
-        start = _statement_start(node, lines)
+        start = statement_start(node, lines)
         stop = node.end_lineno
         assert stop is not None
         is_definition = isinstance(node, _DEFINITIONS)
@@ -122,35 +122,16 @@ def _restore_header(lines: list[str], segments: list[_Segment], header: list[str
     return "".join(header_lines + moved_lines + lines[start:])
 
 
-def place_after_bases(source: str, symbol: str) -> str:
-    """Rope removes self imports but inserts the child before local base classes."""
-    module = try_parse_module(source)
-    if module is None:
-        return source
-    classes = [node for node in module.body if isinstance(node, ast.ClassDef)]
-    moved = [node for node in classes if node.name == symbol]
-    if len(moved) != 1:
-        return source
-    child = moved[0]
-    bases: set[str] = set()
-    for base in child.bases:
-        if isinstance(base, ast.Subscript):
-            base = base.value
-        if isinstance(base, ast.Name):
-            bases.add(base.id)
-    parents = [node for node in classes if node.name in bases and node.lineno > child.lineno]
-    if not parents:
-        return source
-
+def place_after(source: str, child: ast.stmt, dependency: ast.stmt) -> str:
     lines = list(io.StringIO(source))
-    first = start = _statement_start(child, lines)
+    first = start = statement_start(child, lines)
     stop = child.end_lineno
     assert stop is not None
     while start and lines[start - 1].startswith("#"):
         start -= 1
     if not start:
         start = max(_file_directives(lines[:first]), default=-1) + 1
-    end = parents[-1].end_lineno
+    end = dependency.end_lineno
     assert end is not None
     lines[end - 1] = lines[end - 1].removesuffix("\n") + "\n"
     return "".join(lines[:start] + lines[stop:end] + lines[start:stop] + lines[end:])
@@ -213,3 +194,44 @@ def tidy_module(original: str | None, final: str, *, keep_header: bool) -> str:
     if not segments and not nonblank:
         return ""
     return tidied if _nonblank_lines(io.StringIO(tidied)) == nonblank else final
+
+
+def order_future_imports(source: str) -> str:
+    """Rope can append inherited future statements after existing imports."""
+    if "__future__" not in source:
+        return source
+    module = try_parse_module(source)
+    if module is None:
+        return source
+    body = module.body[int(ast.get_docstring(module) is not None) :]
+    lines = list(io.StringIO(source))
+    insert = None
+    spans: list[tuple[int, int]] = []
+    for node in body:
+        if isinstance(node, ast.ImportFrom) and not node.level and node.module == "__future__":
+            if insert is not None:
+                assert node.end_lineno is not None
+                start = node.lineno - 1
+                if spans and start < spans[-1][1]:
+                    start = spans.pop()[0]
+                spans.append((start, node.end_lineno))
+        elif insert is None:
+            insert = statement_start(node, lines)
+    if insert is None or not spans:
+        return source
+    # Never move unrelated statements sharing a physical line. The final
+    # compile check will reject an unsafe result.
+    for start, stop in spans:
+        if any(
+            (n.end_lineno or n.lineno) > start
+            and n.lineno <= stop
+            and not (isinstance(n, ast.ImportFrom) and n.module == "__future__" and not n.level)
+            for n in module.body
+        ):
+            return source
+    for start, stop in reversed(spans):
+        block = lines[start:stop]
+        block[-1] = block[-1].removesuffix("\n") + "\n"
+        del lines[start:stop]
+        lines[insert:insert] = block
+    return "".join(lines)

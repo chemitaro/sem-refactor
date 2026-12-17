@@ -10,13 +10,16 @@ import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import NoReturn
 
+from .evaluation import check_definition_order
 from .movefile import containing_folder, file_package, from_module, has_initializer, package_chain
 from .protocol import BackendError
 from .source import decode_source, parse_module, try_parse_module
 from .symbols import SymbolLocation, bindings, character_column, qualified_name, statements
+from .typeimports import TypeImports, type_guards, type_imports
 from .workspace import Warning, read_source, source_lstat
 
 
@@ -142,6 +145,7 @@ class SymbolMove:
     destination_folder: PurePosixPath
     destination_exists: bool
     location: SymbolLocation
+    types: TypeImports
 
     @property
     def source_module(self) -> str:
@@ -195,11 +199,53 @@ class SymbolMove:
                 )
         return updated
 
+    def merge_imports(self, original: str | None, source: str) -> str:
+        """Consolidate only runtime imports newly introduced by this move."""
+        if not original or "TYPE_CHECKING" not in original:
+            return source
+        tree = try_parse_module(source)
+        before = try_parse_module(original)
+        if tree is None or before is None:
+            return source
+        package = file_package(self.destination, self.source_folders)
+
+        def key(node: ast.Import | ast.ImportFrom, alias: ast.alias) -> tuple[str | None, str, str]:
+            parent = from_module(node, package) if isinstance(node, ast.ImportFrom) else None
+            return parent, alias.name, alias.asname or alias.name.split(".")[0]
+
+        def runtime(module: ast.Module) -> set[tuple[str | None, str, str]]:
+            return {
+                key(node, alias)
+                for node in module.body
+                if isinstance(node, (ast.Import, ast.ImportFrom))
+                for alias in node.names
+            }
+
+        added = runtime(tree) - runtime(before)
+        rewrites: list[tuple[ast.Import | ast.ImportFrom, list[str]]] = []
+        for guard in type_guards(tree):
+            if guard not in tree.body:
+                continue
+            for node in guard.body:
+                if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                    continue
+                keep = [a for a in node.names if key(node, a) not in added]
+                if len(keep) == len(node.names):
+                    continue
+                if not keep:
+                    replacement = "pass"
+                elif isinstance(node, ast.ImportFrom):
+                    replacement = _import_text("." * node.level + (node.module or ""), keep)
+                else:
+                    replacement = "import " + ", ".join(ast.unparse(a) for a in keep)
+                rewrites.append((node, [replacement]))
+        return _apply_import_rewrites(self.destination, source, rewrites, destination=True)
+
     def check_result(
         self, originals: dict[str, bytes], before_rope: dict[str, bytes], final: dict[str, bytes]
     ) -> tuple[Warning, ...]:
         before = _parsed_modules(originals, self.source_folders)
-        after = _parsed_modules(final, self.source_folders)
+        after = _parsed_modules(final, self.source_folders, originals=originals)
         imports, attributes = _reference_index(after)
         key = (self.source_module, self.symbol)
         cycle = self._cycle_line(after)
@@ -230,9 +276,14 @@ class SymbolMove:
                 path, line = min(sites)
                 raise BackendError(
                     "UNSUPPORTED_TARGET",
-                    f"Unsafe symbol move: {reason}",
+                    f"Unsafe symbol move: {reason} (total: {count})",
                     {"reason": reason, "path": path, "line": line, "count": count - 1},
                 )
+        changed = {p for p in final if p.endswith(".py") and final[p] != originals.get(p)}
+        local = {qualified_name(p, self.source_folders, "").split(".")[0] for p in final}
+        _check_added_imports(before, after, changed, local)
+        for path in sorted(changed):
+            check_definition_order(after[path].tree, path)
         return warnings
 
     def _incomplete(self, after: dict[str, _ParsedModule]) -> list[_Site]:
@@ -370,11 +421,17 @@ class _ParsedModule:
 
 
 def _parsed_modules(
-    files: dict[str, bytes], source_folders: tuple[str, ...]
+    files: dict[str, bytes],
+    source_folders: tuple[str, ...],
+    *,
+    originals: dict[str, bytes] | None = None,
 ) -> dict[str, _ParsedModule]:
     modules: dict[str, _ParsedModule] = {}
     for path, content in files.items():
-        module = try_parse_module(content)
+        if originals is not None and originals.get(path) != content:
+            module = parse_module(content, path, check_compile=True)
+        else:
+            module = try_parse_module(content)
         if module is None:
             continue
         modules[path] = _ParsedModule(
@@ -470,19 +527,96 @@ def _dotted(node: ast.expr) -> str | None:
     return ".".join((node.id, *reversed(parts)))
 
 
-def _runtime_imports(module: _ParsedModule) -> Iterator[ast.Import | ast.ImportFrom]:
-    guarded = {
+def _type_only_nodes(module: _ParsedModule) -> set[ast.AST]:
+    return {
         child
-        for node in ast.walk(module.tree)
-        if isinstance(node, ast.If)
-        and _dotted(node.test) in {"TYPE_CHECKING", "typing.TYPE_CHECKING"}
+        for node in type_guards(module.tree)
         for statement in node.body
         for child in ast.walk(statement)
-        if isinstance(child, (ast.Import, ast.ImportFrom))
     }
-    for node in statements(module.tree.body):
+
+
+def _runtime_imports(
+    module: _ParsedModule, *, nested: bool = False
+) -> Iterator[ast.Import | ast.ImportFrom]:
+    guarded = _type_only_nodes(module)
+    nodes = ast.walk(module.tree) if nested else statements(module.tree.body)
+    for node in nodes:
         if isinstance(node, (ast.Import, ast.ImportFrom)) and node not in guarded:
             yield node
+
+
+def _runtime_names(module: _ParsedModule) -> Iterator[tuple[str, str, str, int]]:
+    for imported in _import_aliases(module, _runtime_imports(module, nested=True)):
+        if imported.parent is not None:
+            yield (
+                imported.parent,
+                imported.alias.name,
+                imported.local_name,
+                imported.statement.lineno,
+            )
+
+
+def _check_added_imports(
+    before: dict[str, _ParsedModule],
+    after: dict[str, _ParsedModule],
+    changed: set[str],
+    local: set[str],
+) -> None:
+    modules = {m.name: m for path, m in after.items() if path.endswith(".py")}
+    packages = {m.name for path, m in after.items() if path.endswith("/__init__.py")}
+
+    @cache
+    def exports(parent: str) -> dict[str, list[tuple[str, str] | None]]:
+        target = modules[parent]
+        guarded = _type_only_nodes(target)
+        result: dict[str, list[tuple[str, str] | None]] = defaultdict(list)
+        for binding in bindings(target.tree.body):
+            node = binding.statement
+            if node in guarded or isinstance(node, ast.AnnAssign) and node.value is None:
+                continue
+            if isinstance(node, ast.ImportFrom) and isinstance(binding.node, ast.alias):
+                origin = from_module(node, target.package)
+                if origin:
+                    result[binding.name].append((origin, binding.node.name))
+            else:
+                result[binding.name].append(None)
+        return result
+
+    def exported(parent: str, name: str, seen: set[tuple[str, str]]) -> bool:
+        if parent not in modules:
+            # Do not import external packages. A local stub alone is not a runtime module.
+            return parent.partition(".")[0] not in local
+        if parent in packages and f"{parent}.{name}" in modules:
+            return True
+        if (parent, name) in seen:
+            return False
+        return any(
+            origin is None or exported(*origin, seen | {(parent, name)})
+            for origin in exports(parent).get(name, ())
+        )
+
+    for path in sorted(changed):
+        previous = before.get(path)
+        old: Counter[tuple[str, str, str]] = (
+            Counter((p, n, a) for p, n, a, _ in _runtime_names(previous)) if previous else Counter()
+        )
+        for parent, name, alias, line in _runtime_names(after[path]):
+            key = (parent, name, alias)
+            if old[key]:
+                old[key] -= 1
+            elif not exported(parent, name, set()):
+                raise BackendError(
+                    "UNSUPPORTED_TARGET",
+                    f"Cannot resolve added runtime import: from {parent} import {name}",
+                    {
+                        "reason": "unresolved_import",
+                        "path": path,
+                        "line": line,
+                        "module": parent,
+                        "name": name,
+                    },
+                )
 
 
 def _runtime_import_line(module: _ParsedModule, name: str) -> int | None:
@@ -518,12 +652,12 @@ def _import_text(module: str, names: list[ast.alias]) -> str:
 
 def _apply_import_rewrites(
     path: str,
-    content: bytes,
-    rewrites: list[tuple[ast.ImportFrom, list[str]]],
+    content: bytes | str,
+    rewrites: Iterable[tuple[ast.Import | ast.ImportFrom, list[str]]],
     *,
     destination: bool,
 ) -> str:
-    text = decode_source(content)
+    text = decode_source(content) if isinstance(content, bytes) else content
     lines = text.split("\n")
     offsets = [0]
     for line in lines:
@@ -628,7 +762,8 @@ def validate_move_symbol(
     ):
         _invalid_path(destination, "not_a_module_path", "to")
     exists = _destination_exists(root, destination)
-    _, location = _selected_statement(_read_module(root, source), source, normalized)
+    original = _read_module(root, source)
+    selected, location = _selected_statement(original, source, normalized)
     move = SymbolMove(
         source,
         destination,
@@ -638,6 +773,7 @@ def validate_move_symbol(
         destination_folder,
         exists,
         location,
+        type_imports(original, selected, file_package(source, source_folders), source),
     )
     if exists:
         module = _read_module(root, destination)

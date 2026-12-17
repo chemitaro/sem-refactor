@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import pytest
@@ -139,6 +140,7 @@ def assert_check_error(
         move.check_result(before, before if before_rope is None else before_rope, final)
     assert error.value.code == "UNSUPPORTED_TARGET"
     assert error.value.details == {"reason": reason, "path": path, "line": line, "count": count}
+    assert f"total: {count + 1}" in str(error.value)
 
 
 def test_check_result_picks_reason_then_path_then_line_and_counts_other_issues(
@@ -271,3 +273,154 @@ def test_check_result_stops_cycle_with_new_destination(tmp_path: Path) -> None:
         DESTINATION: b"from .a import helper\nvalue = helper\n",
     }
     assert_check_error(move, final, "circular_import", DESTINATION, 1, originals=originals)
+
+
+@pytest.mark.parametrize("path", [SOURCE, DESTINATION, "src/pkg/client.py", "src/pkg/new.pyi"])
+@pytest.mark.parametrize("invalid", [b"if :\n", b"from __future__ import annotations\n"])
+def test_check_result_rejects_invalid_python_only_in_rewrites(
+    tmp_path: Path, path: str, invalid: bytes
+) -> None:
+    move = symbol_move(tmp_path)
+    bad = b"import sys\n" + invalid
+    untouched = {"src/pkg/untouched.py": bad}
+    before = ORIGINALS | untouched
+    assert move.check_result(before, before, MOVED | untouched) == ()
+    with pytest.raises(BackendError) as error:
+        move.check_result(before, before, MOVED | untouched | {path: bad})
+    assert error.value.code == "UNSUPPORTED_SYNTAX"
+    assert error.value.details == {"path": path, "line": 2}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        b"",
+        b"Key: int\n",
+        b"if TYPE_CHECKING:\n    from .ids import Key\n",
+        b"if typing.TYPE_CHECKING:\n    class Key: pass\n",
+        b"def __getattr__(name): return 42\n",
+        b"from .ids import *\n",
+        b"from .ids import Absent as Key\n",
+    ],
+)
+def test_check_result_rejects_added_runtime_import_without_definition(
+    tmp_path: Path, source: bytes
+) -> None:
+    move = symbol_move(tmp_path)
+    final = MOVED | {
+        SOURCE: source,
+        "src/pkg/ids.py": b"class Key: pass\n",
+        "src/pkg/client.py": b"def load():\n    from .a import Key as K\n",
+    }
+    original = ORIGINALS | {SOURCE: source + ORIGINALS[SOURCE]}
+    with pytest.raises(BackendError) as error:
+        move.check_result(original, original, final)
+    assert error.value.code == "UNSUPPORTED_TARGET"
+    assert error.value.details["reason"] == "unresolved_import"
+    assert error.value.details["path"] == "src/pkg/client.py"
+    assert error.value.details["line"] == 2
+    assert "pkg.a" in str(error.value) and "Key" in str(error.value)
+
+
+def test_check_result_accepts_declared_runtime_exports_and_submodules(tmp_path: Path) -> None:
+    final = MOVED | {
+        SOURCE: b"from .ids import Code as Key\n",
+        "src/pkg/__init__.py": b"",
+        "src/pkg/ids.py": b"class Code: pass\n",
+        "src/pkg/client.py": b"from .a import Key\nfrom pkg import ids\n",
+    }
+    assert symbol_move(tmp_path).check_result(ORIGINALS, ORIGINALS, final) == ()
+
+
+@pytest.mark.parametrize("filename", ["missing.py", "missing.pyi", None])
+def test_added_import_cannot_rely_on_absent_runtime_module(
+    tmp_path: Path, filename: str | None
+) -> None:
+    final = MOVED | {
+        "src/pkg/__init__.py": b"",
+        "src/pkg/client.py": b"from .missing import Key\n",
+    }
+    if filename:
+        final[f"src/pkg/{filename}"] = b"class Key: ...\n" if filename.endswith("i") else b"if :\n"
+    before = ORIGINALS | {p: t for p, t in final.items() if p.endswith(("missing.py", ".pyi"))}
+    with pytest.raises(BackendError) as error:
+        symbol_move(tmp_path).check_result(before, before, final)
+    assert error.value.details["reason"] == "unresolved_import"
+
+
+@pytest.mark.parametrize(
+    "guard",
+    [
+        b"from typing import TYPE_CHECKING as TC\nif TC:",
+        b"import typing as t\nif t.TYPE_CHECKING:",
+    ],
+)
+def test_runtime_import_cannot_use_aliased_type_guard(tmp_path: Path, guard: bytes) -> None:
+    final = MOVED | {
+        SOURCE: guard + b"\n    from .ids import Key\n",
+        "src/pkg/ids.py": b"class Key: pass\n",
+        DESTINATION: b"from .a import Key\nvalue = 1\n",
+    }
+    with pytest.raises(BackendError) as error:
+        symbol_move(tmp_path).check_result(ORIGINALS, ORIGINALS, final)
+    assert error.value.details["reason"] == "unresolved_import"
+
+
+@pytest.mark.parametrize("path", [SOURCE, DESTINATION, "src/pkg/client.py"])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "class Early:\n    factory = Late\n",
+        "def run(arg=Late()): pass\n",
+        "class Early(Late): pass\n",
+        "def run(arg: Late): pass\n",
+        "@Late\nclass Early: pass\n",
+        "class Early:\n    other = Late\nclass Late:\n    other = Early\n",
+        "items = [Late() for _ in range(1)]\n",
+    ],
+)
+def test_check_result_stops_early_name_access(tmp_path: Path, path: str, bad: str) -> None:
+    move = symbol_move(tmp_path)
+    if "class Late:" not in bad:
+        bad += "class Late: pass\n"
+    final = MOVED | {path: bad.encode() + MOVED.get(path, b"")}
+    with pytest.raises(BackendError) as error:
+        move.check_result(ORIGINALS, ORIGINALS, final)
+    assert error.value.code == "UNSUPPORTED_TARGET"
+    assert error.value.details == {
+        "reason": "definition_order",
+        "name": "Late",
+        "path": path,
+        "line": 2 if bad.startswith("class Early:") else 1,
+    }
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "class Early:\n    def later(self): return Late\n",
+        "from __future__ import annotations\nclass Early:\n    key: Late\n",
+        "def run(key: 'Late'): return key\n",
+        "factory = lambda: Late()\n",
+        "items = [i for i in range(4)]\n",
+        "from ext import *\nclass Early(Dynamic): pass\n",
+        "exec('Dynamic = int')\nclass Early(Dynamic): pass\n",
+        "if (path := __file__):\n    print(path)\n",
+        "match __file__:\n    case str() as path:\n        print(path)\n",
+    ],
+)
+def test_check_result_allows_deferred_or_available_names(tmp_path: Path, code: str) -> None:
+    final = MOVED | {"src/pkg/client.py": code.encode() + b"class Late: pass\n"}
+    assert symbol_move(tmp_path).check_result(ORIGINALS, ORIGINALS, final) == ()
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="PEP 695 syntax")
+def test_check_result_recognizes_generic_parameters_and_lazy_type_aliases(tmp_path: Path) -> None:
+    final = MOVED | {
+        "src/pkg/client.py": (
+            b"class Box[T]:\n    field: T\n"
+            b"def first[T](items: list[T]) -> T: return items[0]\n"
+            b"type Alias = Later\nclass Later: pass\n"
+        )
+    }
+    assert symbol_move(tmp_path).check_result(ORIGINALS, ORIGINALS, final) == ()

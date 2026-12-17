@@ -443,14 +443,14 @@ def test_move_symbol_checks_target_version_first(target: Path) -> None:
 def test_move_symbol_reports_engine_errors_without_plan(target: Path, exception: str) -> None:
     put(target, "a.py", "value = 1\n")
     body = (
-        'return original(self, path, offset, "missing.py")'
+        'return original(self, path, offset, "missing.py", type_only)'
         if exception == "RefactoringError"
         else 'raise RuntimeError("unexpected")'
     )
     script = f"""
 from sem_refactor.backends.python import engine, protocol
 original = engine.ProjectSession.move_global
-def fail(self, path, offset, destination):
+def fail(self, path, offset, destination, type_only):
     {body}
 engine.ProjectSession.move_global = fail
 raise SystemExit(protocol.main())
@@ -466,8 +466,8 @@ def test_move_symbol_reports_source_race_without_plan(target: Path) -> None:
 from pathlib import Path
 from sem_refactor.backends.python import engine, protocol
 original = engine.ProjectSession.move_global
-def move_and_mutate(self, path, offset, destination):
-    events = original(self, path, offset, destination)
+def move_and_mutate(self, path, offset, destination, type_only):
+    events = original(self, path, offset, destination, type_only)
     Path("target/a.py").write_text("value = 2\\n", encoding="utf-8")
     return events
 engine.ProjectSession.move_global = move_and_mutate

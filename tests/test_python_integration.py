@@ -579,3 +579,172 @@ def test_move_symbol_to_base_module(
         cwd=target,
         check=True,
     )
+
+
+def _move_item(target: Path, capsys: pytest.CaptureFixture[str], symbol: str = "Item") -> None:
+    subprocess.run(["git", "init", "-q", str(target)], check=True)
+    subprocess.run(["git", "-C", str(target), "add", "."], check=True)
+    before = _files(target)
+    status, preview = invoke(
+        capsys,
+        "move-symbol",
+        "--root",
+        str(target),
+        "--source-root",
+        ".",
+        "--from",
+        "pkg/a.py",
+        "--symbol",
+        symbol,
+        "--to",
+        "pkg/b.py",
+        "--json",
+    )
+    assert _files(target) == before
+    assert status == 0 and preview["ok"], preview
+    status, applied = invoke(
+        capsys, "apply", "--root", str(target), "--plan", preview["result"]["plan_id"], "--json"
+    )
+    assert status == 0 and applied["ok"], applied
+
+
+@pytest.mark.parametrize("existing", ["", "from __future__ import (\n    annotations,\n)\n"])
+def test_move_symbol_keeps_future_first(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], existing: str
+) -> None:
+    pkg = tmp_path / "target/pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").touch()
+    header = '# License\n"""Example."""\n'
+    future = "from __future__ import annotations\n"
+    (pkg / "a.py").write_text(
+        header
+        + future
+        + "from datetime import date\n\nclass Item:\n    key: date\n\nkeep = Item()\n"
+    )
+    (pkg / "b.py").write_text(header + existing + "import os\n")
+    (pkg / "user.py").write_text(header + future + "import pkg.a\nitem = pkg.a.Item()\n")
+
+    _move_item(pkg.parent, capsys)
+
+    for name in ("a", "b", "user"):
+        text = (pkg / f"{name}.py").read_text()
+        compile(text, name, "exec", dont_inherit=True)
+        assert text.startswith(header + "from __future__ import ")
+    assert "from datetime import date" in (pkg / "b.py").read_text()
+
+
+@pytest.mark.parametrize(
+    ("guard", "destination"),
+    [
+        ("TYPE_CHECKING", None),
+        ("typing.TYPE_CHECKING", "import os\n"),
+        (
+            "TYPE_CHECKING",
+            "from typing import TYPE_CHECKING\n"
+            "if TYPE_CHECKING:\n    from pkg.ids import Key as Id\n",
+        ),
+    ],
+)
+def test_move_symbol_keeps_type_only_imports(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], guard: str, destination: str | None
+) -> None:
+    pkg = tmp_path / "target/pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").touch()
+    (pkg / "ids.py").write_text("class Key: pass\n")
+    (pkg / "a.py").write_text(
+        "from __future__ import annotations\n"
+        + ("import typing\n" if "." in guard else "from typing import TYPE_CHECKING\n")
+        + f"if {guard}:\n    from .ids import Key as Id\n\n"
+        "class Item:\n    key: Id\n"
+    )
+    if destination is not None:
+        (pkg / "b.py").write_text(destination)
+    _move_item(pkg.parent, capsys)
+    text = (pkg / "b.py").read_text()
+    assert text.startswith("from __future__ import annotations\n")
+    assert text.count("    from pkg.ids import Key as Id") == 1
+    assert "from pkg.a import" not in text
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            "import pkg.b, sys; assert pkg.b.Item and 'pkg.ids' not in sys.modules",
+        ],
+        cwd=pkg.parent,
+        check=True,
+    )
+
+
+@pytest.mark.parametrize("runtime", [False, True])
+def test_move_function_merges_date_import_without_a_reverse_edge(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], runtime: bool
+) -> None:
+    pkg = tmp_path / "target/pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").touch()
+    guard = "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    "
+    dependency = "from datetime import date\n"
+    (pkg / "a.py").write_text(
+        "from __future__ import annotations\nfrom pkg.b import LIMIT\n"
+        + ("" if runtime else guard)
+        + dependency
+        + "\ndef _date_relation(start: date, end: date) -> bool:\n"
+        + ("    assert isinstance(start, date)\n" if runtime else "")
+        + "    return start <= end\n\ndef allowed(value): return value < LIMIT\n"
+    )
+    (pkg / "b.py").write_text((guard + dependency if runtime else "") + "LIMIT = 3\n")
+
+    _move_item(pkg.parent, capsys, "_date_relation")
+
+    text = (pkg / "b.py").read_text()
+    assert "from pkg.a import" not in text
+    assert text.count(dependency) == 1
+    assert ("    " + dependency in text) == (not runtime)
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            "from pkg.a import allowed; from pkg.b import _date_relation; "
+            "from datetime import date; assert allowed(2) and _date_relation(date.min, date.max)",
+        ],
+        cwd=pkg.parent,
+        check=True,
+    )
+
+
+def test_move_class_after_all_eager_dependencies(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pkg = tmp_path / "target/pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").touch()
+    (pkg / "a.py").write_text(
+        "from __future__ import annotations\n"
+        "from pkg.b import Input, Output, Base, decorate\n\n"
+        "@decorate\nclass Item(Base[Input]):\n"
+        "    factory = Input\n"
+        "    def make(self, result=Output()): return result\n"
+    )
+    (pkg / "b.py").write_text(
+        "class Base:\n    def __class_getitem__(cls, key): return cls\n\n"
+        "def decorate(cls): return cls\n\nclass Input: pass\n\nclass Output: pass\n\n"
+        "class Later: pass\n"
+    )
+    _move_item(pkg.parent, capsys)
+    text = (pkg / "b.py").read_text()
+    assert text.index("class Output") < text.index("@decorate") < text.index("class Later")
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            "from pkg.b import Item, Input, Output; "
+            "assert Item.factory is Input and isinstance(Item().make(), Output)",
+        ],
+        cwd=pkg.parent,
+        check=True,
+    )

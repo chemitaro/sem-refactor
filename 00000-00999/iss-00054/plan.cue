@@ -4,8 +4,8 @@ steps: {
  "S-02": {title: "構文違反の計画を拒否", realizes: ["R-02","F-01"], status: "done", session: "impl", text: "書換え結果に構文違反を与え、計画失敗と診断を確認する。変更なしの対照と全試験も確認。"}
  "S-03": {title: "型依存をガード内に保つ", realizes: ["R-03"], status: "done", session: "impl", text: "合成コードで移動後の import 元、ガードと読み込みを確かめる。"}
  "S-04": {title: "追加した import の検証", realizes: ["R-04"], status: "done", session: "impl", text: "結果検査で欠落と型専用を拒否し、正しい再公開を許すことを確認。全試験を実施。"}
- "S-05": {title: "偽の循環と衝突の回帰防止", realizes: ["R-05"], status: "todo", session: "impl", text: "CLI の合成入力で移動元から移動先への依存を残して移動。型専用名と実行時名の両方向、異なる定義、件数の表示を確認し、全試験と変更全域のゲートを再実施。"}
- "S-06": {title: "定義順の補正と静的検査", realizes: ["R-06"], status: "todo", session: "impl", text: "合成入力で複数依存を持つクラスを移動して読み込む。変更した各ファイルで順序違反を拒否し遅延参照を許可する。全範囲の最終ゲートを通す。"}
+ "S-05": {title: "偽の循環と衝突の回帰防止", realizes: ["R-05"], status: "done", session: "impl", text: "CLI の合成入力で移動元から移動先への依存を残して移動。型専用名と実行時名の両方向、異なる定義、件数の表示を確認し、全試験と変更全域のゲートを再実施。"}
+ "S-06": {title: "定義順の補正と静的検査", realizes: ["R-06"], status: "doing", session: "impl", text: "合成入力で複数依存を持つクラスを移動して読み込む。変更した各ファイルで順序違反を拒否し遅延参照を許可する。全範囲の最終ゲートを通す。"}
 }
 tests: {
  "T-01": {title: "移動先・移動元・参照元のヘッダーと import の順序", verifies: ["R-01"]}

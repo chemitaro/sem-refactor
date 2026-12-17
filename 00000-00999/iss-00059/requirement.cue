@@ -1,48 +1,27 @@
 package spec
-
-// 要件（Issue）。型 specdock/v1。書き方は spec-dock/docs/authoring/ のガイドにある。
-// 文章の項目には Markdown を書いてよい。型にない項目は、必要に応じて足してよい。
-
-// 型の版。消さない。
 schema: "specdock/v1"
-
-// 保証レベル（light、standard、strict、critical）と、その理由。
-// 失敗したときの影響と回復の難しさで選ぶ（工数や作業の難しさでは選ばない）。
-// 具体化や作業の途中で、上げても下げてもよい。正本はここだけで、ほかの場所に写さない。
-assurance: {
-	level:  "standard"
-	reason: "多数の参照を書き換える新しい操作で、計画と hash 検査の後に適用する"
-}
-
-// 目的と背景（任意）。
-// purpose:    "この Issue が実現する価値"
-// background: "解く問題と、関係者"
-
-// 対象と対象外（任意）。
-// includes: ["..."]
-// excludes: ["..."]
-
-// 観測できる要件。番号（R-01、R-02、…）をキーにする。
-// title は必須。acceptance（観測できる受け入れの条件）は standard 以上で必須。
+assurance: {level: "standard", reason: "多数の参照を書き換える新しい操作で、計画と hash 検査の後に適用する"}
+purpose: "クラス A（モジュール m1）のクラス属性の定数を、別のクラス B（既存または新規、別モジュール可）へ移し、参照を意味的に B.CONST へ付け替える。設定クラスの分割（実例は11個の定数）を1つの計画で行う。"
+background: "move-symbol はトップレベルだけを移し、クラス属性は iss-00058 で class_attribute_not_supported として拒否する。利用者は手で移している。"
+includes: ["Python のみ", "同じ A の複数の定数を1つの計画で移す", "B の新規作成（新規モジュールを含む）"]
+excludes: ["メソッド、property、記述子、dataclass のフィールド、Enum のメンバー、NamedTuple・TypedDict・pydantic 等のフィールド", "self・cls・インスタンス経由の参照の書き換え（第1段階は拒否）", "旧名を A に別名として残すモード（将来の選択肢）", "TypeScript"]
 requirements: {
-	// "R-01": {
-	// 	title: "利用者が〜できる"
-	// 	text:  "詳しい説明"
-	// 	acceptance: ["〜が観測できる"]
-	// }
+ "R-01": {title: "新しい操作 move-attribute", text: "sem-refactor move-attribute --from m1.py --symbol A.X [--symbol A.Y ...] --to m2.py --class B。preview は計画を保存して対象を変えず、apply は既存の hash 検査を通る。", acceptance: ["11個の定数を1回の preview で計画にでき、apply 後に m1・m2・参照元が import でき、B.X が元の値を持つ。", "preview の後に関係ファイルを変えると apply は PLAN_STALE。"]}
+ "R-02": {title: "対象の定数の条件", text: "A の本体のトップレベルの単一名の Assign、または値のある AnnAssign。値は lambda・内包・walrus・yield・await を含まず、名前は builtins、m1 のモジュールレベルの import、m1 のモジュールレベルの定義、同時に移す定数だけを参照する。", acceptance: ["条件を満たす定数は移り、値の式は書式とコメントを保って B に入る。"]}
+ "R-03": {title: "B の作成と追加", text: "m2 がなければ作り、m2 に B がなければ末尾に class B: を作り、B があればその本体の末尾に追加する。移した後の A の本体が空なら pass を置く。", acceptance: ["新規モジュール、既存モジュールの新規クラス、既存クラスの3通りで apply 後に B.X が使える。"]}
+ "R-04": {title: "明示的なクラス参照の付け替え", text: "A を解決できる参照 A.X、m1.A.X、別名の import 経由の参照、A の本体の中の素の X（残る属性の値が使う場合）を B.X にし、必要な import を加え、不要になった import を除く。", acceptance: ["全ての参照元で B.X に変わり、A.X が残らず、import 文が過不足ない。"]}
+ "R-05": {title: "定数どうしの順序", text: "移す定数が他の移す定数を参照するとき、B の中で被参照の後に置く。元の順序で依存を満たせば元の順序を保つ。循環する参照はない（クラス本体は上から評価される）。", acceptance: ["Y = X * 2 を X と一緒に移すと B の中で X が先に定義され、import 時に評価できる。"]}
+ "R-06": {title: "サブクラス経由の参照", text: "A の（推移的な）サブクラス S について S.X は、S から A までのどのクラスも X を定義・代入せず、メタクラス・__getattr__ を持たないと証明できるときだけ B.X に付け替える。", acceptance: ["上書きのないサブクラスの S.X は B.X になる。"]}
 }
-
-// 失敗・境界の条件。番号（F-01、…）をキーにする。
-// title は必須。impact（起きたときの影響）と recovery（回復のしかた）は strict 以上で必須。
 failures: {
-	// "F-01": {
-	// 	title:    "〜のときは、何も書かずに止まる"
-	// 	impact:   "〜"
-	// 	recovery: "〜"
-	// }
+ "F-01": {title: "対象外の種類は UNSUPPORTED_TARGET で計画なし", text: "メソッド、property、記述子（値が __get__ を持ちうる呼び出し）、dataclass・Enum・NamedTuple・TypedDict・Protocol・pydantic の類のクラス（デコレータ、メタクラス、既知の基底で判定）、__slots__ を持つ A、型注釈だけの宣言。reason は attribute_kind_not_supported、details.classes と line。"}
+ "F-02": {title: "self・cls・インスタンス・super 経由の参照は拒否", text: "A またはサブクラスのメソッドの self.X・cls.X、型を証明できない式の .X、super().X。reason は instance_attribute_access、details.sites に path と line を全て。"}
+ "F-03": {title: "文字列・動的な参照は拒否", text: "getattr/setattr/hasattr/delattr の第2引数の文字列 X、monkeypatch.setattr(A, \"X\")、mock.patch.object、vars(A)・A.__dict__、文字列の 'A.X'、__all__ 等の文字列。reason は dynamic_attribute_access、sites を全て。"}
+ "F-04": {title: "解決できない .X の残りは拒否", text: "付け替えた後、listing の全ファイルの属性 .X のうち、A と無関係と証明できない（受け手が別のクラス・モジュールに解決しない）ものが残れば拒否。reason は unresolved_attribute_access。"}
+ "F-05": {title: "代入と上書きは拒否", text: "A.X = …、del A.X、サブクラスでの X の再定義。reason は attribute_reassigned。"}
+ "F-06": {title: "依存の不足は拒否", text: "移す定数が A の残る属性を参照する、移す定数の値が B の既存の名前を必要とする順序にできない。reason は depends_on_remaining_attribute（details.names に追加すべき名前）。"}
+ "F-07": {title: "名前の衝突と循環は拒否", text: "B に同名がある NAME_CONFLICT。m1 が B を import し m2 が m1 を import する等の実行時の新規循環は circular_import。B が対象外の種類のクラスなら unsupported_destination_class。"}
 }
-
-// 制約・前提、合意した判断、未解決事項（任意）。
-// constraints: ["..."]
-// decisions: ["..."]
-// questions: ["..."]
+constraints: ["対象に書かず、影で計画し、既存の計画保存・hash 検査・boundary・leftover の検査を使う。", "疑わしければ拒否する（偽の拒否は許し、誤った書き換えは許さない）。拒否は全ての site を details に並べる。"]
+decisions: ["move-symbol を拡張せず別の操作にする。引数（--class、複数の --symbol）と拒否の規則が違うため。"]
+questions: ["CTO: 第2段階として self.X・cls.X を B.X に書き換える（A の階層に上書き・代入・__getattr__ がないと証明できる場合）を入れるか。利用者の実例でこれが多いかは未確認。", "CTO: A に旧名を別名（X = B.X）で残すモードを入れるか。動的参照を安全にできるが、移行が完了しない。"]

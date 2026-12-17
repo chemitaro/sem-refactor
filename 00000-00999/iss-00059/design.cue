@@ -1,23 +1,13 @@
 package spec
-
-// 設計（Issue）。型 specdock/v1。
-
-// 設計目標、今の状態と、この Issue の後の状態（任意）。
-// goals: ["..."]
-// current: "..."
-// target:  "..."
-
-// 設計の単位（責務、interface、data など）。番号（D-01、…）をキーにする。
-// title と satisfies（満たす要件・失敗の条件の番号）が必須。
-// standard 以上では、すべての要件に、それを満たす設計が要る。
+current: "Python バックエンドは move-symbol（トップレベル）と rename-symbol（Class.member を Rope の出現検索で）を持つ。move-symbol は SymbolMove の影での検査（import の付け替え、循環、leftover）を持つ。"
+target: "move-attribute が新しい backend 操作として、Rope の出現検索と AST の全数照合で参照を分類し、全てを付け替えられるときだけ ChangePlan を返す。"
 design: {
-	// "D-01": {
-	// 	title:     "〜の部品"
-	// 	text:      "責務と interface"
-	// 	satisfies: ["R-01"]
-	// }
+ "D-01": {title: "CLI と protocol", satisfies: ["R-01"], text: "cli.py に move-attribute（--from、--symbol を複数、--to、--class）。operations.py に operation を追加し、Python のみ。TypeScript は UNSUPPORTED_TARGET。計画の保存と apply は既存のまま。"}
+ "D-02": {title: "選択と種類の判定", satisfies: ["R-02", "F-01", "F-06"], text: "新しいモジュール moveattribute.py。A と B を AST で特定し、各 X の文の形、値の式の名前、A のデコレータ・メタクラス・基底・__slots__ を判定する。値が参照する A の残る属性は depends_on_remaining_attribute。"}
+ "D-03": {title: "参照の分類（中心）", satisfies: ["R-04", "R-06", "F-02", "F-03", "F-04", "F-05"], text: "listing の全 .py を解析し、各 X について (a) Rope の find_occurrences（rename-symbol と同じ入口）の出現、(b) AST の全ての Attribute(attr=X)、Name(X)、文字列定数 X を集める。各 site を explicit（受け手が import 解決で A、または証明済みのサブクラス）、self/cls/instance、dynamic、assignment、unrelated（受け手が A の系統外のクラス・モジュールに解決）、unknown に分ける。explicit と unrelated だけなら続行、それ以外は理由ごとに拒否し全 site を返す。"}
+ "D-04": {title: "書き換えと import", satisfies: ["R-03", "R-04", "F-07"], text: "explicit の site の受け手の式を B の参照に置き換え、各ファイルに B の import を加え、A の import が不要になれば除く。既存の move-symbol の import の描画・整形・循環の検査（_cycle_line、check_result）を共通化して使う。m2・B の作成は move-symbol の新規ファイル作成と同じ経路。"}
+ "D-05": {title: "B への配置と順序", satisfies: ["R-03", "R-05"], text: "移す文を元のテキスト（前のコメントを含む）のまま、インデントを B に合わせて末尾に置く。移す定数間の参照でトポロジカル順に並べ、元の順を安定に保つ。値が使う m1 の import と定義は move-symbol と同じ規則で m2 に import する。"}
+ "D-06": {title: "適用前の検査", satisfies: ["R-01", "F-04"], text: "影で apply 後の全ファイルを解析し、A.X・S.X の残り、新規の構文エラー、循環を調べる。leftover_patterns に A.X を入れる。"}
 }
-
-// 移行・互換性、リスク（任意）。
-// compatibility: "..."
-// risks: ["..."]
+compatibility: "新しい操作の追加のみ。move-symbol の挙動は変えない（iss-00058 の拒否の hint で move-attribute を案内する）。"
+risks: ["Rope の型推論の漏れ。AST の全数照合で漏れを unknown として拒否に倒すので、誤書き換えではなく偽の拒否になる。", "LIMIT のような一般的な名前は無関係の .LIMIT が多く、unrelated を証明できず拒否が増える。", "値の評価の時点が m1 の import から m2 の import に移る（呼び出しを含む値の副作用の順序）。"]

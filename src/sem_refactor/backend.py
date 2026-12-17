@@ -139,6 +139,24 @@ REASON_HINTS: dict[str, dict[str, str]] = {
             "read; message names the token. No plan was made. Rewrite those constructs so Rope "
             "can read them, or make this change by hand."
         ),
+        "source_not_in_package": (
+            "A directory between the source folder and the source module (details.path) "
+            "has no __init__.py, so the module's import name depends on how the code runs "
+            "(for example pytest's rootdir and import mode, or sys.path), and sem-refactor "
+            "cannot determine it safely. If the code imports the modules in "
+            "details.import_root, the nearest such directory, by their names relative to "
+            "it, as pytest's default prepend import mode does for test files, pass "
+            "details.import_root with --source-root in addition to the source roots you "
+            "already use (--source-root replaces the default source roots, so list them "
+            "too) and preview again. If the directory should be a regular package, add an "
+            "empty __init__.py to it instead."
+        ),
+        "destination_not_in_package": (
+            "A directory between the source folder and the destination (details.path) has "
+            "no __init__.py. sem-refactor does not create it for you: if that directory "
+            "should be a regular package, add an empty __init__.py to it and preview "
+            "again; otherwise choose a destination inside a package."
+        ),
         "class_attribute_not_supported": (
             "The symbol is an attribute of a class (details.classes, details.line), and "
             "move-symbol moves only top-level classes, functions, and assignments. Move class "

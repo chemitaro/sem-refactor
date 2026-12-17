@@ -90,11 +90,12 @@ Exit codes: `2` bad arguments, `3` refused safely (nothing written), `4` engine 
 
 - `namespace_package`: the source directory has no `__init__.py`. A namespace package can be on purpose (for example for pytest import settings or packaging), so check the project before you add one, and ask the user when unsure. If it should be a regular package, add an empty `__init__.py` and preview again.
 - `destination_not_in_package`, `source_not_in_package`: a directory at `details.path` has no `__init__.py`. Add an empty one if that directory should be a regular package. If `details.path` is a source folder, do not add one there; choose a destination inside a package.
+- `move-symbol` `source_not_in_package`: the source module sits below a directory without `__init__.py` (for example a pytest test directory), so its import name is not fixed. If the project imports modules there by names relative to `details.import_root` (pytest's default prepend mode), preview again with `--source-root` for `details.import_root` added to the existing source roots; do not add `__init__.py` to test directories without asking.
 - `destination_inside_source`: a package cannot move into itself. Move it in two steps: first to a free sibling path (`pkg/a` to `pkg/b`), then to the final destination (`pkg/b` to `pkg/a/b`), previewing and applying each step.
 
 If you add an `__init__.py` only to make the move possible, decide after the move whether to keep it, and check `git diff` if you remove it.
 
-Warnings do not block a plan. `LEFTOVER_REFERENCE` marks text that still mentions the old path or name; `LEFTOVER_SCAN_UNAVAILABLE` means the leftover search could not run, so rely on step 5.
+Warnings do not block a plan. `LEFTOVER_REFERENCE` marks text that still mentions the old path or name; `LEFTOVER_SCAN_UNAVAILABLE` means the leftover search could not run, so rely on step 5. `COMMENT_REMOVED` marks a comment (such as `# noqa`) that a changed file lost; restore it where it is still needed.
 
 ## Blind spots
 

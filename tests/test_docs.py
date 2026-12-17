@@ -310,3 +310,10 @@ def test_readme_points_to_reason_hints() -> None:
         line for line in troubleshooting.splitlines() if line.startswith("| `UNSUPPORTED_TARGET`")
     )
     assert "error.hint" in row and "details.reason" in row
+
+
+def test_reference_explains_statement_comments_of_split_imports() -> None:
+    reference = (ROOT / "docs/reference.md").read_text(encoding="utf-8")
+    section = _section(reference, "### move-symbol")
+    for word in ("opening parenthesis", "every statement", "COMMENT_REMOVED", "import_root"):
+        assert word in section, word

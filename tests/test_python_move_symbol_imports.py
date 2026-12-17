@@ -1,4 +1,8 @@
+import ast
+import io
 import sys
+import tokenize
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -44,7 +48,7 @@ def test_rewrite_splits_aliases_preserving_other_names_and_indent(tmp_path: Path
         "src/pkg/client.py": (
             "label = '日本語'\n"
             "try:\n"
-            "    from .a import keep, other\n"
+            "    from .a import keep, other  # retain\n"
             "    from .b import value as moved  # retain\n"
             "except ImportError:\n"
             "    from pkg.b import value\n"
@@ -132,8 +136,8 @@ def test_rewrite_import_spellings(
             "src/pkg/client.py",
             "from .a import (  # isort: skip\n    keep,  # noqa: F401\n    value,\n"
             ")  # noqa: I001\n",
-            "from .a import (  # isort: skip\n    keep,  # noqa: F401\n)\n"
-            "from .b import value  # noqa: I001\n",
+            "from .a import (  # isort: skip\n    keep,  # noqa: F401\n)  # noqa: I001\n"
+            "from .b import (  # isort: skip\n    value,\n)  # noqa: I001\n",
         ),
         (
             "src/pkg/client.py",
@@ -157,7 +161,7 @@ def test_rewrite_import_spellings(
             "from .a import \\\n    (  # isort: skip\n        value,  # moved\n"
             "        keep,  # retained\n    )\n",
             "from .a import (  # isort: skip\n    keep,  # retained\n)\n"
-            "from .b import (\n    value,  # moved\n)\n",
+            "from .b import (  # isort: skip\n    value,  # moved\n)\n",
         ),
         (
             "src/pkg/b.py",
@@ -170,6 +174,49 @@ def test_rewrite_keeps_each_name_trailing_comment(
     tmp_path: Path, path: str, content: str, expected: str
 ) -> None:
     move = symbol_move(tmp_path)
+    assert move.rewrite_imports({path: content.encode()}) == {path: expected}
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        (
+            "def build():\n"
+            "    from .a import (  # ruff: ignore[import-outside-top-level]\n"
+            "        keep,\n        value,\n        other,\n    )\n",
+            "def build():\n"
+            "    from .a import (  # ruff: ignore[import-outside-top-level]\n"
+            "        keep,\n        other,\n    )\n"
+            "    from .b import (  # ruff: ignore[import-outside-top-level]\n"
+            "        value,\n    )\n",
+        ),
+        (
+            "from .a import keep, value  # noqa: F401\n",
+            "from .a import keep  # noqa: F401\nfrom .b import value  # noqa: F401\n",
+        ),
+        (
+            "from .a import value, keep  # type: ignore[attr-defined]\n",
+            "from .a import keep  # type: ignore[attr-defined]\n"
+            "from .b import value  # type: ignore[attr-defined]\n",
+        ),
+        (
+            "from .a import (  # pyright: ignore[reportMissingImports]\n"
+            "    keep,  # noqa: F401\n    value,\n)\n",
+            "from .a import (  # pyright: ignore[reportMissingImports]\n"
+            "    keep,  # noqa: F401\n)\n"
+            "from .b import (  # pyright: ignore[reportMissingImports]\n    value,\n)\n",
+        ),
+        (
+            "from .a import (\n    keep,\n    value,\n)  # noqa: I001\n",
+            "from .a import keep  # noqa: I001\nfrom .b import value  # noqa: I001\n",
+        ),
+    ],
+)
+def test_rewrite_copies_statement_comments_to_every_split_statement(
+    tmp_path: Path, content: str, expected: str
+) -> None:
+    move = symbol_move(tmp_path)
+    path = "src/pkg/client.py"
     assert move.rewrite_imports({path: content.encode()}) == {path: expected}
 
 
@@ -502,3 +549,56 @@ def test_check_result_recognizes_generic_parameters_and_lazy_type_aliases(tmp_pa
         )
     }
     assert symbol_move(tmp_path).check_result(ORIGINALS, ORIGINALS, final) == ()
+
+
+def _import_shapes() -> Iterator[str]:
+    """Imports of `value` with others, with statement (STMT) and per-name (NAME) comments."""
+    for names in (["value", "keep"], ["keep", "value", "other"], ["keep", "other", "value"]):
+        for indent in ("", "    "):
+            head = f"{indent}from .a import "
+            for trailing in ("", "  # STMT trailing"):
+                yield head + ", ".join(names) + trailing + "\n"
+                for opening in ("", "  # STMT opening"):
+                    for named in range(len(names) + 1):
+                        lines = [
+                            f"{indent}    {name}," + (f"  # NAME {name}" if index < named else "")
+                            for index, name in enumerate(names)
+                        ]
+                        yield (
+                            "\n".join([f"{head}({opening}", *lines, f"{indent}){trailing}"]) + "\n"
+                        )
+
+
+def _comments(text: str) -> list[str]:
+    return [
+        token.string
+        for token in tokenize.generate_tokens(io.StringIO(text).readline)
+        if token.type == tokenize.COMMENT
+    ]
+
+
+@pytest.mark.parametrize("statement", list(_import_shapes()))
+def test_split_keeps_every_comment_or_refuses(tmp_path: Path, statement: str) -> None:
+    move = symbol_move(tmp_path)
+    path = "src/pkg/client.py"
+    content = ("def build():\n" if statement.startswith(" ") else "") + statement
+    try:
+        rewritten = move.rewrite_imports({path: content.encode()})[path]
+    except BackendError as error:
+        assert error.details["reason"] == "import_not_rewritable"
+        return
+    tree = ast.parse(rewritten)
+    lines = rewritten.split("\n")
+    imports = [node for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]
+    assert len(imports) == 2
+    assert set(_comments(content)) <= set(_comments(rewritten))
+    statement_comments = [comment for comment in _comments(content) if "STMT" in comment]
+    for node in imports:
+        assert node.end_lineno is not None
+        text = "\n".join(lines[node.lineno - 1 : node.end_lineno])
+        found = _comments(text)
+        assert all(comment in found for comment in statement_comments), text
+        for alias in node.names:
+            name_comment = f"# NAME {alias.name}"
+            if name_comment in content:
+                assert name_comment in found

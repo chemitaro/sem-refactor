@@ -59,6 +59,17 @@ its references.
 | `--python-venv` | No | Target's `.venv`, if present | Python virtual environment whose `site-packages` the backend reads. |
 | `--tsconfig` | No | Automatic discovery | TypeScript configuration to search. Repeat for multiple configurations. |
 
+When a Python import names the moved symbol together with other names, the import
+is split. A comment on a name's own line stays with that name. A comment for the
+whole statement, after the opening parenthesis or after the end of the statement
+(including the trailing comment of a one-line import, such as `# noqa` or
+`# ruff: ignore[...]`), is copied to every statement of the split. An import
+with a comment that belongs to neither is refused with `import_not_rewritable`.
+A comment that a changed file loses is reported as a `COMMENT_REMOVED` warning.
+A Python source below a directory without `__init__.py` is refused with
+`source_not_in_package`; `details.import_root` names the directory to pass with
+`--source-root` when the project imports modules there by names relative to it.
+
 ### rename-symbol
 
 Preview renaming a symbol and updating references the language engine resolves.
@@ -223,6 +234,8 @@ For a Python `move-symbol` error, each reason below also has its own `error.hint
 | Reason | Meaning |
 | --- | --- |
 | `engine_cannot_parse` | Rope cannot parse the files in `details.files` (`path`, `line`, `column`, `message`, in path order; `details.path`, `line`, and `column` repeat the first). Each position is where Rope's scan stopped, usually just after the construct it cannot read. This reason applies to `rename-symbol`, `move-symbol`, and `move-file`. Rewrite those spots so Rope can read them, or make the change by hand. |
+| `source_not_in_package` | A directory between the source folder and the source module has no `__init__.py`, so its import name depends on how the code runs (pytest's rootdir and import mode, `sys.path`). `details.import_root` is the nearest such directory. If the code imports modules there by names relative to it, as pytest's default prepend mode does for test files, pass it with `--source-root` in addition to the existing source roots. Otherwise add `__init__.py`. |
+| `destination_not_in_package` | A directory between the source folder and the destination has no `__init__.py`. Add one, or choose a destination inside a package. |
 | `class_attribute_not_supported` | `--symbol` names a class attribute or member (`Class.attr`, or a bare name bound only inside a class). `details.classes` names the owning classes. `move-symbol` moves only top-level symbols; move class attributes by hand. |
 
 ## Warnings
@@ -234,6 +247,7 @@ Review each warning before applying a preview. Warnings do not prevent applicati
 | `LEFTOVER_REFERENCE` | The post-preview text scan found an old name or path. For dotted names, each dot also matches `[.]` or a dot preceded by one or more backslashes, such as `\.`. Check the reported location. |
 | `LEFTOVER_SCAN_UNAVAILABLE` | The leftover text scan could not run. Search the target manually. |
 | `IMPORT_REMOVED` | Rope removed an import while moving a Python symbol. Review the diff. |
+| `COMMENT_REMOVED` | A comment of a file that a Python `move-file` or `move-symbol` changed is missing after the change, for example with an import that Rope rebuilt or that was removed. `line` is its line in the original file. Restore it by hand if you need it. |
 | `UNSURE_REFERENCE` | Rope left a Python reference it could not resolve with certainty. |
 | `IGNORED_FILES_NOT_MOVED` | A Python directory move leaves ignored files behind. |
 | `EMPTY_DIRECTORY_NOT_MOVED` | A TypeScript directory move leaves an empty directory behind. |

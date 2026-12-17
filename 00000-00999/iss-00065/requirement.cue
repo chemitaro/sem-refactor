@@ -14,9 +14,10 @@ requirements: {
 	}
 	"R-02": {
 		title: "Rope が解析できないファイルをすべて挙げて拒否する"
-		text:  "Rope の解析が MismatchedTokenError で止まったら、対象の Python ファイルのうち Rope が解析できないもの（同じパッチの下で patchedast が失敗するもの）をすべて集め、UNSUPPORTED_TARGET（reason=engine_cannot_parse）で拒否する。details は path・line・column（最初のファイル）と files（path・line・column・message の一覧、パス順）。計画は作らない。rename-symbol、move-symbol、move-file のどれでも同じ。"
+		text:  "Rope の解析が MismatchedTokenError で止まったら、操作を始める前の対象の Python ファイル（作業用の写しに書き換えや移動を加える前の内容とパス）のうち、Rope が解析できないもの（同じパッチの下で patchedast が失敗するもの。関数やクラスの名前が NFKC 正規化で変わる綴りのファイルも含む）をすべて集め、UNSUPPORTED_TARGET（reason=engine_cannot_parse）で拒否する。details は path・line・column（最初のファイル）と files（path・line・column・message の一覧、パス順）。計画は作らない。rename-symbol、move-symbol、move-file のどれでも同じ。"
 		acceptance: [
-			"Rope が解析できない構文（戻り値の注釈の `H(k=\":\")` など）を2ファイルに置くと、両方が files に挙がる",
+			"Rope が解析できない構文（戻り値の注釈の `H(k=\":\")` など）を2ファイルに置くと、両方が元のパスと元の行・列で files に挙がる（move-symbol が同じファイルの import を分割する場合も、元の位置）",
+			"非 NFKC の綴りの関数・クラスの名前（`def ｖａｌｕｅ`）を持つ移動元は、engine_cannot_parse で拒否され、その位置が files に挙がる（従来の ENGINE_ERROR から変わる）",
 			"error.hint は、Rope が解析できない構文の位置を直すか手で変更するよう案内する",
 		]
 	}

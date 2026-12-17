@@ -1,29 +1,32 @@
 package spec
-goal: "第1段階（明示的なクラス参照と証明済みサブクラスのみ書き換え、他は拒否）の move-attribute。見積もり L：実装 約900〜1300行（moveattribute.py 600〜800、共通化 100〜200、CLI・文書 100）、テスト 約800行。move-symbol（iss-00010）と同程度。"
+goal: "第1段階（継承のない A・B の明示的なクラス参照のみ書き換え、safety_boundary の閉じた規則で他は拒否）の move-attribute。見積もり L：実装 約900〜1300行（moveattribute.py 600〜800、共通化 100〜200、CLI・文書 100）、テスト 約800行。move-symbol（iss-00010）と同程度。"
 steps: {
  "S-01": {title: "CLI・protocol・選択と種類の判定と拒否", realizes: ["R-01", "R-02", "F-01", "F-06"], status: "done", session: "impl"}
  "S-02": {title: "参照の分類と拒否（self・動的・代入・未解決）", realizes: ["F-02", "F-03", "F-04", "F-05"], status: "done", after: ["S-01"], session: "impl"}
  "S-03": {title: "B の作成・配置・順序と、明示参照・サブクラス参照の書き換えと import", realizes: ["R-03", "R-04", "R-05", "R-06", "F-07"], status: "done", after: ["S-02"], session: "impl"}
  "S-04": {title: "適用前の検査、文書・Skill、E2E", realizes: ["R-01", "F-04"], status: "done", after: ["S-03"], session: "impl"}
+ "S-05": {title: "安全保証の境界: 継承のあるクラスの拒否、持ち出しの閉じた規則、文書の範囲外の明記", realizes: ["R-06", "F-01", "F-02", "F-03", "F-07"], status: "todo", after: ["S-04"], session: "impl"}
 }
 tests: {
  "T-01": {title: "設定クラス相当（11定数、別モジュールの参照、別名 import）を preview・apply し import と値を確かめる。PLAN_STALE も。", verifies: ["R-01", "R-04"]}
  "T-02": {title: "新規モジュール・新規クラス・既存クラスへの配置と空になった A", verifies: ["R-03"]}
  "T-03": {title: "定数間の参照の順序（元の順と逆順の依存）", verifies: ["R-05"]}
- "T-04": {title: "上書きのないサブクラス経由は書き換え、上書き・メタクラス・__getattr__ があれば拒否", verifies: ["R-06", "F-05"]}
+ "T-04": {title: "A にサブクラスがある、A・B にプロジェクト内の基底がある場合の拒否と sites", verifies: ["R-06", "F-05"]}
+ "T-10": {title: "閉じた規則: A()・値としての受け渡し・self/cls の持ち出しを拒否し、持ち出しの地点と内省の地点を全て列挙。範囲外の経路は文書に明記", verifies: ["F-02", "F-03", "F-04"]}
  "T-05": {title: "対象の値の条件と種類ごとの拒否（メソッド、property、dataclass、Enum、NamedTuple、__slots__、注釈のみ）", verifies: ["R-02", "F-01"]}
  "T-06": {title: "self・cls・インスタンス・super の拒否と全 site の列挙", verifies: ["F-02"]}
  "T-07": {title: "getattr・monkeypatch.setattr・mock.patch.object・__dict__・文字列の拒否", verifies: ["F-03"]}
  "T-08": {title: "無関係のクラスの同名属性は続行、解決できない受け手は拒否", verifies: ["F-04"]}
  "T-09": {title: "残る属性への依存、名前の衝突、循環、対象外の B の拒否", verifies: ["F-06", "F-07"]}
 }
-exit: "4手順の完了、最終品質ゲートの合格、PR の CI の合格。マージは CTO。"
+exit: "5手順の完了、最終品質ゲートの合格、PR の CI の合格。マージは CTO。"
 execution: sessions: {
  spec: {task: "仕様化", provider: "claude", model: "claude-opus-5-5", effort: "medium", rationale: "統括の起動の値"}
- impl: {task: "実装と検証（S-01〜S-04）", provider: "claude", model: "claude-opus-5-5", effort: "medium", rationale: "統括配下の worker は補助を起動しない指示のため、起動された値で単独実施"}
+ impl: {task: "実装と検証（S-01〜S-05）", provider: "claude", model: "claude-opus-5-5", effort: "medium", rationale: "統括配下の worker は補助を起動しない指示のため、起動された値で単独実施"}
 }
 gates: {
  checkpoints: "なし"
+ recovery: "最初のキャンペーン（.workbench/final-quality-gate/iss-00059-move-attribute）は2回で収束せず、収束エスカレーションで CTO が B 案を決定。S-05 の後、回復として新しいキャンペーンを1回だけ実行し、その additional_instructions に要件の safety_boundary を示して範囲外の迂回を P1 にしないよう明記する。"
  scope: "6741712 から全差分。move-attribute の CLI・protocol・解析・書き換え・検査・文書・テストと、move-symbol の経路検査の共通化"
  reviewers: "合否: review-run openai gpt-6.3-astra medium（実装 Opus と逆）。追加: review-run google gemini-web neon（推論指定なし）"
  second_opinion: "none"

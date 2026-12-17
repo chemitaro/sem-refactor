@@ -1,48 +1,35 @@
 package spec
-
-// 要件（Issue）。型 specdock/v1。書き方は spec-dock/docs/authoring/ のガイドにある。
-// 文章の項目には Markdown を書いてよい。型にない項目は、必要に応じて足してよい。
-
-// 型の版。消さない。
 schema: "specdock/v1"
-
-// 保証レベル（light、standard、strict、critical）と、その理由。
-// 失敗したときの影響と回復の難しさで選ぶ（工数や作業の難しさでは選ばない）。
-// 具体化や作業の途中で、上げても下げてもよい。正本はここだけで、ほかの場所に写さない。
-assurance: {
-	level:  "standard"
-	reason: "エンジンの失敗を明示の拒否に変え、rename と move-symbol の解析の経路を変える"
-}
-
-// 目的と背景（任意）。
-// purpose:    "この Issue が実現する価値"
-// background: "解く問題と、関係者"
-
-// 対象と対象外（任意）。
-// includes: ["..."]
-// excludes: ["..."]
-
-// 観測できる要件。番号（R-01、R-02、…）をキーにする。
-// title は必須。acceptance（観測できる受け入れの条件）は standard 以上で必須。
+assurance: {level: "standard", reason: "エンジンの失敗を明示の拒否に変え、rename と move-symbol の解析の経路を変える"}
+purpose: "Python の rename-symbol と move-symbol が、注釈に = を含み既定値を持つ引数（FastAPI の `authorization: Annotated[str | None, Header(alias=\"Authorization\")] = None` など）で Rope の MismatchedTokenError による ENGINE_ERROR にならないようにし、なお Rope が解析できないファイルがあれば、すべてのファイルと位置を挙げて UNSUPPORTED_TARGET で拒否する。"
+background: "利用者の rename-symbol が ENGINE_ERROR（Token <:> at (39, 85) cannot be matched）で止まり、Rope 単体で5ファイルが同じ例外になった。最小の再現：`async def f(authorization: Annotated[str | None, Header(alias=\"Authorization\")] = None) -> X:`。Rope 1.16 の patchedast の _arg は注釈を読まずに名前だけを消費し、既定値の前の = を名前の後ろから探すため、注釈の中の alias= に当たって位置がずれる。move-file はこの問題を annotated_arguments（注釈付きの引数を AtomicNode で丸ごと消費する）で既に避けているが、rename-symbol と move-symbol はこの修正を使っていない。"
 requirements: {
-	// "R-01": {
-	// 	title: "利用者が〜できる"
-	// 	text:  "詳しい説明"
-	// 	acceptance: ["〜が観測できる"]
-	// }
+	"R-01": {
+		title: "注釈に = を含む引数のある対象で rename と move-symbol が成功する"
+		text:  "rename-symbol と move-symbol の Rope の解析でも、move-file と同じ annotated_arguments を有効にする。"
+		acceptance: [
+			"注釈に `Header(alias=\"Authorization\")` を含み既定値を持つ引数と、`= Depends(...)  # ruff: ignore[...]` の引数を持つ入れ子の async 関数で、注釈に現れる名前の rename-symbol が成功し、注釈の中の参照も書き換わる",
+			"同じ形の関数を含むファイルがある対象で move-symbol が成功する",
+		]
+	}
+	"R-02": {
+		title: "Rope が解析できないファイルをすべて挙げて拒否する"
+		text:  "Rope の解析が MismatchedTokenError で止まったら、対象の Python ファイルのうち Rope が解析できないもの（同じパッチの下で patchedast が失敗するもの）をすべて集め、UNSUPPORTED_TARGET（reason=engine_cannot_parse）で拒否する。details は path・line・column（最初のファイル）と files（path・line・column・message の一覧、パス順）。計画は作らない。rename-symbol、move-symbol、move-file のどれでも同じ。"
+		acceptance: [
+			"Rope が解析できない構文（戻り値の注釈の `H(k=\":\")` など）を2ファイルに置くと、両方が files に挙がる",
+			"error.hint は、Rope が解析できない構文の位置を直すか手で変更するよう案内する",
+		]
+	}
+	"R-03": {
+		title: "文書"
+		text:  "README と docs/reference.md に engine_cannot_parse を書く。"
+		acceptance: ["README と reference に記載がある"]
+	}
 }
-
-// 失敗・境界の条件。番号（F-01、…）をキーにする。
-// title は必須。impact（起きたときの影響）と recovery（回復のしかた）は strict 以上で必須。
 failures: {
-	// "F-01": {
-	// 	title:    "〜のときは、何も書かずに止まる"
-	// 	impact:   "〜"
-	// 	recovery: "〜"
-	// }
+	"F-01": {title: "集めた結果、どのファイルも単独では失敗しない（解析の失敗が別の原因による）ときは、従来どおり ENGINE_ERROR（exception=MismatchedTokenError）を返す。"}
 }
-
-// 制約・前提、合意した判断、未解決事項（任意）。
-// constraints: ["..."]
-// decisions: ["..."]
-// questions: ["..."]
+decisions: [
+	"解析できないファイルの収集は、Rope が失敗したときだけ行う（成功する通常の経路の費用を増やさない）。",
+	"すべての Python ファイルを調べる。Rope がそのファイルを読むかは操作と名前で変わるため、利用者が一度に直せるよう全部を挙げる。",
+]

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>説明資料</title>
+<link rel="stylesheet" href="../../../design-system/ds.css">
+<!-- ▼ 説明資料の本文（Markdown）。編集するのはこのブロックだけです。 -->
+<script type="text/markdown" id="ds-source">
+---
+title: __init__.py のないディレクトリからの move-symbol の拒否を説明する
+lead: pytest のテストのディレクトリなど、__init__.py のない場所の移動元は、import の名前が決まらないので拒否を続け、理由と回避策を hint で示します。
+category: 不具合修正
+audience: 開発者
+status: 検証中
+---
+
+## 振る舞い
+`source_not_in_package` の hint は、そのディレクトリのモジュールを基本名で import する構成（pytest の既定の prepend モードなど）なら、既存の source root に加えて `details.path` を `--source-root` に渡すよう案内します。
+</script>
+<script src="../../../design-system/ds.js"></script>
+</head>
+<body></body>
+</html>

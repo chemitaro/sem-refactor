@@ -14,7 +14,7 @@ tests: {
  "T-03": {title: "定数間の参照の順序（元の順と逆順の依存）", verifies: ["R-05"]}
  "T-04": {title: "A にサブクラスがある、A・B にプロジェクト内の基底がある場合の拒否と sites", verifies: ["R-06", "F-05"]}
  "T-11": {title: "許可リストの既定の拒否: 知らない形（添字、星付き、yield、デコレータ、型エイリアス、lambda の既定値、f-string の値など）で A・B・X が現れると、その地点を site にして拒否する。受け入れる入力は apply の前後で値が同じ", verifies: ["F-04", "R-04"]}
- "T-12": {title: "B の import の追加: 不活性な m2 は加える、import 時にコードを実行する既存の m2 は拒否、m2 が m1 で m1 から参照元へ到達できれば circular_import、B の名前と同じ文字列（getattr(mod, \"B\")）は拒否", verifies: ["R-04", "F-07", "F-03"]}
+ "T-12": {title: "B の import の起点規則: 既存の m2 を import 済みの参照元はその直後、新規の m2 は m1 の import の直後（tests/ からの参照を含む）に加える。既存の m2 を import していない参照元、m1 のパッケージの外の新規の m2、名前が使われている新規の m2（親パッケージの束縛、属性、代替の import、文字列）、標準ライブラリ名のトップレベル、起点から参照元への循環、B の名前と同じ文字列（getattr(mod, \"B\")）は拒否", verifies: ["R-04", "F-07", "F-03"]}
  "T-10": {title: "閉じた規則: A()・値としての受け渡し・self/cls の持ち出しを拒否し、持ち出しの地点と内省の地点を全て列挙。範囲外の経路は文書に明記", verifies: ["F-02", "F-03", "F-04"]}
  "T-05": {title: "対象の値の条件と種類ごとの拒否（メソッド、property、dataclass、Enum、NamedTuple、__slots__、注釈のみ）", verifies: ["R-02", "F-01"]}
  "T-06": {title: "self・cls・インスタンス・super の拒否と全 site の列挙", verifies: ["F-02"]}

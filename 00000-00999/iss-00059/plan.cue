@@ -14,11 +14,12 @@ tests: {
  "T-03": {title: "定数間の参照の順序（元の順と逆順の依存）", verifies: ["R-05"]}
  "T-04": {title: "A にサブクラスがある、A・B にプロジェクト内の基底がある場合の拒否と sites", verifies: ["R-06", "F-05"]}
  "T-11": {title: "許可リストの既定の拒否: 知らない形（添字、星付き、yield、デコレータ、型エイリアス、lambda の既定値、f-string の値など）で A・B・X が現れると、その地点を site にして拒否する。受け入れる入力は apply の前後で値が同じ", verifies: ["F-04", "R-04"]}
+ "T-12": {title: "B の import の追加: 不活性な m2 は加える、import 時にコードを実行する既存の m2 は拒否、m2 が m1 で m1 から参照元へ到達できれば circular_import、B の名前と同じ文字列（getattr(mod, \"B\")）は拒否", verifies: ["R-04", "F-07", "F-03"]}
  "T-10": {title: "閉じた規則: A()・値としての受け渡し・self/cls の持ち出しを拒否し、持ち出しの地点と内省の地点を全て列挙。範囲外の経路は文書に明記", verifies: ["F-02", "F-03", "F-04"]}
  "T-05": {title: "対象の値の条件と種類ごとの拒否（メソッド、property、dataclass、Enum、NamedTuple、__slots__、注釈のみ）", verifies: ["R-02", "F-01"]}
  "T-06": {title: "self・cls・インスタンス・super の拒否と全 site の列挙", verifies: ["F-02"]}
  "T-07": {title: "getattr・monkeypatch.setattr・mock.patch.object・__dict__・文字列の拒否", verifies: ["F-03"]}
- "T-08": {title: "無関係のクラスの同名属性は続行、解決できない受け手は拒否", verifies: ["F-04"]}
+ "T-08": {title: "モジュールを受け手とする同名属性は続行、listing 内の別クラスやインスタンスなど他の受け手の .X は拒否", verifies: ["F-04"]}
  "T-09": {title: "残る属性への依存、名前の衝突、循環、対象外の B の拒否", verifies: ["F-06", "F-07"]}
 }
 exit: "6手順の完了、最終品質ゲートの合格、PR の CI の合格。マージは CTO。"

@@ -24,3 +24,7 @@ ID: "iss-00065"
 - Red のテストは一時クローンで書いて失敗を確かめ、修正と同じコミットに入れた（仕様レビュー中に作業ツリーを変えないため）。
 - 最小の再現: `async def f(authorization: Annotated[str | None, Header(alias="Authorization")] = None, authority: object = Depends(x),  # ruff: ignore[...]) -> X:`。Rope 1.16 の _arg が注釈を読まず、既定値の = を注釈の中の alias= に誤って合わせる。注釈に = がない、または既定値がない場合は失敗しない。
 - 利用者の5ファイルのうち4ファイルは本リポジトリから読めない（指示により）。同じ原因と推定するが未確認。残れば engine_cannot_parse で全ファイルが一度に挙がる。
+
+## 最終品質ゲート
+- 合格コミット bbf2283。attempt 01・02 は P1 各1件（収集が別種のファイルごとの失敗で中断）で不合格、収束エスカレーション（独立 Claude 分析）の後、回復 attempt 03 で合格（指摘なし）。全テスト・静的解析 exit 0。Gemini は未取得。記録 .workbench/final-quality-gate/iss-65-fqg/closure.md。
+- 手動確認: この環境に導入し、利用者の形の rename-symbol が成功、解析できないファイルは engine_cannot_parse で位置付きで挙がることを確認。

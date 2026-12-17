@@ -15,3 +15,10 @@ ID: "iss-00058"
 ## Verification
 
 ## Residual Risks / Follow-ups
+
+## S-01
+- Red: 新規テスト6件が INVALID_REQUEST で失敗することを確認。Green の後に全体を実行。
+- 自己点検（light）: 合格コミット 3d872cc。ruff check・ruff format --check・pyright・git diff --check e1d7da2・SEM_REFACTOR_E2E=1 pytest（1068 passed, 174 skipped）すべて exit 0。CLI で手動確認済み。
+
+## 提出
+PR https://github.com/chemitaro/sem-refactor/pull/60 。マージは CTO が担当。

@@ -37,7 +37,11 @@ def test_skill_documents_the_verified_workflow() -> None:
     assert positions == sorted(positions)
 
     codes = set(re.findall(r"`([A-Z][A-Z_]{3,})`", document))
-    assert codes <= ERROR_EXIT_CODES.keys() | {"LEFTOVER_REFERENCE", "LEFTOVER_SCAN_UNAVAILABLE"}
+    assert codes <= ERROR_EXIT_CODES.keys() | {
+        "LEFTOVER_REFERENCE",
+        "LEFTOVER_SCAN_UNAVAILABLE",
+        "COMMENT_REMOVED",
+    }
     for term in (
         "import_module",
         "mock.patch",

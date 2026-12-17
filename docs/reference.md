@@ -218,10 +218,12 @@ For a `move-file` error whose `error.details.reason` is listed below, `error.hin
 | `import_not_rewritten` | The engine left an import pointing at the old module. |
 | `relative_import_not_rewritten` | The engine left a relative import that would resolve differently. |
 
-For a Python `move-symbol` error, the reason below also has its own `error.hint`.
+For a Python `move-symbol` error, each reason below also has its own `error.hint`.
 
 | Reason | Meaning |
 | --- | --- |
+| `source_not_in_package` | A directory between the source folder and the source module has no `__init__.py`, so its import name depends on how the code runs (pytest's rootdir and import mode, `sys.path`). `details.import_root` is the nearest such directory. If the code imports modules there by names relative to it, as pytest's default prepend mode does for test files, pass it with `--source-root` in addition to the existing source roots. Otherwise add `__init__.py`. |
+| `destination_not_in_package` | A directory between the source folder and the destination has no `__init__.py`. Add one, or choose a destination inside a package. |
 | `class_attribute_not_supported` | `--symbol` names a class attribute or member (`Class.attr`, or a bare name bound only inside a class). `details.classes` names the owning classes. `move-symbol` moves only top-level symbols; move class attributes by hand. |
 
 ## Warnings
@@ -233,6 +235,7 @@ Review each warning before applying a preview. Warnings do not prevent applicati
 | `LEFTOVER_REFERENCE` | The post-preview text scan found an old name or path. For dotted names, each dot also matches `[.]` or a dot preceded by one or more backslashes, such as `\.`. Check the reported location. |
 | `LEFTOVER_SCAN_UNAVAILABLE` | The leftover text scan could not run. Search the target manually. |
 | `IMPORT_REMOVED` | Rope removed an import while moving a Python symbol. Review the diff. |
+| `COMMENT_REMOVED` | A comment of a file that a Python `move-file` or `move-symbol` changed is missing after the change, for example with an import that Rope rebuilt or that was removed. `line` is its line in the original file. Restore it by hand if you need it. |
 | `UNSURE_REFERENCE` | Rope left a Python reference it could not resolve with certainty. |
 | `IGNORED_FILES_NOT_MOVED` | A Python directory move leaves ignored files behind. |
 | `EMPTY_DIRECTORY_NOT_MOVED` | A TypeScript directory move leaves an empty directory behind. |

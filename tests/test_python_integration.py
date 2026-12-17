@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 import pytest
 from test_preview import invoke
@@ -778,3 +779,165 @@ def test_move_symbol_keeps_trailing_comments_of_parenthesized_imports(
         cwd=pkg.parent,
         check=True,
     )
+
+
+def _preview(target: Path, capsys: pytest.CaptureFixture[str], *argv: str) -> dict[str, Any]:
+    subprocess.run(["git", "init", "-q", str(target)], check=True)
+    subprocess.run(["git", "-C", str(target), "add", "."], check=True)
+    status, preview = invoke(capsys, *argv[:1], "--root", str(target), *argv[1:], "--json")
+    assert status == 0 and preview["ok"], preview
+    return preview
+
+
+def test_move_symbol_copies_statement_suppression_to_every_split_import(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pkg = tmp_path / "target/pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").touch()
+    (pkg / "a.py").write_text("class Item: pass\nclass Other: pass\nclass Last: pass\n")
+    (pkg / "b.py").touch()
+    (pkg / "client.py").write_text(
+        "def build():\n"
+        "    from pkg.a import (  # ruff: ignore[import-outside-top-level]\n"
+        "        Item,\n        Other,\n        Last,\n    )\n"
+        "    return Item, Other, Last\n"
+    )
+
+    preview = _preview(
+        pkg.parent,
+        capsys,
+        "move-symbol",
+        "--source-root",
+        ".",
+        "--from",
+        "pkg/a.py",
+        "--symbol",
+        "Item",
+        "--to",
+        "pkg/b.py",
+    )
+    assert preview["result"]["warnings"] == []
+    status, applied = invoke(
+        capsys, "apply", "--root", str(pkg.parent), "--plan", preview["result"]["plan_id"], "--json"
+    )
+    assert status == 0 and applied["ok"], applied
+    assert (pkg / "client.py").read_text() == (
+        "def build():\n"
+        "    from pkg.a import (  # ruff: ignore[import-outside-top-level]\n"
+        "        Other,\n        Last,\n    )\n"
+        "    from pkg.b import (  # ruff: ignore[import-outside-top-level]\n"
+        "        Item,\n    )\n"
+        "    return Item, Other, Last\n"
+    )
+
+
+def test_move_symbol_warns_about_a_comment_removed_with_an_import(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pkg = tmp_path / "target/pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").touch()
+    (pkg / "a.py").write_text("class Item: pass\n")
+    (pkg / "b.py").write_text("from pkg.a import Item  # noqa: F401\n")
+
+    preview = _preview(
+        pkg.parent,
+        capsys,
+        "move-symbol",
+        "--source-root",
+        ".",
+        "--from",
+        "pkg/a.py",
+        "--symbol",
+        "Item",
+        "--to",
+        "pkg/b.py",
+    )
+    assert preview["result"]["warnings"] == [
+        {
+            "code": "COMMENT_REMOVED",
+            "message": "A comment in pkg/a.py is missing after the change: # noqa: F401",
+            "path": "pkg/a.py",
+            "line": 1,
+        }
+    ]
+
+
+def test_move_file_warns_when_rope_drops_import_comments(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "target"
+    for package in ("pkg", "other"):
+        (target / package).mkdir(parents=True)
+        (target / package / "__init__.py").touch()
+    (target / "pkg/old.py").write_text("X = 1\n")
+    (target / "pkg/client.py").write_text(
+        "from pkg import old  # noqa: F401\nfrom pkg import old as o2  # keep\n"
+    )
+
+    preview = _preview(
+        target,
+        capsys,
+        "move-file",
+        "--source-root",
+        ".",
+        "--from",
+        "pkg/old.py",
+        "--to",
+        "other/old.py",
+    )
+    assert [
+        (warning["code"], warning["path"], warning.get("line"))
+        for warning in preview["result"]["warnings"]
+    ] == [("COMMENT_REMOVED", "pkg/client.py", 1), ("COMMENT_REMOVED", "pkg/client.py", 2)]
+
+
+def test_move_symbol_from_a_directory_without_init_explains_the_source_root(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "target"
+    (target / "app/pkg").mkdir(parents=True)
+    (target / "app/tests/unit").mkdir(parents=True)
+    (target / "app/pkg/__init__.py").touch()
+    (target / "app/pkg/dest.py").write_text("def helper():\n    return 1\n")
+    (target / "app/tests/unit/test_x.py").write_text(
+        "def test_a():\n    assert True\n\n\ndef test_b():\n    assert True\n"
+    )
+    (target / "app/tests/unit/test_y.py").write_text("from test_x import test_b\n")
+    subprocess.run(["git", "init", "-q", str(target)], check=True)
+    subprocess.run(["git", "-C", str(target), "add", "."], check=True)
+    move = ["--from", "app/tests/unit/test_x.py", "--symbol", "test_b", "--to", "app/pkg/dest.py"]
+
+    status, refused = invoke(
+        capsys, "move-symbol", "--root", str(target), "--source-root", "app", *move, "--json"
+    )
+    assert status != 0
+    assert refused["error"]["code"] == "UNSUPPORTED_TARGET"
+    details = refused["error"]["details"]
+    assert (details["reason"], details["path"], details["import_root"]) == (
+        "source_not_in_package",
+        "app/tests",
+        "app/tests/unit",
+    )
+    assert "details.import_root with --source-root" in refused["error"]["hint"]
+
+    status, preview = invoke(
+        capsys,
+        "move-symbol",
+        "--root",
+        str(target),
+        "--source-root",
+        "app",
+        "--source-root",
+        details["import_root"],
+        *move,
+        "--json",
+    )
+    assert status == 0 and preview["ok"], preview
+    status, applied = invoke(
+        capsys, "apply", "--root", str(target), "--plan", preview["result"]["plan_id"], "--json"
+    )
+    assert status == 0 and applied["ok"], applied
+    assert (target / "app/tests/unit/test_y.py").read_text() == "from pkg.dest import test_b\n"
+    assert "def test_b" in (target / "app/pkg/dest.py").read_text()

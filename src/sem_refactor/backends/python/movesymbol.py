@@ -420,9 +420,24 @@ class SymbolMove:
             (self.source, self.source_folder, "source_not_in_package"),
             (self.destination, self.destination_folder, "destination_not_in_package"),
         ):
-            for directory in package_chain(PurePosixPath(path).parent, folder):
-                if not has_initializer(shadow, directory):
-                    _unsupported(directory.as_posix(), reason)
+            missing = [
+                directory
+                for directory in package_chain(PurePosixPath(path).parent, folder)
+                if not has_initializer(shadow, directory)
+            ]
+            if missing and path == self.source:
+                raise BackendError(
+                    "UNSUPPORTED_TARGET",
+                    f"Cannot move symbol: {reason}",
+                    {
+                        "path": missing[0].as_posix(),
+                        "reason": reason,
+                        # The nearest one is where pytest's prepend mode imports the module from.
+                        "import_root": missing[-1].as_posix(),
+                    },
+                )
+            if missing:
+                _unsupported(missing[0].as_posix(), reason)
             if has_initializer(shadow, folder):
                 _unsupported(folder.as_posix(), "source_folder_is_package")
 
@@ -733,21 +748,28 @@ def _render_import(
     opening: str | None,
     comments: dict[int, str],
     indent: str,
+    trailing: str | None,
 ) -> str:
+    """Render one statement of a rewrite.
+
+    The opening and trailing comments apply to the whole original statement, so every
+    statement of a split carries them; a name's own comment stays with that name.
+    """
     if isinstance(statement, str):
         return statement
     module, names = statement
     positions = {id(alias): index for index, alias in enumerate(node.names)}
     owned = [comments.get(positions[id(alias)]) for alias in names]
+    tail = f"  {trailing}" if trailing else ""
     if not any(owned) and not opening:
         # A comment ends its line, so it is never put before code that may follow the import.
-        return _import_text(module, names)
+        return _import_text(module, names) + tail
     head = f"from {module} import ({f'  {opening}' if opening else ''}"
     body = [
         f"{indent}    {_alias_text(alias)},{f'  {comment}' if comment else ''}"
         for alias, comment in zip(names, owned, strict=True)
     ]
-    return "\n".join([head, *body, f"{indent})"])
+    return "\n".join([head, *body, f"{indent}){tail}"])
 
 
 def _apply_import_rewrites(
@@ -788,13 +810,18 @@ def _apply_import_rewrites(
             opening, comments = _import_comments(
                 path, node, lines, original[start:end], first_column
             )
+        trailing = None
+        if len(replacements) > 1 and suffix:
+            # The comment after the statement belongs to all of it; render it on each part.
+            trailing = suffix.rstrip()
+            end = offsets[last] + len(lines[last])
         if not replacements:
             start = offsets[first]
             end = min(offsets[last + 1], len(original))
         indent = lines[first][: len(lines[first]) - len(lines[first].lstrip())]
         rendered = [
-            _render_import(statement, node, opening if index == 0 else None, comments, indent)
-            for index, statement in enumerate(replacements)
+            _render_import(statement, node, opening, comments, indent, trailing)
+            for statement in replacements
         ]
         replacement = ("\n" + prefix).join(rendered)
         text = text[:start] + replacement + text[end:]

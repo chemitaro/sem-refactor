@@ -10,8 +10,8 @@ def test_kept_or_copied_comments_give_no_warning() -> None:
 
 
 def test_each_missing_comment_is_reported_with_its_original_line() -> None:
-    before = b"# head\nfrom .a import old  # noqa: F401\nx = 1  # noqa: F401\n"
-    after = b"# head\nfrom .b import old\nx = 1  # noqa: F401\n"
+    before = b"# head\nfrom .a import old  # noqa: F401\nx = 1  # noqa: E501\n"
+    after = b"# head\nfrom .b import old\nx = 1  # noqa: E501\n"
     assert removed_comments([("client.py", [before], [after])]) == (
         {
             "code": "COMMENT_REMOVED",

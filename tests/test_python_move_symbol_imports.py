@@ -561,13 +561,12 @@ def _import_shapes() -> Iterator[str]:
                 for opening in ("", "  # STMT opening"):
                     for named in range(len(names) + 1):
                         lines = [
-                            f"{indent}    {name},"
-                            + (f"  # NAME {name}" if index < named else "")
+                            f"{indent}    {name}," + (f"  # NAME {name}" if index < named else "")
                             for index, name in enumerate(names)
                         ]
-                        yield "\n".join(
-                            [f"{head}({opening}", *lines, f"{indent}){trailing}"]
-                        ) + "\n"
+                        yield (
+                            "\n".join([f"{head}({opening}", *lines, f"{indent}){trailing}"]) + "\n"
+                        )
 
 
 def _comments(text: str) -> list[str]:

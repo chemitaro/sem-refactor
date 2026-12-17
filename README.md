@@ -290,7 +290,8 @@ See the [CLI reference](docs/reference.md) for options and output fields.
   the module from its parent package, such as `from pkg.old import rec`. The
   statement stays in place, but its trailing comment (such as `# noqa`) is
   lost and several such statements from the same parent are merged into one.
-  Restore the comment by hand if you need it.
+  The plan reports each lost comment as a `COMMENT_REMOVED` warning; restore
+  the comment by hand if you need it.
 - Moves rewrite import paths but do not sort or rewrap imports. Run the
   target's formatter on the changed files afterwards, for example
   `ruff check --select I --fix <changed files>`.
@@ -302,7 +303,11 @@ See the [CLI reference](docs/reference.md) for options and output fields.
   and assignments to a single name. Source and destination must be ordinary
   `.py` modules in an existing directory under the applicable source folder.
   The most deeply nested configured source folder applies to each module and
-  must not itself contain `__init__.py`. Class members, conditional definitions,
+  must not itself contain `__init__.py`. A source in a directory without
+  `__init__.py`, such as a pytest test directory, is refused with
+  `source_not_in_package`, because its import name depends on how the code
+  runs; `details.import_root` and `error.hint` give the `--source-root`
+  workaround. Class members, conditional definitions,
   `__init__.py`, and `.pyi` files are unsupported. A `--symbol` that names a
   class attribute (`Class.attr`, or a name bound only inside a class) is
   refused with `UNSUPPORTED_TARGET` (`class_attribute_not_supported`), and
@@ -311,8 +316,13 @@ See the [CLI reference](docs/reference.md) for options and output fields.
   nested imports, re-exports, and multi-name imports. When a parenthesized
   import gives each name its own trailing comment (such as `# noqa: F401`),
   each comment stays with its name: the moved name gets its own parenthesized
-  import from the new module, and a comment after the opening parenthesis
-  stays with the first rewritten statement. Star imports from the source,
+  import from the new module. A comment for the whole statement, after the
+  opening parenthesis or after the end of the statement (including the
+  trailing comment of a one-line import, such as `# noqa` or
+  `# ruff: ignore[...]`), is copied to every statement of the split. Any
+  comment that a Python `move-file` or `move-symbol` plan drops from a changed
+  file, for example with an import that is no longer needed, is reported as a
+  `COMMENT_REMOVED` warning. Star imports from the source,
   relevant `__all__` or `global` declarations, shared definition lines, and
   imports that cannot be split without losing a comment, such as a comment on
   its own line or one shared by several names on a line, prevent the move. The engine also refuses incomplete moves, newly introduced cycles,

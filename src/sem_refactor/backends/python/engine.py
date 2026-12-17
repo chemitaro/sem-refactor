@@ -43,6 +43,8 @@ def _resource_path(path: str) -> PurePosixPath:
 
 
 class _SymbolMove(MoveGlobal):
+    type_only: set[str]
+
     def _get_moving_element_with_imports(self) -> Any:
         # Rope 1.16 seeds the extracted fragment with all source globals. Its
         # unused-import pass always keeps __all__ and everything exported by it.
@@ -50,7 +52,11 @@ class _SymbolMove(MoveGlobal):
         original = ImportTools.get_from_import
 
         def from_import(tools: ImportTools, resource: Any, name: Any) -> FromImport:
-            if resource == self.source and isinstance(name, list) and "__all__" in name:
+            if resource != self.source or not isinstance(name, list):
+                return original(tools, resource, name)
+            # A guarded import is not available from the source at runtime.
+            name = [item for item in name if item not in self.type_only]
+            if "__all__" in name:
                 fragment = try_parse_module(self._get_moving_element())
                 if fragment is not None and not any(
                     isinstance(n, ast.Name) and n.id == "__all__" for n in ast.walk(fragment)
@@ -125,14 +131,18 @@ class ProjectSession:
             changes = MoveModule(self._project, resource).get_changes(destination)
             return self.apply_changes(ShadowChanges(self._project, changes))
 
-    def move_global(self, path: str, offset: int, destination: str) -> tuple[ResourceEvent, ...]:
+    def move_global(
+        self, path: str, offset: int, destination: str, type_only: set[str]
+    ) -> tuple[ResourceEvent, ...]:
         resource = self._project.get_file(_resource_path(path).as_posix())
         target = self._project.get_file(_resource_path(destination).as_posix())
         preferences = self._project.prefs.imports
         previous_style = preferences.preferred_import_style
         preferences.preferred_import_style = "from-global"
         try:
-            changes = _SymbolMove(self._project, resource, offset).get_changes(target)
+            move = _SymbolMove(self._project, resource, offset)
+            move.type_only = type_only
+            changes = move.get_changes(target)
         finally:
             preferences.preferred_import_style = previous_style
         return self.apply_changes(ShadowChanges(self._project, changes))

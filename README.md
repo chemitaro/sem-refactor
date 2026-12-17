@@ -312,6 +312,14 @@ See the [CLI reference](docs/reference.md) for options and output fields.
   destination name conflicts, and removal of imports that other files use.
   Check for name collisions in consuming modules. `IMPORT_REMOVED` flags other
   imports removed by Rope.
+- Python `move-symbol` keeps future statements ahead of ordinary imports
+  and keeps type-only dependencies under `TYPE_CHECKING`. A moved annotation
+  that directly references a type-only name can enable postponed annotations
+  for the whole destination module. Review existing annotations there.
+  Planning compiles each rewritten Python file without executing it and
+  checks added runtime imports against local definitions and re-exports.
+  A name exposed only by a star import or dynamic lookup can be rejected.
+  External packages are outside this static check.
 - Rope 1.16 can return `ENGINE_ERROR` for a declaration whose spelling differs
   from its NFKC form. A UTF-8 BOM at the start of a Python file is kept in
   rewritten content.

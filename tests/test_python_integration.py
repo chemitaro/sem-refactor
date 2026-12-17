@@ -579,3 +579,100 @@ def test_move_symbol_to_base_module(
         cwd=target,
         check=True,
     )
+
+
+def _move_item(target: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    subprocess.run(["git", "init", "-q", str(target)], check=True)
+    subprocess.run(["git", "-C", str(target), "add", "."], check=True)
+    before = _files(target)
+    status, preview = invoke(
+        capsys,
+        "move-symbol",
+        "--root",
+        str(target),
+        "--source-root",
+        ".",
+        "--from",
+        "pkg/a.py",
+        "--symbol",
+        "Item",
+        "--to",
+        "pkg/b.py",
+        "--json",
+    )
+    assert _files(target) == before
+    assert status == 0 and preview["ok"], preview
+    status, applied = invoke(
+        capsys, "apply", "--root", str(target), "--plan", preview["result"]["plan_id"], "--json"
+    )
+    assert status == 0 and applied["ok"], applied
+
+
+@pytest.mark.parametrize("existing", ["", "from __future__ import (\n    annotations,\n)\n"])
+def test_move_symbol_keeps_future_first(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], existing: str
+) -> None:
+    pkg = tmp_path / "target/pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").touch()
+    header = '# License\n"""Example."""\n'
+    future = "from __future__ import annotations\n"
+    (pkg / "a.py").write_text(
+        header
+        + future
+        + "from datetime import date\n\nclass Item:\n    key: date\n\nkeep = Item()\n"
+    )
+    (pkg / "b.py").write_text(header + existing + "import os\n")
+    (pkg / "user.py").write_text(header + future + "import pkg.a\nitem = pkg.a.Item()\n")
+
+    _move_item(pkg.parent, capsys)
+
+    for name in ("a", "b", "user"):
+        text = (pkg / f"{name}.py").read_text()
+        compile(text, name, "exec", dont_inherit=True)
+        assert text.startswith(header + "from __future__ import ")
+    assert "from datetime import date" in (pkg / "b.py").read_text()
+
+
+@pytest.mark.parametrize(
+    ("guard", "destination"),
+    [
+        ("TYPE_CHECKING", None),
+        ("typing.TYPE_CHECKING", "import os\n"),
+        (
+            "TYPE_CHECKING",
+            "from typing import TYPE_CHECKING\n"
+            "if TYPE_CHECKING:\n    from pkg.ids import Key as Id\n",
+        ),
+    ],
+)
+def test_move_symbol_keeps_type_only_imports(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], guard: str, destination: str | None
+) -> None:
+    pkg = tmp_path / "target/pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").touch()
+    (pkg / "ids.py").write_text("class Key: pass\n")
+    (pkg / "a.py").write_text(
+        "from __future__ import annotations\n"
+        + ("import typing\n" if "." in guard else "from typing import TYPE_CHECKING\n")
+        + f"if {guard}:\n    from .ids import Key as Id\n\n"
+        "class Item:\n    key: Id\n"
+    )
+    if destination is not None:
+        (pkg / "b.py").write_text(destination)
+    _move_item(pkg.parent, capsys)
+    text = (pkg / "b.py").read_text()
+    assert text.startswith("from __future__ import annotations\n")
+    assert text.count("    from pkg.ids import Key as Id") == 1
+    assert "from pkg.a import" not in text
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            "import pkg.b, sys; assert pkg.b.Item and 'pkg.ids' not in sys.modules",
+        ],
+        cwd=pkg.parent,
+        check=True,
+    )

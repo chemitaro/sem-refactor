@@ -174,3 +174,31 @@ def test_move_subclass_after_last_base_with_decorator_and_comment(target: Path) 
 
     edits = {edit.path: edit.new_content for edit in plan.edits}
     assert edits["b.py"] == header + bases + "\n\n\n" + moved
+
+
+def test_move_symbol_keeps_decorator_with_quoted_type_dependency(target: Path) -> None:
+    (target / "a.py").write_text(
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n    from ids import Key\n\n"
+        "@staticmethod\ndef make(key: 'Key'): return key\n"
+    )
+    (target / "ids.py").write_text("class Key: pass\n")
+    plan = _plan(target, "make")
+    text = plan.creates[0].content
+    assert "    from ids import Key" in text
+    assert "@staticmethod\ndef make" in text
+    compile(text, "b.py", "exec", dont_inherit=True)
+
+
+def test_move_symbol_rejects_type_dependency_collision(target: Path) -> None:
+    (target / "a.py").write_text(
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n    from ids import Key\n\n"
+        "class Item:\n    key: 'Key'\n"
+    )
+    (target / "b.py").write_text("class Key: pass\n")
+    result = run_python_backend(target.parent, move_request(target, symbol="Item"))
+    payload = json.loads(result.stdout)
+    assert not payload["ok"] and "plan" not in payload
+    assert payload["error"]["code"] == "UNSUPPORTED_TARGET"
+    assert payload["error"]["details"]["reason"] == "type_import_conflict"

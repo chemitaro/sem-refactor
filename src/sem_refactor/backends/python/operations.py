@@ -3,8 +3,8 @@ import stat
 from pathlib import Path, PurePosixPath
 
 from .environment import Environment, resolve_environment
-from .layout import place_after_bases, tidy_module
-from .movefile import ImportChange, check_imports, validate_move
+from .layout import order_future_imports, place_after_bases, tidy_module
+from .movefile import ImportChange, check_imports, file_package, validate_move
 from .protocol import BackendError, Request
 from .source import decode_source
 from .symbols import qualified_name, resolve_symbol
@@ -182,17 +182,28 @@ def move_symbol(request: Request, cwd: Path) -> dict[str, object]:
                 events.extend(project.apply_changes(changes))
             before_rope = originals | {path: (shadow / path).read_bytes() for path in rewritten}
             offset = move.location.offset(project.read_source(move.source))
-            events.extend(project.move_global(move.source, offset, move.destination))
+            events.extend(
+                project.move_global(move.source, offset, move.destination, set(move.types.imports))
+            )
 
             tidied_sources: dict[str, str] = {}
-            for path in (move.source, move.destination):
-                final = project.read_source(path)
+            for path, data in _python_sources(shadow).items():
                 original_bytes = originals.get(path)
-                original = decode_source(original_bytes) if original_bytes is not None else None
-                ordered = (
-                    place_after_bases(final, move.symbol) if path == move.destination else final
-                )
-                tidied = tidy_module(original, ordered, keep_header=path == move.destination)
+                if data == original_bytes:
+                    continue
+                final = project.read_source(path)
+                tidied = final
+                if path in (move.source, move.destination):
+                    original = decode_source(original_bytes) if original_bytes is not None else None
+                    ordered = (
+                        place_after_bases(final, move.symbol) if path == move.destination else final
+                    )
+                    tidied = tidy_module(original, ordered, keep_header=True)
+                if path == move.destination:
+                    tidied = move.types.add_to(
+                        tidied, file_package(path, move.source_folders), path
+                    )
+                tidied = order_future_imports(tidied)
                 if tidied != final:
                     tidied_sources[path] = tidied
             if tidied_sources:

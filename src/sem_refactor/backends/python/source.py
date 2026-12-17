@@ -5,7 +5,7 @@ import tokenize
 from .protocol import BackendError
 
 
-def parse_module(content: bytes, path: str) -> ast.Module:
+def parse_module(content: bytes, path: str, *, check_compile: bool = False) -> ast.Module:
     nul_index = content.find(b"\x00")
     if nul_index != -1:
         raise BackendError(
@@ -14,6 +14,9 @@ def parse_module(content: bytes, path: str) -> ast.Module:
             {"path": path, "line": content.count(b"\n", 0, nul_index) + 1},
         )
     try:
+        if check_compile:
+            # AST-only parsing accepts, for example, a misplaced future statement.
+            compile(content, path, "exec", dont_inherit=True)
         return ast.parse(content, filename=path)
     except SyntaxError as error:
         details: dict[str, object] = {"path": path}

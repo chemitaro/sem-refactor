@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>説明資料</title>
+<link rel="stylesheet" href="../../../design-system/ds.css">
+<!-- ▼ 説明資料の本文（Markdown）。編集するのはこのブロックだけです。 -->
+<script type="text/markdown" id="ds-source">
+---
+title: クラス属性の指定を理由付きで拒否する
+lead: Class.attr や、クラスの中にだけある名前を --symbol に渡すと、持ち主のクラスを名指しして拒否します。
+category: 不具合修正
+audience: 開発者
+status: 検証中
+---
+
+## 振る舞い
+`--symbol Settings.LIMIT` や、トップレベルにない `LIMIT` は `UNSUPPORTED_TARGET`（`class_attribute_not_supported`）になり、`details.classes` に持ち主のクラスが入ります。ほかの点付きの名前は従来どおり `INVALID_REQUEST` です。
+</script>
+<script src="../../../design-system/ds.js"></script>
+</head>
+<body></body>
+</html>

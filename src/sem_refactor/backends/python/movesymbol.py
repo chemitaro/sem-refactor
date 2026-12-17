@@ -168,7 +168,7 @@ class SymbolMove:
             package = file_package(path, self.source_folders)
             destination = path == self.destination
             nodes = module.body if destination else ast.walk(module)
-            rewrites: list[tuple[ast.ImportFrom, list[str]]] = []
+            rewrites: list[tuple[ast.ImportFrom, list[_Statement]]] = []
             for node in nodes:
                 if (
                     not isinstance(node, ast.ImportFrom)
@@ -188,10 +188,10 @@ class SymbolMove:
                     continue
                 remaining = [alias for alias in node.names if alias not in moved]
                 original_module = "." * node.level + (node.module or "")
-                statements = [_import_text(original_module, remaining)] if remaining else []
+                statements: list[_Statement] = [(original_module, remaining)] if remaining else []
                 if not destination:
                     new_module = _relative_or_absolute(node.level, package, destination_module)
-                    statements.append(_import_text(new_module, moved))
+                    statements.append((new_module, moved))
                 rewrites.append((node, statements))
             if rewrites:
                 updated[path] = _apply_import_rewrites(
@@ -222,7 +222,7 @@ class SymbolMove:
             }
 
         added = runtime(tree) - runtime(before)
-        rewrites: list[tuple[ast.Import | ast.ImportFrom, list[str]]] = []
+        rewrites: list[tuple[ast.Import | ast.ImportFrom, list[_Statement]]] = []
         for guard in type_guards(tree):
             if guard not in tree.body:
                 continue
@@ -643,17 +643,87 @@ def _relative_or_absolute(level: int, package: tuple[str, ...], destination: str
     return destination
 
 
+# A rewritten statement: literal text, or a module and the aliases it imports.
+_Statement = str | tuple[str, list[ast.alias]]
+
+
+def _alias_text(alias: ast.alias) -> str:
+    return f"{alias.name} as {alias.asname}" if alias.asname else alias.name
+
+
 def _import_text(module: str, names: list[ast.alias]) -> str:
-    listed = ", ".join(
-        f"{alias.name} as {alias.asname}" if alias.asname else alias.name for alias in names
-    )
-    return f"from {module} import {listed}"
+    return f"from {module} import {', '.join(_alias_text(alias) for alias in names)}"
+
+
+def _import_comments(
+    path: str, node: ast.Import | ast.ImportFrom, lines: list[str], segment: str, column: int
+) -> tuple[str | None, dict[int, str]]:
+    """Attribute each comment inside an import to its opening line or to one imported name.
+
+    A comment belongs to a name when that name is the only one on the comment's line and ends
+    before it; it is the opening comment when it follows the opening parenthesis and precedes
+    every name. Any other comment has no owner that a split could keep, so the import is
+    refused.
+    """
+    spans: list[tuple[int, int, int]] = []
+    for index, alias in enumerate(node.names):
+        assert alias.end_lineno is not None and alias.end_col_offset is not None
+        start = character_column(lines[alias.lineno - 1], alias.col_offset)
+        end = character_column(lines[alias.end_lineno - 1], alias.end_col_offset)
+        spans.append((index, alias.lineno, start))
+        spans.append((index, alias.end_lineno, end))
+    opening: str | None = None
+    comments: dict[int, str] = {}
+    for token in tokenize.generate_tokens(io.StringIO(segment).readline):
+        if token.type != tokenize.COMMENT:
+            continue
+        row = node.lineno + token.start[0] - 1
+        col = token.start[1] + (column if token.start[0] == 1 else 0)
+        owners = {index for index, line, _ in spans if line == row}
+        if not owners and (row, col) < spans[0][1:] and lines[row - 1][:col].rstrip().endswith("("):
+            opening = token.string
+            continue
+        if len(owners) != 1:
+            _unsupported(path, "import_not_rewritable", node.lineno)
+        (owner,) = owners
+        alias = node.names[owner]
+        if (
+            alias.end_lineno != row
+            or any(line == row and position > col for _, line, position in spans)
+            or owner in comments
+        ):
+            _unsupported(path, "import_not_rewritable", node.lineno)
+        comments[owner] = token.string
+    return opening, comments
+
+
+def _render_import(
+    statement: _Statement,
+    node: ast.Import | ast.ImportFrom,
+    opening: str | None,
+    comments: dict[int, str],
+    indent: str,
+) -> str:
+    if isinstance(statement, str):
+        return statement
+    module, names = statement
+    positions = {id(alias): index for index, alias in enumerate(node.names)}
+    owned = [comments.get(positions[id(alias)]) for alias in names]
+    if not any(owned) and not opening:
+        # A comment ends its line, so it is never put before code that may follow the import.
+        return _import_text(module, names)
+    head = f"from {module} import ({f'  {opening}' if opening else ''}"
+    body = [
+        f"{indent}    {_alias_text(alias)},{f'  {comment}' if comment else ''}"
+        for alias, comment in zip(names, owned, strict=True)
+    ]
+    return "\n".join([head, *body, f"{indent})"])
 
 
 def _apply_import_rewrites(
     path: str,
     content: bytes | str,
-    rewrites: Iterable[tuple[ast.Import | ast.ImportFrom, list[str]]],
+    rewrites: Iterable[tuple[ast.Import | ast.ImportFrom, list[_Statement]]],
     *,
     destination: bool,
 ) -> str:
@@ -663,7 +733,7 @@ def _apply_import_rewrites(
     for line in lines:
         offsets.append(offsets[-1] + len(line) + 1)
     original = text
-    for node, replacement_lines in sorted(
+    for node, replacements in sorted(
         rewrites, key=lambda item: (item[0].lineno, item[0].col_offset), reverse=True
     ):
         assert node.end_lineno is not None and node.end_col_offset is not None
@@ -675,17 +745,28 @@ def _apply_import_rewrites(
         end = offsets[last] + last_column
         prefix = lines[first][:first_column]
         suffix = lines[last][last_column:].lstrip()
-        if (destination or len(replacement_lines) == 2) and (
+        if (destination or len(replacements) == 2) and (
             prefix.strip() or suffix and not suffix.startswith("#")
         ):
             _unsupported(path, "import_not_rewritable", node.lineno)
-        tokens = tokenize.generate_tokens(io.StringIO(original[start:end]).readline)
-        if any(token.type == tokenize.COMMENT for token in tokens):
-            _unsupported(path, "import_not_rewritable", node.lineno)
-        if not replacement_lines:
+        if all(isinstance(statement, str) for statement in replacements):
+            tokens = tokenize.generate_tokens(io.StringIO(original[start:end]).readline)
+            if any(token.type == tokenize.COMMENT for token in tokens):
+                _unsupported(path, "import_not_rewritable", node.lineno)
+            opening, comments = None, {}
+        else:
+            opening, comments = _import_comments(
+                path, node, lines, original[start:end], first_column
+            )
+        if not replacements:
             start = offsets[first]
             end = min(offsets[last + 1], len(original))
-        replacement = ("\n" + prefix).join(replacement_lines)
+        indent = lines[first][: len(lines[first]) - len(lines[first].lstrip())]
+        rendered = [
+            _render_import(statement, node, opening if index == 0 else None, comments, indent)
+            for index, statement in enumerate(replacements)
+        ]
+        replacement = ("\n" + prefix).join(rendered)
         text = text[:start] + replacement + text[end:]
     return text
 

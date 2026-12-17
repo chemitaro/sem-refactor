@@ -98,12 +98,90 @@ def test_rewrite_import_spellings(
 
 
 @pytest.mark.parametrize(
+    ("path", "content", "expected"),
+    [
+        (
+            "src/pkg/client.py",
+            "from .a import (\n    keep,  # noqa: F401\n    value,  # noqa: E501\n)\n",
+            "from .a import (\n    keep,  # noqa: F401\n)\n"
+            "from .b import (\n    value,  # noqa: E501\n)\n",
+        ),
+        (
+            "src/pkg/client.py",
+            "from .a import (\n    keep,  # noqa: F401\n    other,  # noqa: F811\n"
+            "    value as moved,  # noqa: E501\n    last,\n)\n",
+            "from .a import (\n    keep,  # noqa: F401\n    other,  # noqa: F811\n    last,\n)\n"
+            "from .b import (\n    value as moved,  # noqa: E501\n)\n",
+        ),
+        (
+            "src/pkg/client.py",
+            "from .a import (\n    keep,\n    value,  # noqa: E501\n)\n",
+            "from .a import keep\nfrom .b import (\n    value,  # noqa: E501\n)\n",
+        ),
+        (
+            "src/pkg/client.py",
+            "from .a import (value,  # retain\n                 keep)\n",
+            "from .a import keep\nfrom .b import (\n    value,  # retain\n)\n",
+        ),
+        (
+            "src/pkg/client.py",
+            "from .a import (value,  # retain\n                 )\n",
+            "from .b import (\n    value,  # retain\n)\n",
+        ),
+        (
+            "src/pkg/client.py",
+            "from .a import (  # isort: skip\n    keep,  # noqa: F401\n    value,\n"
+            ")  # noqa: I001\n",
+            "from .a import (  # isort: skip\n    keep,  # noqa: F401\n)\n"
+            "from .b import value  # noqa: I001\n",
+        ),
+        (
+            "src/pkg/client.py",
+            "from .a import (  # isort: skip\n    value,  # noqa: E501\n)  # noqa: I001\n",
+            "from .b import (  # isort: skip\n    value,  # noqa: E501\n)  # noqa: I001\n",
+        ),
+        (
+            "src/pkg/client.py",
+            "if True:\n    from .a import (\n        keep,  # noqa: F401\n"
+            "        value,  # noqa: E501\n    )\n",
+            "if True:\n    from .a import (\n        keep,  # noqa: F401\n    )\n"
+            "    from .b import (\n        value,  # noqa: E501\n    )\n",
+        ),
+        (
+            "src/pkg/client.py",
+            "from .a import (  # retain\n    value,\n); run()\n",
+            "from .b import (  # retain\n    value,\n); run()\n",
+        ),
+        (
+            "src/pkg/client.py",
+            "from .a import \\\n    (  # isort: skip\n        value,  # moved\n"
+            "        keep,  # retained\n    )\n",
+            "from .a import (  # isort: skip\n    keep,  # retained\n)\n"
+            "from .b import (\n    value,  # moved\n)\n",
+        ),
+        (
+            "src/pkg/b.py",
+            "from .a import (\n    keep,  # noqa: F401\n    value,  # noqa: E501\n)\n",
+            "from .a import (\n    keep,  # noqa: F401\n)\n",
+        ),
+    ],
+)
+def test_rewrite_keeps_each_name_trailing_comment(
+    tmp_path: Path, path: str, content: str, expected: str
+) -> None:
+    move = symbol_move(tmp_path)
+    assert move.rewrite_imports({path: content.encode()}) == {path: expected}
+
+
+@pytest.mark.parametrize(
     ("path", "content"),
     [
         ("src/pkg/client.py", "label = 1; from .a import value, keep\n"),
         ("src/pkg/client.py", "from .a import value, keep; label = 1\n"),
-        ("src/pkg/client.py", "from .a import (value,  # retain\n                 keep)\n"),
-        ("src/pkg/client.py", "from .a import (value,  # retain\n                 )\n"),
+        ("src/pkg/client.py", "from .a import (\n    # own line\n    value,\n    keep,\n)\n"),
+        ("src/pkg/client.py", "from .a import (\n    value, keep,  # shared\n)\n"),
+        ("src/pkg/client.py", "from .a import (\n    value,\n    keep,\n    # trailing\n)\n"),
+        ("src/pkg/client.py", "from .a import (value  # retain\n    as moved, keep)\n"),
         ("src/pkg/b.py", "from .a import value; keep = 1\n"),
         ("src/pkg/b.py", "keep = 1; from .a import value, other\n"),
     ],

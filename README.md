@@ -303,7 +303,10 @@ See the [CLI reference](docs/reference.md) for options and output fields.
   `.py` modules in an existing directory under the applicable source folder.
   The most deeply nested configured source folder applies to each module and
   must not itself contain `__init__.py`. Class members, conditional definitions,
-  `__init__.py`, and `.pyi` files are unsupported.
+  `__init__.py`, and `.pyi` files are unsupported. A `--symbol` that names a
+  class attribute (`Class.attr`, or a name bound only inside a class) is
+  refused with `UNSUPPORTED_TARGET` (`class_attribute_not_supported`), and
+  `details.classes` names the owning class.
 - Symbol moves can rewrite named imports, including aliases, relative imports,
   nested imports, re-exports, and multi-name imports. When a parenthesized
   import gives each name its own trailing comment (such as `# noqa: F401`),

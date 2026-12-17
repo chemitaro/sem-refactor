@@ -218,6 +218,12 @@ For a `move-file` error whose `error.details.reason` is listed below, `error.hin
 | `import_not_rewritten` | The engine left an import pointing at the old module. |
 | `relative_import_not_rewritten` | The engine left a relative import that would resolve differently. |
 
+For a Python `move-symbol` error, the reason below also has its own `error.hint`.
+
+| Reason | Meaning |
+| --- | --- |
+| `class_attribute_not_supported` | `--symbol` names a class attribute or member (`Class.attr`, or a bare name bound only inside a class). `details.classes` names the owning classes. `move-symbol` moves only top-level symbols; move class attributes by hand. |
+
 ## Warnings
 
 Review each warning before applying a preview. Warnings do not prevent application.

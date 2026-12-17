@@ -305,10 +305,14 @@ See the [CLI reference](docs/reference.md) for options and output fields.
   must not itself contain `__init__.py`. Class members, conditional definitions,
   `__init__.py`, and `.pyi` files are unsupported.
 - Symbol moves can rewrite named imports, including aliases, relative imports,
-  nested imports, re-exports, and multi-name imports. Star imports from the
-  source, relevant `__all__` or `global` declarations, shared definition lines,
-  and imports that cannot be split without losing a comment can prevent the
-  move. The engine also refuses incomplete moves, newly introduced cycles,
+  nested imports, re-exports, and multi-name imports. When a parenthesized
+  import gives each name its own trailing comment (such as `# noqa: F401`),
+  each comment stays with its name: the moved name gets its own parenthesized
+  import from the new module, and a comment after the opening parenthesis
+  stays with the first rewritten statement. Star imports from the source,
+  relevant `__all__` or `global` declarations, shared definition lines, and
+  imports that cannot be split without losing a comment, such as a comment on
+  its own line or one shared by several names on a line, prevent the move. The engine also refuses incomplete moves, newly introduced cycles,
   destination name conflicts, and removal of imports that other files use.
   Check for name collisions in consuming modules. `IMPORT_REMOVED` flags other
   imports removed by Rope.

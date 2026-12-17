@@ -748,3 +748,33 @@ def test_move_class_after_all_eager_dependencies(
         cwd=pkg.parent,
         check=True,
     )
+
+
+def test_move_symbol_keeps_trailing_comments_of_parenthesized_imports(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pkg = tmp_path / "target/pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").touch()
+    (pkg / "a.py").write_text("class Item: pass\nclass Other: pass\n")
+    (pkg / "b.py").touch()
+    (pkg / "client.py").write_text(
+        "from pkg.a import (\n    Item,  # noqa: F401\n    Other,  # noqa: F811\n)\n"
+    )
+
+    _move_item(pkg.parent, capsys)
+
+    assert (pkg / "client.py").read_text() == (
+        "from pkg.a import (\n    Other,  # noqa: F811\n)\n"
+        "from pkg.b import (\n    Item,  # noqa: F401\n)\n"
+    )
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            "import pkg.client; assert pkg.client.Item and pkg.client.Other",
+        ],
+        cwd=pkg.parent,
+        check=True,
+    )

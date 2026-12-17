@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>説明資料</title>
+<link rel="stylesheet" href="../../../design-system/ds.css">
+<!-- ▼ 説明資料の本文（Markdown）。編集するのはこのブロックだけです。 -->
+<script type="text/markdown" id="ds-source">
+---
+title: import の分割で文全体のコメントを各文に写す
+lead: move-symbol が import 文を分けるとき、文全体に掛かるコメント（# ruff: ignore[...] など）を分割後のすべての文に付け、どこかでコメントが消えたら警告します。
+category: 不具合修正
+audience: 開発者
+status: 検証中
+---
+
+## 振る舞い
+- 開き括弧の後のコメントと、文の終わりの後のコメント（1行の import の末尾を含む）は文全体のもので、分割後のすべての文に写します。
+- 名前の行のコメントはその名前に付けたままです（従来どおり）。分類できないコメントがあれば拒否します。
+- move-symbol と move-file の計画で、変更したファイルから元のコメントが消えると、警告 `COMMENT_REMOVED` を出します。
+</script>
+<script src="../../../design-system/ds.js"></script>
+</head>
+<body></body>
+</html>

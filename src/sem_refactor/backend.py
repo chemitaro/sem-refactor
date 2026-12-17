@@ -48,6 +48,12 @@ HINTS = {
 
 REASON_HINTS: dict[str, dict[str, str]] = {
     "move-file": {
+        "engine_cannot_parse": (
+            "Rope, the engine, cannot parse the files in details.files at the reported line "
+            "and column (a Rope limitation, for example a keyword argument with a string in a "
+            "return annotation). No plan was made. Rewrite those spots so Rope can read them, "
+            "or make this change by hand."
+        ),
         "namespace_package": (
             "The source directory has no __init__.py, so it is a namespace package, which file "
             "moves do not support. sem-refactor does not create __init__.py for you: if the "
@@ -115,7 +121,21 @@ REASON_HINTS: dict[str, dict[str, str]] = {
             "make the move by hand."
         ),
     },
+    "rename-symbol": {
+        "engine_cannot_parse": (
+            "Rope, the engine, cannot parse the files in details.files at the reported line "
+            "and column (a Rope limitation, for example a keyword argument with a string in a "
+            "return annotation). No plan was made. Rewrite those spots so Rope can read them, "
+            "or make this change by hand."
+        ),
+    },
     "move-symbol": {
+        "engine_cannot_parse": (
+            "Rope, the engine, cannot parse the files in details.files at the reported line "
+            "and column (a Rope limitation, for example a keyword argument with a string in a "
+            "return annotation). No plan was made. Rewrite those spots so Rope can read them, "
+            "or make this change by hand."
+        ),
         "class_attribute_not_supported": (
             "The symbol is an attribute of a class (details.classes, details.line), and "
             "move-symbol moves only top-level classes, functions, and assignments. Move class "

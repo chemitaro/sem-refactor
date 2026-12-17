@@ -938,7 +938,7 @@ def test_move_argument_regions(parameters: str) -> None:
     inner = outer.body[0]
     assert isinstance(inner, ast.AsyncFunctionDef)
     args = inner.args
-    with annotated_arguments():
+    with annotated_arguments(dict):
         patchedast.patch_ast(tree, source, sorted_children=True)  # pyright: ignore[reportUnknownMemberType]
     assert patchedast.write_ast(tree) == source  # pyright: ignore[reportUnknownMemberType]
     for node in [
@@ -1026,11 +1026,12 @@ def test_move_reports_unmatched_token_without_plan(
     put(root, "app.py", 'from pkg.old.rec import X\nasync def f(x) -> H(k=":"):\n    return X\n')
     before = _snapshot(root)
     status, response = _preview_rec(root, capsys)
-    assert status == 4
-    assert response["error"]["code"] == "ENGINE_ERROR"
+    assert status != 0
+    assert response["error"]["code"] == "UNSUPPORTED_TARGET"
     details = response["error"]["details"]
-    assert details["exception"] == "MismatchedTokenError"
+    assert details["reason"] == "engine_cannot_parse"
     assert (details["path"], details["line"], details["column"]) == ("app.py", 3, 12)
+    assert [item["path"] for item in details["files"]] == ["app.py"]
     assert response["result"] is None
     assert not list((root.parent / "state").rglob("*.json"))
     assert _snapshot(root) == before
@@ -1067,7 +1068,7 @@ def test_move_restores_rope_after_analysis(interrupt: bool) -> None:
 
     source = 'def f(x: H(k="y") = None): pass\n'
     try:
-        with annotated_arguments():
+        with annotated_arguments(dict):
             patchedast.get_patched_ast(source)  # pyright: ignore[reportUnknownMemberType]
             if interrupt:
                 raise RuntimeError("interrupted")

@@ -554,8 +554,14 @@ def test_move_symbol_reports_rope_failure_on_non_nfkc_spelling(
 
     error = move_error(target, move_request(target, symbol=symbol))
 
-    assert error.code == "ENGINE_ERROR"
-    assert error.details["exception"] == exception
+    if exception == "MismatchedTokenError":
+        # Rope cannot match the definition's spelling in the file itself.
+        assert error.code == "UNSUPPORTED_TARGET"
+        assert error.details["reason"] == "engine_cannot_parse"
+        assert error.details["path"] == "a.py"
+    else:
+        assert error.code == "ENGINE_ERROR"
+        assert error.details["exception"] == exception
     assert (target / "a.py").read_bytes() == source.encode("utf-8")
     assert (target / "b.py").read_bytes() == b"keep = 2\n"
 

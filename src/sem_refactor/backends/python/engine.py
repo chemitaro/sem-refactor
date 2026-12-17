@@ -1,7 +1,7 @@
 # pyright: reportMissingTypeStubs=false, reportUnknownArgumentType=false, reportUnknownMemberType=false, reportUnknownParameterType=false, reportUnknownVariableType=false
 import ast
 import re
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -30,7 +30,7 @@ from rope.refactor.rename import Rename
 
 from .environment import Environment
 from .protocol import BackendError
-from .source import try_parse_module
+from .source import decode_source, try_parse_module
 from .symbols import SymbolLocation
 from .workspace import OperationResult, ResourceEvent, Warning
 
@@ -328,9 +328,46 @@ def _arguments(walker: Any, node: ast.arguments) -> None:
     walker._handle(node, children)
 
 
+def _unparsable_files(originals: Mapping[str, bytes]) -> list[dict[str, object]]:
+    """List every original Python file Rope's patched walker cannot match, in path order."""
+    failures: list[dict[str, object]] = []
+    for path in sorted(originals):
+        if not path.endswith((".py", ".pyi")):
+            continue
+        try:
+            source = decode_source(originals[path])
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        tree = try_parse_module(source)
+        if tree is None:
+            continue
+        try:
+            patchedast.patch_ast(tree, source)
+        except patchedast.MismatchedTokenError as error:
+            match = re.search(r" at \((\d+), (\d+)\) cannot be matched$", str(error))
+            if match is None:
+                continue
+            failures.append(
+                {
+                    "path": path,
+                    "line": int(match[1]),
+                    "column": int(match[2]),
+                    "message": str(error),
+                }
+            )
+    return failures
+
+
 @contextmanager
-def annotated_arguments() -> Generator[None]:
-    """Patch only during move-file in a single-request backend subprocess."""
+def annotated_arguments(originals: Callable[[], Mapping[str, bytes]]) -> Generator[None]:
+    """Patch Rope's AST walker for one operation in a single-request backend subprocess.
+
+    Rope 1.16 consumes an annotated parameter by its name and then searches for the "=" of
+    its default, which can land inside the annotation (for example `Header(alias="X")`).
+    When Rope still cannot match a file, every file of `originals()` (the Python sources before
+    the operation changed the shadow, read only on this failure) that it cannot match is
+    reported.
+    """
     walker = getattr(patchedast, "_PatchingASTWalker", None)
     scope = getattr(pyscopes, "GlobalScope", None)
     calculate = getattr(scope, "_calculate_scope_regions", None)
@@ -375,6 +412,20 @@ def annotated_arguments() -> Generator[None]:
             resource = module_scope.pyobject.resource
             if match is None or resource is None:
                 raise
+            failures = _unparsable_files(originals())
+            if failures:
+                first = failures[0]
+                raise BackendError(
+                    "UNSUPPORTED_TARGET",
+                    f"Rope cannot parse {len(failures)} file(s)",
+                    {
+                        "reason": "engine_cannot_parse",
+                        "path": first["path"],
+                        "line": first["line"],
+                        "column": first["column"],
+                        "files": failures,
+                    },
+                ) from error
             raise BackendError(
                 "ENGINE_ERROR",
                 "Rope could not match a token at the reported scan position",

@@ -49,7 +49,7 @@ def rename_symbol(request: Request, cwd: Path) -> dict[str, object]:
     _target_file(request.root, path)
 
     def operate(shadow: Path, env: Environment) -> OperationResult:
-        from .engine import open_project
+        from .engine import annotated_arguments, open_project
 
         source = shadow / path
         if not source.is_file():
@@ -59,7 +59,11 @@ def rename_symbol(request: Request, cwd: Path) -> dict[str, object]:
                 {"path": path, "reason": "not_in_listing"},
             )
         location = resolve_symbol(source.read_bytes(), path, symbol, new_name)
-        with open_project(shadow, env) as project:
+        # Rope analyzes before it writes the shadow, so the shadow still holds the originals.
+        with (
+            annotated_arguments(lambda: _python_sources(shadow)),
+            open_project(shadow, env) as project,
+        ):
             return project.rename(path, location, new_name)
 
     result = build_plan(request.root, cwd, request.started_at_ns, environment, operate)
@@ -91,7 +95,8 @@ def move_file(request: Request, cwd: Path) -> dict[str, object]:
         }
         events: list[ResourceEvent] = []
         warnings: list[Warning] = []
-        with annotated_arguments(), open_project(shadow, env) as project:
+        sources = {path: content for path, content in originals.items() if content is not None}
+        with annotated_arguments(lambda: sources), open_project(shadow, env) as project:
             for directory in move.new_directories:
                 if not (shadow / directory).is_dir():
                     project.create_folder(directory.as_posix())
@@ -163,13 +168,13 @@ def move_symbol(request: Request, cwd: Path) -> dict[str, object]:
     )
 
     def operate(shadow: Path, env: Environment) -> OperationResult:
-        from .engine import open_project
+        from .engine import annotated_arguments, open_project
 
         originals = _python_sources(shadow)
         move.check_listing(shadow, originals)
         move.check_star_imports(originals)
         events: list[ResourceEvent] = []
-        with open_project(shadow, env) as project:
+        with annotated_arguments(lambda: originals), open_project(shadow, env) as project:
             if not move.destination_exists:
                 parent = PurePosixPath(move.destination).parent
                 if not (shadow / parent).is_dir():

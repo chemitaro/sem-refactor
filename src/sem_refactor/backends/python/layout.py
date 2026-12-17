@@ -122,26 +122,7 @@ def _restore_header(lines: list[str], segments: list[_Segment], header: list[str
     return "".join(header_lines + moved_lines + lines[start:])
 
 
-def place_after_bases(source: str, symbol: str) -> str:
-    """Rope removes self imports but inserts the child before local base classes."""
-    module = try_parse_module(source)
-    if module is None:
-        return source
-    classes = [node for node in module.body if isinstance(node, ast.ClassDef)]
-    moved = [node for node in classes if node.name == symbol]
-    if len(moved) != 1:
-        return source
-    child = moved[0]
-    bases: set[str] = set()
-    for base in child.bases:
-        if isinstance(base, ast.Subscript):
-            base = base.value
-        if isinstance(base, ast.Name):
-            bases.add(base.id)
-    parents = [node for node in classes if node.name in bases and node.lineno > child.lineno]
-    if not parents:
-        return source
-
+def place_after(source: str, child: ast.stmt, dependency: ast.stmt) -> str:
     lines = list(io.StringIO(source))
     first = start = statement_start(child, lines)
     stop = child.end_lineno
@@ -150,7 +131,7 @@ def place_after_bases(source: str, symbol: str) -> str:
         start -= 1
     if not start:
         start = max(_file_directives(lines[:first]), default=-1) + 1
-    end = parents[-1].end_lineno
+    end = dependency.end_lineno
     assert end is not None
     lines[end - 1] = lines[end - 1].removesuffix("\n") + "\n"
     return "".join(lines[:start] + lines[stop:end] + lines[start:stop] + lines[end:])

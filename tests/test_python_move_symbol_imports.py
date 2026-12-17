@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import pytest
@@ -139,6 +140,7 @@ def assert_check_error(
         move.check_result(before, before if before_rope is None else before_rope, final)
     assert error.value.code == "UNSUPPORTED_TARGET"
     assert error.value.details == {"reason": reason, "path": path, "line": line, "count": count}
+    assert f"total: {count + 1}" in str(error.value)
 
 
 def test_check_result_picks_reason_then_path_then_line_and_counts_other_issues(
@@ -362,3 +364,63 @@ def test_runtime_import_cannot_use_aliased_type_guard(tmp_path: Path, guard: byt
     with pytest.raises(BackendError) as error:
         symbol_move(tmp_path).check_result(ORIGINALS, ORIGINALS, final)
     assert error.value.details["reason"] == "unresolved_import"
+
+
+@pytest.mark.parametrize("path", [SOURCE, DESTINATION, "src/pkg/client.py"])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "class Early:\n    factory = Late\n",
+        "def run(arg=Late()): pass\n",
+        "class Early(Late): pass\n",
+        "def run(arg: Late): pass\n",
+        "@Late\nclass Early: pass\n",
+        "class Early:\n    other = Late\nclass Late:\n    other = Early\n",
+        "items = [Late() for _ in range(1)]\n",
+    ],
+)
+def test_check_result_stops_early_name_access(tmp_path: Path, path: str, bad: str) -> None:
+    move = symbol_move(tmp_path)
+    if "class Late:" not in bad:
+        bad += "class Late: pass\n"
+    final = MOVED | {path: bad.encode() + MOVED.get(path, b"")}
+    with pytest.raises(BackendError) as error:
+        move.check_result(ORIGINALS, ORIGINALS, final)
+    assert error.value.code == "UNSUPPORTED_TARGET"
+    assert error.value.details == {
+        "reason": "definition_order",
+        "name": "Late",
+        "path": path,
+        "line": 2 if bad.startswith("class Early:") else 1,
+    }
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "class Early:\n    def later(self): return Late\n",
+        "from __future__ import annotations\nclass Early:\n    key: Late\n",
+        "def run(key: 'Late'): return key\n",
+        "factory = lambda: Late()\n",
+        "items = [i for i in range(4)]\n",
+        "from ext import *\nclass Early(Dynamic): pass\n",
+        "exec('Dynamic = int')\nclass Early(Dynamic): pass\n",
+        "if (path := __file__):\n    print(path)\n",
+        "match __file__:\n    case str() as path:\n        print(path)\n",
+    ],
+)
+def test_check_result_allows_deferred_or_available_names(tmp_path: Path, code: str) -> None:
+    final = MOVED | {"src/pkg/client.py": code.encode() + b"class Late: pass\n"}
+    assert symbol_move(tmp_path).check_result(ORIGINALS, ORIGINALS, final) == ()
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="PEP 695 syntax")
+def test_check_result_recognizes_generic_parameters_and_lazy_type_aliases(tmp_path: Path) -> None:
+    final = MOVED | {
+        "src/pkg/client.py": (
+            b"class Box[T]:\n    field: T\n"
+            b"def first[T](items: list[T]) -> T: return items[0]\n"
+            b"type Alias = Later\nclass Later: pass\n"
+        )
+    }
+    assert symbol_move(tmp_path).check_result(ORIGINALS, ORIGINALS, final) == ()

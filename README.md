@@ -320,6 +320,16 @@ See the [CLI reference](docs/reference.md) for options and output fields.
   checks added runtime imports against local definitions and re-exports.
   A name exposed only by a star import or dynamic lookup can be rejected.
   External packages are outside this static check.
+- If the destination already imports the same name from the same module
+  under `TYPE_CHECKING`, a required runtime import replaces that guarded
+  name. For a rejected move, the diagnostic shows the total number of
+  issues. The `details.count` field counts issues after the first one.
+- A moved definition follows local dependencies needed during module loading.
+  Planning checks definition-time names in rewritten modules, including
+  class bodies, decorators and defaults. It treats unquoted annotations
+  without `from __future__ import annotations` as eager for Python 3.11
+  compatibility. This can reject forward annotations valid in Python 3.14.
+  The check does not execute calls or predict conditional or dynamic bindings.
 - Rope 1.16 can return `ENGINE_ERROR` for a declaration whose spelling differs
   from its NFKC form. A UTF-8 BOM at the start of a Python file is kept in
   rewritten content.

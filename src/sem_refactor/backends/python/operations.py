@@ -3,7 +3,8 @@ import stat
 from pathlib import Path, PurePosixPath
 
 from .environment import Environment, resolve_environment
-from .layout import order_future_imports, place_after_bases, tidy_module
+from .evaluation import place_after_dependencies
+from .layout import order_future_imports, tidy_module
 from .movefile import ImportChange, check_imports, file_package, validate_move
 from .protocol import BackendError, Request
 from .source import decode_source
@@ -193,15 +194,22 @@ def move_symbol(request: Request, cwd: Path) -> dict[str, object]:
                     continue
                 final = project.read_source(path)
                 tidied = final
+                original = None
                 if path in (move.source, move.destination):
                     original = decode_source(original_bytes) if original_bytes is not None else None
                     ordered = (
-                        place_after_bases(final, move.symbol) if path == move.destination else final
+                        place_after_dependencies(final, move.symbol)
+                        if path == move.destination
+                        else final
                     )
                     tidied = tidy_module(original, ordered, keep_header=True)
                 if path == move.destination:
+                    tidied = move.merge_imports(original, tidied)
                     tidied = move.types.add_to(
-                        tidied, file_package(path, move.source_folders), path
+                        tidied,
+                        file_package(path, move.source_folders),
+                        path,
+                        move.destination_module,
                     )
                 tidied = order_future_imports(tidied)
                 if tidied != final:

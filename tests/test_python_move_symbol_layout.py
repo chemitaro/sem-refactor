@@ -202,3 +202,63 @@ def test_move_symbol_rejects_type_dependency_collision(target: Path) -> None:
     assert not payload["ok"] and "plan" not in payload
     assert payload["error"]["code"] == "UNSUPPORTED_TARGET"
     assert payload["error"]["details"]["reason"] == "type_import_conflict"
+
+
+@pytest.mark.parametrize(
+    ("origin", "definition"),
+    [("ids", "from ids import Key\n"), ("b", "class Key: pass\n")],
+)
+def test_move_reuses_the_same_runtime_type(target: Path, origin: str, definition: str) -> None:
+    (target / "a.py").write_text(
+        "from typing import TYPE_CHECKING\n"
+        f"if TYPE_CHECKING:\n    from {origin} import Key\n\n"
+        "class Item:\n    key: Key\n"
+    )
+    (target / "ids.py").write_text("class Key: pass\n")
+    (target / "b.py").write_text(definition)
+    edits = {edit.path: edit.new_content for edit in _plan(target, "Item").edits}
+    assert edits["b.py"].count(definition) == 1
+    assert "TYPE_CHECKING" not in edits["b.py"]
+    assert edits["b.py"].startswith("from __future__ import annotations\n")
+
+
+@pytest.mark.parametrize(
+    "moved",
+    [
+        "def make(default=Factory()): return default\n",
+        "make = Factory()\n",
+        "class make:\n    factory = Factory\n",
+    ],
+)
+def test_move_places_eager_references_after_known_local_definition(
+    target: Path, moved: str
+) -> None:
+    (target / "a.py").write_text("from b import Factory\n\n" + moved)
+    (target / "b.py").write_text("from helpers import *\n\nclass Factory: pass\n")
+    (target / "helpers.py").write_text("class Another: pass\n")
+    edits = {edit.path: edit.new_content for edit in _plan(target, "make").edits}
+    assert edits["b.py"].index("class Factory") < edits["b.py"].index(moved.strip())
+
+
+def test_move_promotes_only_the_matching_import(target: Path) -> None:
+    (target / "a.py").write_text(
+        "from datetime import date as Day\n\ndef today(): return Day.today()\n"
+    )
+    (target / "b.py").write_text(
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n    from datetime import date as Day, time  # keep\n"
+    )
+    edits = {edit.path: edit.new_content for edit in _plan(target, "today").edits}
+    assert "    from datetime import time  # keep" in edits["b.py"]
+    assert edits["b.py"].count("date as Day") == 1
+
+
+def test_move_rejects_unrelated_guarded_definition(target: Path) -> None:
+    (target / "a.py").write_text("from datetime import date\n\ndef today(): return date.today()\n")
+    (target / "b.py").write_text(
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from another import date\n"
+    )
+    result = run_python_backend(target.parent, move_request(target, symbol="today"))
+    payload = json.loads(result.stdout)
+    assert not payload["ok"] and "plan" not in payload
+    assert payload["error"]["details"]["reason"] == "destination_name_collision"

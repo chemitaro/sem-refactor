@@ -45,6 +45,17 @@ def _conflict(path: str, name: str) -> BackendError:
     )
 
 
+def _import_text(node: ast.stmt, alias: ast.alias, package: tuple[str, ...], path: str) -> str:
+    prefix = ""
+    if isinstance(node, ast.ImportFrom):
+        parent = from_module(node, package)
+        if not parent:
+            raise _conflict(path, alias.name)
+        prefix = f"from {parent} "
+    name = alias.name if alias.asname == alias.name else ast.unparse(alias)
+    return prefix + "import " + name
+
+
 def _guarded_imports(
     tree: ast.Module, package: tuple[str, ...], names: set[str], path: str
 ) -> dict[str, str]:
@@ -61,14 +72,7 @@ def _guarded_imports(
         if node not in guarded or not isinstance(binding.node, ast.alias):
             other.add(name)
             continue
-        alias = binding.node
-        prefix = ""
-        if isinstance(node, ast.ImportFrom):
-            parent = from_module(node, package)
-            if not parent:
-                raise _conflict(path, name)
-            prefix = f"from {parent} "
-        text = prefix + "import " + ast.unparse(alias)
+        text = _import_text(node, binding.node, package, path)
         if name in result and result[name] != text:
             raise _conflict(path, name)
         result[name] = text
@@ -80,14 +84,26 @@ class TypeImports:
     imports: dict[str, str]
     needs_future: bool
 
-    def add_to(self, source: str, package: tuple[str, ...], path: str) -> str:
+    def add_to(self, source: str, package: tuple[str, ...], path: str, destination: str) -> str:
         if not self.imports:
             return source
         tree = try_parse_module(source)
         if tree is None:
             return source  # The final compile check reports the syntax error.
         existing = _guarded_imports(tree, package, set(self.imports), path)
-        bound = {binding.name for binding in bindings(tree.body)}
+        scope = bindings(tree.body)
+        bound = {binding.name for binding in scope}
+        for binding in scope:
+            if binding.name not in self.imports or binding.statement not in tree.body:
+                continue
+            if isinstance(binding.node, ast.alias):
+                existing[binding.name] = _import_text(
+                    binding.statement, binding.node, package, path
+                )
+            elif not (
+                isinstance(binding.statement, ast.AnnAssign) and binding.statement.value is None
+            ):
+                existing[binding.name] = f"from {destination} import {binding.name}"
         missing: list[str] = []
         for name, text in self.imports.items():
             if existing.get(name) == text:

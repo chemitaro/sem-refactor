@@ -14,6 +14,7 @@ from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import NoReturn
 
+from .evaluation import check_definition_order
 from .movefile import containing_folder, file_package, from_module, has_initializer, package_chain
 from .protocol import BackendError
 from .source import decode_source, parse_module, try_parse_module
@@ -198,6 +199,48 @@ class SymbolMove:
                 )
         return updated
 
+    def merge_imports(self, original: str | None, source: str) -> str:
+        """Consolidate only runtime imports newly introduced by this move."""
+        if not original or "TYPE_CHECKING" not in original:
+            return source
+        tree = try_parse_module(source)
+        before = try_parse_module(original)
+        if tree is None or before is None:
+            return source
+        package = file_package(self.destination, self.source_folders)
+
+        def key(node: ast.Import | ast.ImportFrom, alias: ast.alias) -> tuple[str | None, str, str]:
+            parent = from_module(node, package) if isinstance(node, ast.ImportFrom) else None
+            return parent, alias.name, alias.asname or alias.name.split(".")[0]
+
+        def runtime(module: ast.Module) -> set[tuple[str | None, str, str]]:
+            return {
+                key(node, alias)
+                for node in module.body
+                if isinstance(node, (ast.Import, ast.ImportFrom))
+                for alias in node.names
+            }
+
+        added = runtime(tree) - runtime(before)
+        rewrites: list[tuple[ast.Import | ast.ImportFrom, list[str]]] = []
+        for guard in type_guards(tree):
+            if guard not in tree.body:
+                continue
+            for node in guard.body:
+                if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                    continue
+                keep = [a for a in node.names if key(node, a) not in added]
+                if len(keep) == len(node.names):
+                    continue
+                if not keep:
+                    replacement = "pass"
+                elif isinstance(node, ast.ImportFrom):
+                    replacement = _import_text("." * node.level + (node.module or ""), keep)
+                else:
+                    replacement = "import " + ", ".join(ast.unparse(a) for a in keep)
+                rewrites.append((node, [replacement]))
+        return _apply_import_rewrites(self.destination, source, rewrites, destination=True)
+
     def check_result(
         self, originals: dict[str, bytes], before_rope: dict[str, bytes], final: dict[str, bytes]
     ) -> tuple[Warning, ...]:
@@ -233,12 +276,14 @@ class SymbolMove:
                 path, line = min(sites)
                 raise BackendError(
                     "UNSUPPORTED_TARGET",
-                    f"Unsafe symbol move: {reason}",
+                    f"Unsafe symbol move: {reason} (total: {count})",
                     {"reason": reason, "path": path, "line": line, "count": count - 1},
                 )
         changed = {p for p in final if p.endswith(".py") and final[p] != originals.get(p)}
         local = {qualified_name(p, self.source_folders, "").split(".")[0] for p in final}
         _check_added_imports(before, after, changed, local)
+        for path in sorted(changed):
+            check_definition_order(after[path].tree, path)
         return warnings
 
     def _incomplete(self, after: dict[str, _ParsedModule]) -> list[_Site]:
@@ -607,12 +652,12 @@ def _import_text(module: str, names: list[ast.alias]) -> str:
 
 def _apply_import_rewrites(
     path: str,
-    content: bytes,
-    rewrites: list[tuple[ast.ImportFrom, list[str]]],
+    content: bytes | str,
+    rewrites: Iterable[tuple[ast.Import | ast.ImportFrom, list[str]]],
     *,
     destination: bool,
 ) -> str:
-    text = decode_source(content)
+    text = decode_source(content) if isinstance(content, bytes) else content
     lines = text.split("\n")
     offsets = [0]
     for line in lines:

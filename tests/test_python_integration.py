@@ -581,7 +581,7 @@ def test_move_symbol_to_base_module(
     )
 
 
-def _move_item(target: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def _move_item(target: Path, capsys: pytest.CaptureFixture[str], symbol: str = "Item") -> None:
     subprocess.run(["git", "init", "-q", str(target)], check=True)
     subprocess.run(["git", "-C", str(target), "add", "."], check=True)
     before = _files(target)
@@ -595,7 +595,7 @@ def _move_item(target: Path, capsys: pytest.CaptureFixture[str]) -> None:
         "--from",
         "pkg/a.py",
         "--symbol",
-        "Item",
+        symbol,
         "--to",
         "pkg/b.py",
         "--json",
@@ -672,6 +672,78 @@ def test_move_symbol_keeps_type_only_imports(
             "-B",
             "-c",
             "import pkg.b, sys; assert pkg.b.Item and 'pkg.ids' not in sys.modules",
+        ],
+        cwd=pkg.parent,
+        check=True,
+    )
+
+
+@pytest.mark.parametrize("runtime", [False, True])
+def test_move_function_merges_date_import_without_a_reverse_edge(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], runtime: bool
+) -> None:
+    pkg = tmp_path / "target/pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").touch()
+    guard = "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    "
+    dependency = "from datetime import date\n"
+    (pkg / "a.py").write_text(
+        "from __future__ import annotations\nfrom pkg.b import LIMIT\n"
+        + ("" if runtime else guard)
+        + dependency
+        + "\ndef _date_relation(start: date, end: date) -> bool:\n"
+        + ("    assert isinstance(start, date)\n" if runtime else "")
+        + "    return start <= end\n\ndef allowed(value): return value < LIMIT\n"
+    )
+    (pkg / "b.py").write_text((guard + dependency if runtime else "") + "LIMIT = 3\n")
+
+    _move_item(pkg.parent, capsys, "_date_relation")
+
+    text = (pkg / "b.py").read_text()
+    assert "from pkg.a import" not in text
+    assert text.count(dependency) == 1
+    assert ("    " + dependency in text) == (not runtime)
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            "from pkg.a import allowed; from pkg.b import _date_relation; "
+            "from datetime import date; assert allowed(2) and _date_relation(date.min, date.max)",
+        ],
+        cwd=pkg.parent,
+        check=True,
+    )
+
+
+def test_move_class_after_all_eager_dependencies(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pkg = tmp_path / "target/pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").touch()
+    (pkg / "a.py").write_text(
+        "from __future__ import annotations\n"
+        "from pkg.b import Input, Output, Base, decorate\n\n"
+        "@decorate\nclass Item(Base[Input]):\n"
+        "    factory = Input\n"
+        "    def make(self, result=Output()): return result\n"
+    )
+    (pkg / "b.py").write_text(
+        "class Base:\n    def __class_getitem__(cls, key): return cls\n\n"
+        "def decorate(cls): return cls\n\nclass Input: pass\n\nclass Output: pass\n\n"
+        "class Later: pass\n"
+    )
+    _move_item(pkg.parent, capsys)
+    text = (pkg / "b.py").read_text()
+    assert text.index("class Output") < text.index("@decorate") < text.index("class Later")
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            "from pkg.b import Item, Input, Output; "
+            "assert Item.factory is Input and isinstance(Item().make(), Output)",
         ],
         cwd=pkg.parent,
         check=True,

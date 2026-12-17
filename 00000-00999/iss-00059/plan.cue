@@ -5,7 +5,7 @@ steps: {
  "S-02": {title: "参照の分類と拒否（self・動的・代入・未解決）", realizes: ["F-02", "F-03", "F-04", "F-05"], status: "done", after: ["S-01"], session: "impl"}
  "S-03": {title: "B の作成・配置・順序と、明示参照・サブクラス参照の書き換えと import", realizes: ["R-03", "R-04", "R-05", "R-06", "F-07"], status: "done", after: ["S-02"], session: "impl"}
  "S-04": {title: "適用前の検査、文書・Skill、E2E", realizes: ["R-01", "F-04"], status: "done", after: ["S-03"], session: "impl"}
- "S-05": {title: "安全保証の境界: 継承のあるクラスの拒否、持ち出しの閉じた規則、文書の範囲外の明記", realizes: ["R-06", "F-01", "F-02", "F-03", "F-07"], status: "todo", after: ["S-04"], session: "impl"}
+ "S-05": {title: "安全保証の境界: 継承のあるクラスの拒否、持ち出しの閉じた規則、文書の範囲外の明記", realizes: ["R-06", "F-01", "F-02", "F-03", "F-07"], status: "done", after: ["S-04"], session: "impl"}
 }
 tests: {
  "T-01": {title: "設定クラス相当（11定数、別モジュールの参照、別名 import）を preview・apply し import と値を確かめる。PLAN_STALE も。", verifies: ["R-01", "R-04"]}

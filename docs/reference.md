@@ -222,7 +222,7 @@ For a Python `move-symbol` error, each reason below also has its own `error.hint
 
 | Reason | Meaning |
 | --- | --- |
-| `engine_cannot_parse` | Rope cannot parse the files in `details.files` (`path`, `line`, `column`, `message`, in path order; `details.path`, `line`, and `column` repeat the first). This reason applies to `rename-symbol`, `move-symbol`, and `move-file`. Rewrite those spots so Rope can read them, or make the change by hand. |
+| `engine_cannot_parse` | Rope cannot parse the files in `details.files` (`path`, `line`, `column`, `message`, in path order; `details.path`, `line`, and `column` repeat the first). Each position is where Rope's scan stopped, usually just after the construct it cannot read. This reason applies to `rename-symbol`, `move-symbol`, and `move-file`. Rewrite those spots so Rope can read them, or make the change by hand. |
 | `class_attribute_not_supported` | `--symbol` names a class attribute or member (`Class.attr`, or a bare name bound only inside a class). `details.classes` names the owning classes. `move-symbol` moves only top-level symbols; move class attributes by hand. |
 
 ## Warnings

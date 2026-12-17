@@ -115,10 +115,6 @@ def test_every_file_rope_cannot_parse_is_listed(
             "pkg/z_user.py": "from pkg.models import VerifiedPrincipal, Other\n" + UNPARSABLE,
             "pkg/a_user.py": "from pkg.models import VerifiedPrincipal, Other\n\n" + UNPARSABLE,
             "pkg/stub.pyi": "from pkg.models import VerifiedPrincipal\n" + UNPARSABLE,
-            # Rope fails on this file with another exception, which the scan skips.
-            "pkg/extra.py": 'text = f"{1:\\x3e10}"\n',
-            # Its declared codec is not a text encoding, so the scan cannot decode it.
-            "pkg/codec.pyi": "# coding: base64_codec\n",
         },
     )
     response = _run(capsys, root, *argv)
@@ -163,3 +159,40 @@ def test_without_an_unparsable_original_the_engine_error_stays(tmp_path: Path) -
         project.rename("pkg/models.py", location, "Actor")
     assert error.value.code == "ENGINE_ERROR"
     assert error.value.details["exception"] == patchedast.MismatchedTokenError.__name__
+
+
+def test_scan_skips_a_file_that_fails_in_any_other_way(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sem_refactor.backends.python import engine
+
+    position = engine._position  # pyright: ignore[reportPrivateUsage]
+
+    def failing(path: str, content: bytes) -> dict[str, object] | None:
+        if path == "pkg/b.py":
+            raise RuntimeError("any per-file failure")
+        return position(path, content)
+
+    monkeypatch.setattr(engine, "_position", failing)
+    bad = UNPARSABLE.encode()
+    with engine.annotated_arguments(dict):
+        files = engine._unparsable_files(  # pyright: ignore[reportPrivateUsage]
+            {"pkg/a.py": bad, "pkg/b.py": bad, "pkg/c.py": bad}
+        )
+    assert [item["path"] for item in files] == ["pkg/a.py", "pkg/c.py"]
+
+
+def test_scan_skips_files_that_rope_or_decoding_fail_differently() -> None:
+    from sem_refactor.backends.python import engine
+
+    bad = UNPARSABLE.encode()
+    with engine.annotated_arguments(dict):
+        files = engine._unparsable_files(  # pyright: ignore[reportPrivateUsage]
+            {
+                "pkg/a.py": bad,
+                # Rope raises a plain ValueError for this format specification.
+                "pkg/b.py": b'text = f"{1:\\x3e10}"\n',
+                # The declared codec is not a text encoding, so the file cannot be decoded.
+                "pkg/c.pyi": b"# coding: base64_codec\n",
+                "pkg/d.py": bad,
+            }
+        )
+    assert [item["path"] for item in files] == ["pkg/a.py", "pkg/d.py"]

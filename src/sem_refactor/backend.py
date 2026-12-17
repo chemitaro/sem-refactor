@@ -49,10 +49,11 @@ HINTS = {
 REASON_HINTS: dict[str, dict[str, str]] = {
     "move-file": {
         "engine_cannot_parse": (
-            "Rope, the engine, cannot parse the files in details.files at the reported line "
-            "and column (a Rope limitation, for example a keyword argument with a string in a "
-            "return annotation). No plan was made. Rewrite those spots so Rope can read them, "
-            "or make this change by hand."
+            "Rope, the engine, cannot parse the files in details.files (a Rope limitation, for "
+            "example a keyword argument with a string in a return annotation). Each line and "
+            "column is where Rope's scan stopped, usually just after the construct it cannot "
+            "read; message names the token. No plan was made. Rewrite those constructs so Rope "
+            "can read them, or make this change by hand."
         ),
         "namespace_package": (
             "The source directory has no __init__.py, so it is a namespace package, which file "
@@ -123,18 +124,20 @@ REASON_HINTS: dict[str, dict[str, str]] = {
     },
     "rename-symbol": {
         "engine_cannot_parse": (
-            "Rope, the engine, cannot parse the files in details.files at the reported line "
-            "and column (a Rope limitation, for example a keyword argument with a string in a "
-            "return annotation). No plan was made. Rewrite those spots so Rope can read them, "
-            "or make this change by hand."
+            "Rope, the engine, cannot parse the files in details.files (a Rope limitation, for "
+            "example a keyword argument with a string in a return annotation). Each line and "
+            "column is where Rope's scan stopped, usually just after the construct it cannot "
+            "read; message names the token. No plan was made. Rewrite those constructs so Rope "
+            "can read them, or make this change by hand."
         ),
     },
     "move-symbol": {
         "engine_cannot_parse": (
-            "Rope, the engine, cannot parse the files in details.files at the reported line "
-            "and column (a Rope limitation, for example a keyword argument with a string in a "
-            "return annotation). No plan was made. Rewrite those spots so Rope can read them, "
-            "or make this change by hand."
+            "Rope, the engine, cannot parse the files in details.files (a Rope limitation, for "
+            "example a keyword argument with a string in a return annotation). Each line and "
+            "column is where Rope's scan stopped, usually just after the construct it cannot "
+            "read; message names the token. No plan was made. Rewrite those constructs so Rope "
+            "can read them, or make this change by hand."
         ),
         "class_attribute_not_supported": (
             "The symbol is an attribute of a class (details.classes, details.line), and "

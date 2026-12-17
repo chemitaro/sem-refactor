@@ -1,5 +1,6 @@
 import time
 from pathlib import Path
+from typing import cast
 
 import pytest
 from test_python_backend import request_for, run_python_backend
@@ -559,6 +560,10 @@ def test_move_symbol_reports_rope_failure_on_non_nfkc_spelling(
         assert error.code == "UNSUPPORTED_TARGET"
         assert error.details["reason"] == "engine_cannot_parse"
         assert error.details["path"] == "a.py"
+        files = cast(list[dict[str, object]], error.details["files"])
+        assert [item["path"] for item in files] == ["a.py"]
+        assert all(isinstance(item["line"], int) for item in files)
+        assert all(isinstance(item["column"], int) for item in files)
     else:
         assert error.code == "ENGINE_ERROR"
         assert error.details["exception"] == exception

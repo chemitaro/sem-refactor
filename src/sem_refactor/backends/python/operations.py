@@ -123,7 +123,7 @@ def move_file(request: Request, cwd: Path) -> dict[str, object]:
         check_imports(changes, env.source_folders, *move.module_names())
         warnings.extend(
             removed_comments(
-                (change.path, [change.original], [change.content])
+                ([(change.original_path, change.original)], [change.content])
                 for change in changes
                 if change.content != change.original
             )
@@ -228,14 +228,13 @@ def move_symbol(request: Request, cwd: Path) -> dict[str, object]:
         warnings = move.check_result(originals, before_rope, final)
         pooled = sorted({move.source, move.destination})
         groups = [
-            (path, [originals[path]], [content])
+            ([(path, originals[path])], [content])
             for path, content in sorted(final.items())
             if path not in pooled and path in originals and content != originals[path]
         ]
         groups.append(
             (
-                move.source,
-                [originals[path] for path in pooled if path in originals],
+                [(path, originals[path]) for path in pooled if path in originals],
                 [final[path] for path in pooled if path in final],
             )
         )

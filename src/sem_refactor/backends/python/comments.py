@@ -24,23 +24,24 @@ def _comments(content: bytes) -> list[tuple[str, int]] | None:
 
 
 def removed_comments(
-    groups: Iterable[tuple[str, Sequence[bytes], Sequence[bytes]]],
+    groups: Iterable[tuple[Sequence[tuple[str, bytes]], Sequence[bytes]]],
 ) -> tuple[Warning, ...]:
     """Warn about each comment of a group's original files that its final files lack.
 
-    A group is the path to report, the original contents, and the final contents. Files are
+    A group is the original files, as paths and contents, and the final contents. Files are
     compared as a multiset of comment texts, so a comment that moved between the files of one
-    group, or was copied, is not reported. A group with a file that cannot be tokenized is
-    skipped; syntax checks report those files.
+    group, or was copied, is not reported; a missing one is reported with the path and line of
+    the original file it was in. A group with a file that cannot be tokenized is skipped; syntax
+    checks report those files.
     """
     warnings: list[Warning] = []
-    for path, before, after in groups:
-        original = [_comments(content) for content in before]
+    for before, after in groups:
+        original = [(path, _comments(content)) for path, content in before]
         final = [_comments(content) for content in after]
-        if any(comments is None for comments in (*original, *final)):
+        if any(comments is None for comments in (*(c for _, c in original), *final)):
             continue
         remaining = Counter(text for comments in final if comments for text, _ in comments)
-        for comments in original:
+        for path, comments in original:
             assert comments is not None
             for text, line in comments:
                 if remaining[text]:

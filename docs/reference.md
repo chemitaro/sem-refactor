@@ -59,6 +59,17 @@ its references.
 | `--python-venv` | No | Target's `.venv`, if present | Python virtual environment whose `site-packages` the backend reads. |
 | `--tsconfig` | No | Automatic discovery | TypeScript configuration to search. Repeat for multiple configurations. |
 
+When a Python import names the moved symbol together with other names, the import
+is split. A comment on a name's own line stays with that name. A comment for the
+whole statement, after the opening parenthesis or after the end of the statement
+(including the trailing comment of a one-line import, such as `# noqa` or
+`# ruff: ignore[...]`), is copied to every statement of the split. An import
+with a comment that belongs to neither is refused with `import_not_rewritable`.
+A comment that a changed file loses is reported as a `COMMENT_REMOVED` warning.
+A Python source below a directory without `__init__.py` is refused with
+`source_not_in_package`; `details.import_root` names the directory to pass with
+`--source-root` when the project imports modules there by names relative to it.
+
 ### rename-symbol
 
 Preview renaming a symbol and updating references the language engine resolves.

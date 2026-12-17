@@ -857,8 +857,8 @@ def test_move_symbol_warns_about_a_comment_removed_with_an_import(
     assert preview["result"]["warnings"] == [
         {
             "code": "COMMENT_REMOVED",
-            "message": "A comment in pkg/a.py is missing after the change: # noqa: F401",
-            "path": "pkg/a.py",
+            "message": "A comment in pkg/b.py is missing after the change: # noqa: F401",
+            "path": "pkg/b.py",
             "line": 1,
         }
     ]

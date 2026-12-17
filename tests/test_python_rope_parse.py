@@ -117,6 +117,8 @@ def test_every_file_rope_cannot_parse_is_listed(
             "pkg/stub.pyi": "from pkg.models import VerifiedPrincipal\n" + UNPARSABLE,
             # Rope fails on this file with another exception, which the scan skips.
             "pkg/extra.py": 'text = f"{1:\\x3e10}"\n',
+            # Its declared codec is not a text encoding, so the scan cannot decode it.
+            "pkg/codec.pyi": "# coding: base64_codec\n",
         },
     )
     response = _run(capsys, root, *argv)

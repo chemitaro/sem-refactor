@@ -328,36 +328,38 @@ def _arguments(walker: Any, node: ast.arguments) -> None:
     walker._handle(node, children)
 
 
+def _position(path: str, content: bytes) -> dict[str, object] | None:
+    """Return where Rope's patched walker stops on one file, or None when it does not."""
+    source = decode_source(content)
+    tree = try_parse_module(source)
+    if tree is None:
+        return None
+    try:
+        patchedast.patch_ast(tree, source)
+    except patchedast.MismatchedTokenError as error:
+        match = re.search(r" at \((\d+), (\d+)\) cannot be matched$", str(error))
+        if match is None:
+            return None
+        return {"path": path, "line": int(match[1]), "column": int(match[2]), "message": str(error)}
+    return None
+
+
 def _unparsable_files(originals: Mapping[str, bytes]) -> list[dict[str, object]]:
-    """List every original Python file Rope's patched walker cannot match, in path order."""
+    """List every original Python file Rope's patched walker cannot match, in path order.
+
+    A file that fails in any other way (it cannot be decoded, or Rope raises another error)
+    has no scan position to report and is skipped.
+    """
     failures: list[dict[str, object]] = []
     for path in sorted(originals):
         if not path.endswith((".py", ".pyi")):
             continue
         try:
-            source = decode_source(originals[path])
-        except (SyntaxError, UnicodeDecodeError):
-            continue
-        tree = try_parse_module(source)
-        if tree is None:
-            continue
-        try:
-            patchedast.patch_ast(tree, source)
-        except patchedast.MismatchedTokenError as error:
-            match = re.search(r" at \((\d+), (\d+)\) cannot be matched$", str(error))
-            if match is None:
-                continue
-            failures.append(
-                {
-                    "path": path,
-                    "line": int(match[1]),
-                    "column": int(match[2]),
-                    "message": str(error),
-                }
-            )
+            failure = _position(path, originals[path])
         except Exception:
-            # Another Rope failure has no scan position to report; keep collecting.
             continue
+        if failure is not None:
+            failures.append(failure)
     return failures
 
 

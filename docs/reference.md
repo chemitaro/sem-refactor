@@ -233,6 +233,7 @@ For a Python `move-symbol` error, each reason below also has its own `error.hint
 
 | Reason | Meaning |
 | --- | --- |
+| `engine_cannot_parse` | Rope cannot parse the files in `details.files` (`path`, `line`, `column`, `message`, in path order; `details.path`, `line`, and `column` repeat the first). Each position is where Rope's scan stopped, usually just after the construct it cannot read. This reason applies to `rename-symbol`, `move-symbol`, and `move-file`. Rewrite those spots so Rope can read them, or make the change by hand. |
 | `source_not_in_package` | A directory between the source folder and the source module has no `__init__.py`, so its import name depends on how the code runs (pytest's rootdir and import mode, `sys.path`). `details.import_root` is the nearest such directory. If the code imports modules there by names relative to it, as pytest's default prepend mode does for test files, pass it with `--source-root` in addition to the existing source roots. Otherwise add `__init__.py`. |
 | `destination_not_in_package` | A directory between the source folder and the destination has no `__init__.py`. Add one, or choose a destination inside a package. |
 | `class_attribute_not_supported` | `--symbol` names a class attribute or member (`Class.attr`, or a bare name bound only inside a class). `details.classes` names the owning classes. `move-symbol` moves only top-level symbols; move class attributes by hand. |

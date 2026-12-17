@@ -347,9 +347,14 @@ See the [CLI reference](docs/reference.md) for options and output fields.
   without `from __future__ import annotations` as eager for Python 3.11
   compatibility. This can reject forward annotations valid in Python 3.14.
   The check does not execute calls or predict conditional or dynamic bindings.
-- Rope 1.16 can return `ENGINE_ERROR` for a declaration whose spelling differs
-  from its NFKC form. A UTF-8 BOM at the start of a Python file is kept in
-  rewritten content.
+- When Rope 1.16 cannot parse a file (for example a declaration whose spelling
+  differs from its NFKC form, or a keyword argument with a string in a return
+  annotation), Python operations stop with `UNSUPPORTED_TARGET`
+  (`engine_cannot_parse`) and list every such file with its line and column in
+  `details.files`. Parameters whose annotation contains `=` and that have a
+  default, such as `Annotated[str | None, Header(alias="X")] = None`, are
+  handled. A UTF-8 BOM at the start of a Python file is kept in rewritten
+  content.
 
 ### TypeScript
 

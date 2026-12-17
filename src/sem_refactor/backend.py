@@ -48,6 +48,13 @@ HINTS = {
 
 REASON_HINTS: dict[str, dict[str, str]] = {
     "move-file": {
+        "engine_cannot_parse": (
+            "Rope, the engine, cannot parse the files in details.files (a Rope limitation, for "
+            "example a keyword argument with a string in a return annotation). Each line and "
+            "column is where Rope's scan stopped, usually just after the construct it cannot "
+            "read; message names the token. No plan was made. Rewrite those constructs so Rope "
+            "can read them, or make this change by hand."
+        ),
         "namespace_package": (
             "The source directory has no __init__.py, so it is a namespace package, which file "
             "moves do not support. sem-refactor does not create __init__.py for you: if the "
@@ -115,7 +122,23 @@ REASON_HINTS: dict[str, dict[str, str]] = {
             "make the move by hand."
         ),
     },
+    "rename-symbol": {
+        "engine_cannot_parse": (
+            "Rope, the engine, cannot parse the files in details.files (a Rope limitation, for "
+            "example a keyword argument with a string in a return annotation). Each line and "
+            "column is where Rope's scan stopped, usually just after the construct it cannot "
+            "read; message names the token. No plan was made. Rewrite those constructs so Rope "
+            "can read them, or make this change by hand."
+        ),
+    },
     "move-symbol": {
+        "engine_cannot_parse": (
+            "Rope, the engine, cannot parse the files in details.files (a Rope limitation, for "
+            "example a keyword argument with a string in a return annotation). Each line and "
+            "column is where Rope's scan stopped, usually just after the construct it cannot "
+            "read; message names the token. No plan was made. Rewrite those constructs so Rope "
+            "can read them, or make this change by hand."
+        ),
         "source_not_in_package": (
             "A directory between the source folder and the source module (details.path) "
             "has no __init__.py, so the module's import name depends on how the code runs "

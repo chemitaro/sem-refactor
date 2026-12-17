@@ -25,3 +25,6 @@ ID: "iss-00062"
 - D-02 の removed_comments は、(報告するパス, 元の内容の列, 変更後の内容の列) の組の列を受ける形にした（仕様レビューの P2）。move-symbol の移動元と移動先は1組にまとめ、移動元のパスで報告する。move-file は final_paths の対応でファイルごとに比べる。
 - 閉じ括弧の後のコメントは、文全体のコメントとして写す（decisions のとおり）。開き括弧の次の行の単独行コメントは従来どおり拒否する（R-03）。
 - TypeScript の move-symbol も、名前ごとのコメントを落とし、文全体のコメントを新しい文に写さないことを実験で確かめた（tsserver の moveToFile）。この Issue の対象外とし、別 Issue に切り出す。
+
+## 提出
+PR https://github.com/chemitaro/sem-refactor/pull/63（head 0775e2b、最終品質ゲート合格、CI 合格）。マージは統括に委ねる。

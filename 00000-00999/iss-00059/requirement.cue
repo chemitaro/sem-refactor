@@ -15,12 +15,16 @@ requirements: {
 }
 failures: {
  "F-01": {title: "対象外の種類は UNSUPPORTED_TARGET で計画なし", text: "メソッド、property、記述子（値が __get__ を持ちうる呼び出し）、dataclass・Enum・NamedTuple・TypedDict・Protocol・pydantic の類のクラス（デコレータ、メタクラス、既知の基底で判定）、__slots__ を持つ A、型注釈だけの宣言。属性の種類は attribute_kind_not_supported、クラスの種類は unsupported_source_class（details.classes と line）。値が解決できない名前を使えば unresolved_name、A や関係するクラスの .pyi スタブがあれば stub_file_not_supported。A にサブクラスがある、または A がプロジェクト内の基底を持つ場合も unsupported_source_class（R-06）。"}
- "F-02": {title: "self・cls・インスタンス・super 経由の参照は拒否", text: "A またはサブクラスのメソッドの self.X・cls.X、型を証明できない式の .X、super().X。reason は instance_attribute_access、details.sites に path と line を全て。"}
+ "F-02": {title: "self・cls・super 経由の参照は拒否", text: "A のメソッドの self.X・cls.X と super().X（受け手がそのメソッドの self・cls・引数なしの super() であるもの）。reason は instance_attribute_access、details.sites に path と line を全て。インスタンスを含む、型を証明できない他の式の .X は F-04。"}
  "F-03": {title: "文字列・動的な参照は拒否", text: "getattr/setattr/hasattr/delattr の第2引数の文字列 X、monkeypatch.setattr(A, \"X\")、mock.patch.object、vars(A)・A.__dict__、文字列の 'A.X'、__all__ 等の文字列。reason は dynamic_attribute_access、sites を全て。"}
- "F-04": {title: "解決できない .X の残りは拒否", text: "付け替えた後、listing の全ファイルの属性 .X のうち、A と無関係と証明できない（受け手が別のクラス・モジュールに解決しない）ものが残れば拒否。reason は unresolved_attribute_access。"}
+ "F-04": {title: "解決できない .X の残りは拒否", text: "付け替えた後、listing の全ファイルの属性 .X のうち、A と無関係と証明できない（受け手が別のクラス・モジュールに解決しない。インスタンス、引数、呼び出しの結果、引数付きの super(...) を含む）ものが残れば拒否。safety_boundary の閉じた規則による持ち出しの地点もこの理由。reason は unresolved_attribute_access。"}
  "F-05": {title: "代入と上書きは拒否", text: "A.X = …、del A.X、サブクラスでの X の再定義。reason は attribute_reassigned。"}
  "F-06": {title: "依存の不足は拒否", text: "移す定数が A の残る属性を参照する、移す定数の値が B の既存の名前を必要とする順序にできない。reason は depends_on_remaining_attribute（details.names に追加すべき名前）。"}
  "F-07": {title: "名前の衝突と循環は拒否", text: "B に同名がある NAME_CONFLICT。m1 が B を import し m2 が m1 を import する等の実行時の新規循環は circular_import。B が対象外の種類のクラス、プロジェクト内の基底を持つクラス、A と継承で関係するクラス、または動的に変更される・値として持ち出されるクラスなら unsupported_destination_class。動的 import（importlib.import_module、__import__）を持つモジュールを新しい import がたどれば、循環を否定できないので circular_import。"}
+}
+refusal_order: {
+ title: "拒否の順序と reason の決め方"
+ text: "検査は次の段の順に行い、最初に失敗した段の reason を返す（同じ入力に複数の条件が当てはまっても reason は一意）。(1) A の特定と種類（F-01 のクラスの種類、A の基底、unsupported_source_class）。(2) 移す属性の形（F-01 の属性の種類、shared_line）。(3) A のサブクラスの有無（R-06、unsupported_source_class、各サブクラスを sites に kind subclass で並べる）。(4) 移す値（F-06、unresolved_name、値の attribute_kind_not_supported、stub_file_not_supported は解析の開始時）。(5) B と移動先モジュール（F-07 のクラスの種類と基底、NAME_CONFLICT）。(6) 参照の分類（F-02〜F-05）: 全ての site を集め、各 site は自分の kind を持ち、reason は dynamic_attribute_access、attribute_reassigned、instance_attribute_access、unresolved_attribute_access の順で最初に現れる kind。(7) 書き換えと適用前の検査（参照元での NAME_CONFLICT、definition_order、circular_import）。"
 }
 safety_boundary: {
  title: "安全保証の境界（第1段階）"

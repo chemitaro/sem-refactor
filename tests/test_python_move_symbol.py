@@ -1,3 +1,4 @@
+import ast
 import time
 from pathlib import Path
 from typing import cast
@@ -721,3 +722,30 @@ def test_move_symbol_keeps_real_back_dependency(target: Path, dependency: str) -
     error = move_error(target, move_request(target, symbol="Child"))
     assert error.code == "UNSUPPORTED_TARGET"
     assert error.details["reason"] == "circular_import"
+
+
+@pytest.mark.skipif(not hasattr(ast, "TypeAlias"), reason="requires PEP 695")
+@pytest.mark.parametrize("operation", ["move-symbol", "rename-symbol"])
+def test_type_alias(target: Path, operation: str) -> None:
+    source = "type Items[T] = tuple[T, Later]\n\nclass Later: pass\n"
+    (target / "a.py").write_text(source)
+    (target / "client.py").write_text("from a import Items\nresult = Items[int]\n")
+    request = move_request(target, symbol="Items")
+    if operation == "rename-symbol":
+        request.update(
+            operation=operation, args={"file": "a.py", "symbol": "Items", "new_name": "Pairs"}
+        )
+    reply = run_python_backend(target.parent, request)
+    assert reply.returncode == 0, (reply.stdout, reply.stderr)
+    decoded = backend._decode_response(reply.stdout, operation, reply.returncode)  # pyright: ignore[reportPrivateUsage]
+    plan = parse_change_plan(decoded["plan"])
+    files = {edit.path: edit.new_content for edit in plan.edits}
+    files.update({create.path: create.content for create in plan.creates})
+    if operation == "rename-symbol":
+        assert files["a.py"] == source.replace("Items", "Pairs")
+        assert files["client.py"] == "from a import Pairs\nresult = Pairs[int]\n"
+    else:
+        assert "from a import Later" in files["b.py"]
+        assert source.splitlines()[0] in files["b.py"]
+        assert "Items" not in files["a.py"]
+        assert "from b import Items" in files["client.py"]

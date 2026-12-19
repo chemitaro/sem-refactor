@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from unittest.mock import patch
 
-from rope.base import pyscopes
+from rope.base import pynamesdef, pyobjectsdef, pyscopes
 from rope.base.change import (
     Change,
     ChangeContents,
@@ -374,6 +374,7 @@ def annotated_arguments(originals: Callable[[], Mapping[str, bytes]]) -> Generat
     reported.
     """
     walker = getattr(patchedast, "_PatchingASTWalker", None)
+    global_visitor = getattr(pyobjectsdef, "_GlobalVisitor", None)
     scope = getattr(pyscopes, "GlobalScope", None)
     calculate = getattr(scope, "_calculate_scope_regions", None)
     methods = ("_arg", "_arguments", "_handle", "_add_args_to_children")
@@ -443,7 +444,16 @@ def annotated_arguments(originals: Callable[[], Mapping[str, bytes]]) -> Generat
                 },
             ) from error
 
+    def visit_type_alias(visitor: Any, node: Any) -> None:
+        # Rope 1.16 parses PEP 695 but omits the binding from module scope.
+        # Record its location without inferring an eager assignment from the lazy RHS.
+        if isinstance(node.name, ast.Name):
+            visitor.names[node.name.id] = pynamesdef.AssignedName(
+                lineno=node.lineno, module=visitor.get_module()
+            )
+
     with (
+        patch.object(global_visitor, "_TypeAlias", visit_type_alias, create=True),
         patch.object(walker, "_arg", visit_arg),
         patch.object(walker, "_arguments", visit_arguments),
         patch.object(scope, "_calculate_scope_regions", calculate_regions),

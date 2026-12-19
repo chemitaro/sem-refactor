@@ -125,6 +125,8 @@ def _selected_statement(
         _unsupported(path, "not_top_level", node.lineno)
     if not (
         isinstance(statement, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+        or type(statement).__name__ == "TypeAlias"
+        and isinstance(getattr(statement, "name", None), ast.Name)
         or isinstance(statement, ast.Assign)
         and len(statement.targets) == 1
         and isinstance(statement.targets[0], ast.Name)

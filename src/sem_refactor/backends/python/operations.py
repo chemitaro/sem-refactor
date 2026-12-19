@@ -6,6 +6,7 @@ from .comments import removed_comments
 from .environment import Environment, resolve_environment
 from .evaluation import place_after_dependencies
 from .layout import order_future_imports, tidy_module
+from .lazy_imports import rewrite_imports
 from .movefile import ImportChange, check_imports, file_package, validate_move
 from .protocol import BackendError, Request
 from .source import decode_source
@@ -107,6 +108,17 @@ def move_file(request: Request, cwd: Path) -> dict[str, object]:
                     events.extend(project.create_file((directory / "__init__.py").as_posix()))
             if move.is_package and move.source.parent != move.steps[-1].parent:
                 events.extend(project.preserve_package_imports(move.source.as_posix()))
+            if not move.is_package:
+                old, new = move.module_names()
+                for path, content in sources.items():
+                    if old.split(".")[-1].encode() not in content:
+                        continue
+                    source = project.read_source(path)
+                    rewritten = rewrite_imports(source, old, new)
+                    if rewritten != source:
+                        changeset = project.changes()
+                        changeset.edit(path, rewritten)
+                        events.extend(project.apply_changes(changeset))
             current = move.source
             for destination in move.steps:
                 if current.parent != destination.parent:

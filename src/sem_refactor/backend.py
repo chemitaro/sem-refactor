@@ -113,8 +113,8 @@ REASON_HINTS: dict[str, dict[str, str]] = {
         ),
         "import_not_rewritten": (
             "The engine left an import that still points at the old module (details.path, "
-            "details.line), for example inside a function. Change that import to a module-level "
-            "absolute import and preview again, or make the move by hand."
+            "details.line). Try a separate absolute import with an explicit alias in the "
+            "same scope and preview again, or make the move by hand."
         ),
         "relative_import_not_rewritten": (
             "The engine left a relative import that would resolve differently after the move "

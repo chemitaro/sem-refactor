@@ -824,16 +824,25 @@ def test_package_move_rejects_changed_nested_relative_import(target: Path) -> No
     )
 
 
-def test_module_move_rejects_old_import_in_unmoved_function(target: Path) -> None:
+@pytest.mark.parametrize(
+    ("statement", "reference", "expected", "updated"),
+    [
+        ("from pkg import a", "a", "from pkg.sub import b as a", "a"),
+        ("from pkg import a as x", "x", "from pkg.sub import b as x", "x"),
+        ("import pkg.a as a", "a", "import pkg.sub.b as a", "a"),
+        ("import pkg.a as x", "x", "import pkg.sub.b as x", "x"),
+        ("import pkg.a", "pkg.a", "import pkg.sub.b", "pkg.sub.b"),
+    ],
+)
+def test_module_move_preserves_lazy_import(
+    target: Path, statement: str, reference: str, expected: str, updated: str
+) -> None:
     put(target, "src/pkg/__init__.py")
     put(target, "src/pkg/a.py", "value = 42\n")
     put(target, "src/pkg/sub/__init__.py")
-    put(target, "src/pkg/use.py", "def f():\n    from pkg import a\n    return a.value\n")
-
-    assert move_error(target, "src/pkg/a.py", "src/pkg/sub/b.py") == (
-        "UNSUPPORTED_TARGET",
-        {"reason": "import_not_rewritten", "path": "src/pkg/use.py", "line": 3, "count": 0},
-    )
+    put(target, "src/pkg/use.py", f"def f():\n    {statement}\n    return {reference}.value\n")
+    plan = move_plan(target, "src/pkg/a.py", "src/pkg/sub/b.py")
+    assert plan.edits[0].new_content == f"def f():\n    {expected}\n    return {updated}.value\n"
 
 
 def test_package_move_preserves_internal_nested_relative_import(target: Path) -> None:
@@ -1076,3 +1085,16 @@ def test_move_restores_rope_after_analysis(interrupt: bool) -> None:
         assert interrupt and str(error) == "interrupted"
     with pytest.raises(patchedast.MismatchedTokenError):
         patchedast.get_patched_ast(source)  # pyright: ignore[reportUnknownMemberType]
+
+
+@pytest.mark.parametrize(
+    "scope", ["", "class C:\n    ", "async def load():\n    if True:\n        "]
+)
+def test_dotted_alias_matching_module_name(target: Path, scope: str) -> None:
+    put(target, "pkg/__init__.py")
+    put(target, "pkg/sub/__init__.py")
+    put(target, "pkg/sub/item.py", "value = 1\n")
+    source = f"{scope}import pkg.sub.item as item  # keep\n"
+    put(target, "caller.py", source)
+    plan = move_plan(target, "pkg/sub/item.py", "pkg/renamed.py")
+    assert plan.edits[0].new_content == source.replace("pkg.sub.item", "pkg.renamed")

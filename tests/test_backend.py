@@ -763,8 +763,8 @@ def test_backend_error_code_mapping(
             "UNSUPPORTED_TARGET",
             "import_not_rewritten",
             "The engine left an import that still points at the old module (details.path, "
-            "details.line), for example inside a function. Change that import to a "
-            "module-level absolute import and preview again, or make the move by hand.",
+            "details.line). Try a separate absolute import with an explicit alias in the "
+            "same scope and preview again, or make the move by hand.",
             id="import_not_rewritten",
         ),
         pytest.param(

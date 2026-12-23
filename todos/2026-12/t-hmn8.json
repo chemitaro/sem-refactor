@@ -1,11 +1,11 @@
 {
   "schema": "specdock.todo/v1",
   "id": "t-hmn8",
-  "title": "APIFY_API_TOKEN と BING_SUBSCRIPTION_KEY の失効と再発行",
+  "title": "会話に表示された2つの鍵（ApifyとBing）を、失効させて作り直す",
   "kind": "decide",
   "status": "open",
   "created_at": "2026-12-04T12:56:52Z",
-  "updated_at": "2026-12-19T02:09:34Z",
+  "updated_at": "2026-12-23T00:40:26Z",
   "origin": {
     "by": "human",
     "role": null
@@ -31,7 +31,7 @@
   },
   "reply_to": "CTO",
   "effort": "10m",
-  "due": "2026-12-20T14:59:59Z",
+  "due": "2026-12-30T14:59:59Z",
   "snooze_until": null,
   "scopes": {
     "related": [],
@@ -77,6 +77,18 @@
       "note": "本文を Dashboard の部品（summary・compare・warning・steps）で書き直した。意味・選択肢・推奨・期限は変えていない",
       "fields": [
         "body"
+      ]
+    },
+    {
+      "at": "2026-12-23T00:40:26Z",
+      "by": "agent",
+      "role": "coordinator",
+      "action": "updated",
+      "target": null,
+      "note": "期限切れのため延長。鍵はまだ有効かもしれず、差し替えたかは本人にしか分からない。",
+      "fields": [
+        "title",
+        "due"
       ]
     }
   ]

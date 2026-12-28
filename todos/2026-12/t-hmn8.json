@@ -3,9 +3,9 @@
   "id": "t-hmn8",
   "title": "会話に表示された2つの鍵（ApifyとBing）を、失効させて作り直す",
   "kind": "decide",
-  "status": "open",
+  "status": "answered",
   "created_at": "2026-12-04T12:56:52Z",
-  "updated_at": "2026-12-23T00:40:26Z",
+  "updated_at": "2026-12-28T02:31:10Z",
   "origin": {
     "by": "human",
     "role": null
@@ -90,6 +90,15 @@
         "title",
         "due"
       ]
+    },
+    {
+      "at": "2026-12-28T02:31:10Z",
+      "by": "human",
+      "role": null,
+      "action": "answered",
+      "target": null,
+      "note": "done（差し替え済み）",
+      "fields": []
     }
   ]
 }

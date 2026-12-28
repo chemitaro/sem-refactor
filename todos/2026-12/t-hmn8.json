@@ -3,9 +3,9 @@
   "id": "t-hmn8",
   "title": "会話に表示された2つの鍵（ApifyとBing）を、失効させて作り直す",
   "kind": "decide",
-  "status": "answered",
+  "status": "done",
   "created_at": "2026-12-04T12:56:52Z",
-  "updated_at": "2026-12-28T02:31:10Z",
+  "updated_at": "2026-12-28T02:36:46Z",
   "origin": {
     "by": "human",
     "role": null
@@ -40,7 +40,14 @@
   "links": [],
   "tags": [],
   "subtasks": [],
-  "resolution": null,
+  "resolution": {
+    "at": "2026-12-28T02:36:46Z",
+    "by": "agent",
+    "role": null,
+    "choice": null,
+    "note": "12月28日11時31分10秒の回答（history[4]）で、対象の鍵2件を差し替え済みとの申告を受領。本人確認の依頼を完了。鍵の値や管理画面へのアクセス、発行元での独自検証、認証情報の変更は行っていない。",
+    "record": "spec-dock/.canonical/todos/2026-12/t-hmn8.json"
+  },
   "history": [
     {
       "at": "2026-12-04T12:56:52Z",
@@ -98,6 +105,25 @@
       "action": "answered",
       "target": null,
       "note": "done（差し替え済み）",
+      "fields": []
+    },
+    {
+      "at": "2026-12-28T02:36:26Z",
+      "by": "agent",
+      "role": null,
+      "action": "answer_collected",
+      "target": null,
+      "note": null,
+      "fields": [],
+      "collection_id": "54ee7bdb-a7f9-4572-9051-e3b8206502fe"
+    },
+    {
+      "at": "2026-12-28T02:36:46Z",
+      "by": "agent",
+      "role": null,
+      "action": "done",
+      "target": null,
+      "note": "12月28日11時31分10秒の回答（history[4]）で、対象の鍵2件を差し替え済みとの申告を受領。本人確認の依頼を完了。鍵の値や管理画面へのアクセス、発行元での独自検証、認証情報の変更は行っていない。",
       "fields": []
     }
   ]

@@ -7,7 +7,7 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import NoReturn
+from typing import NoReturn, cast
 
 from .protocol import BackendError
 from .source import try_parse_module
@@ -277,14 +277,37 @@ class ImportChange:
     content: bytes
 
 
-def _imports(content: bytes) -> list[ast.Import | ast.ImportFrom] | None:
+_ImportSite = tuple[tuple[str, str, str, int], ...]
+
+
+def _imports(content: bytes) -> dict[_ImportSite, ast.Import | ast.ImportFrom] | None:
     tree = try_parse_module(content)
     if tree is None:
         return None
-    return sorted(
-        (node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))),
-        key=lambda node: (node.lineno, node.col_offset),
-    )
+    imports: dict[_ImportSite, ast.Import | ast.ImportFrom] = {}
+
+    # Reformatting an earlier import can change line numbers. Follow the statement
+    # through its enclosing suites, distinguishing e.g. the two arms of an if.
+    pending: list[tuple[ast.AST, _ImportSite]] = [(tree, ())]
+    while pending:
+        parent, site = pending.pop()
+        scope = (
+            parent.name
+            if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            else ""
+        )
+        for field, children in ast.iter_fields(parent):
+            if not isinstance(children, list):
+                continue
+            for index, child in enumerate(cast(list[object], children)):
+                if not isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)):
+                    continue
+                path = (*site, (type(parent).__name__, scope, field, index))
+                if isinstance(child, (ast.Import, ast.ImportFrom)):
+                    imports[path] = child
+                else:
+                    pending.append((child, path))
+    return imports
 
 
 def file_package(path: str, folders: tuple[str, ...]) -> tuple[str, ...]:
@@ -311,6 +334,21 @@ def _within_module(name: str, module: str) -> bool:
     return name == module or name.startswith(module + ".")
 
 
+def _same_import(
+    original: ast.ImportFrom, expected: str | None, updated: ast.ImportFrom, actual: str | None
+) -> bool:
+    if expected != actual:
+        return False
+    if expected is None:
+        # Preserve only the same already-unresolvable import.
+        return ast.dump(original) == ast.dump(updated)
+
+    def bindings(node: ast.ImportFrom) -> list[tuple[str, str]]:
+        return [(alias.name, alias.asname or alias.name) for alias in node.names]
+
+    return bindings(original) == bindings(updated)
+
+
 def _import_issues(
     change: ImportChange, source_folders: tuple[str, ...], old: str, new: str
 ) -> Iterable[tuple[int, str]]:
@@ -321,35 +359,53 @@ def _import_issues(
 
     original_package = file_package(change.original_path, source_folders)
     final_package = file_package(change.path, source_folders)
+    package_changed = original_package != final_package
     expected: set[str] = set()
     already_unresolved: set[tuple[int, str | None]] = set()
-    for node in original:
+    relative: dict[_ImportSite, tuple[ast.ImportFrom, str | None]] = {}
+    for site, node in original.items():
         if isinstance(node, ast.ImportFrom):
             module = from_module(node, original_package)
             if module is None:
                 already_unresolved.add((node.level, node.module))
             else:
-                expected.add(new + module[len(old) :] if _within_module(module, old) else module)
+                if _within_module(module, old):
+                    module = new + module[len(old) :]
+                expected.add(module)
+            if package_changed and node.level:
+                relative[site] = node, module
 
-    for node in final:
+    for site, node in final.items():
+        previous = relative.pop(site, None)
         if isinstance(node, ast.Import):
+            if previous is not None:
+                yield node.lineno, "relative_import_not_rewritten"
+                continue
             names = [alias.name for alias in node.names]
         else:
             module = from_module(node, final_package)
+            # Another statement may already import the wrong destination, even
+            # with the same alias. Check the original site after an absolute rewrite too.
+            if previous is not None:
+                preserved = _same_import(*previous, node, module)
+            elif node.level:
+                preserved = not package_changed and (
+                    module in expected or (node.level, node.module) in already_unresolved
+                )
+            else:
+                preserved = True
+            if not preserved:
+                yield node.lineno, "relative_import_not_rewritten"
+                continue
             names = (
                 []
                 if module is None
                 else [module, *(f"{module}.{alias.name}" for alias in node.names)]
             )
-            if (
-                node.level
-                and module not in expected
-                and (node.level, node.module) not in already_unresolved
-            ):
-                yield node.lineno, "relative_import_not_rewritten"
-                continue
         if any(_within_module(name, old) and not _within_module(name, new) for name in names):
             yield node.lineno, "import_not_rewritten"
+    for missing, _ in relative.values():
+        yield missing.lineno, "relative_import_not_rewritten"
 
 
 def check_imports(

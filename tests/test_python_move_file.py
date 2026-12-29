@@ -824,6 +824,87 @@ def test_package_move_rejects_changed_nested_relative_import(target: Path) -> No
     )
 
 
+def test_move_rejects_relative_import_masked_by_another_import(
+    target: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    put(target, "pkg/__init__.py", "token = object()\n")
+    put(target, "pkg/sub/__init__.py", "token = object()\nmarker = object()\n")
+    put(
+        target,
+        "pkg/sub/item.py",
+        "from pkg.sub import marker\n"
+        "def get(enabled):\n"
+        "    if enabled:\n"
+        "        from .. import token\n"
+        "        return token\n",
+    )
+    before = _snapshot(target)
+    destination = "pkg/sub/deeper/item.py"
+    status, response = invoke(
+        capsys, "move-file", "--root", str(target), "--from", "pkg/sub/item.py", "--to", destination
+    )
+
+    assert status == 3, response
+    assert response["result"] is None
+    assert response["error"]["code"] == "UNSUPPORTED_TARGET"
+    details = response["error"]["details"]
+    assert details["reason"] == "relative_import_not_rewritten"
+    assert details["path"] == destination
+    assert details["line"] == 4
+    assert details["count"] == 0
+    assert _snapshot(target) == before
+    assert not (target / "pkg/sub/deeper").exists()
+    assert not list((target.parent / "state" / "plans").glob("*"))
+
+
+def test_move_rejects_relative_import_masked_by_same_alias_in_another_function(
+    target: Path,
+) -> None:
+    put(target, "pkg/__init__.py")
+    put(target, "pkg/sub/__init__.py")
+    put(target, "pkg/shared.py", "token = object()\n")
+    put(target, "pkg/sub/shared.py", "token = object()\n")
+    put(
+        target,
+        "pkg/sub/item.py",
+        "def get():\n"
+        "    from ..shared import token as chosen\n"
+        "    return chosen\n"
+        "def other():\n"
+        "    from pkg.sub.shared import token as chosen\n"
+        "    return chosen\n",
+    )
+    destination = "pkg/sub/deeper/item.py"
+    assert move_error(target, "pkg/sub/item.py", destination) == (
+        "UNSUPPORTED_TARGET",
+        {"reason": "relative_import_not_rewritten", "path": destination, "line": 2, "count": 0},
+    )
+
+
+def test_move_preserves_relative_import_after_multiline_rewrite(
+    import_move_target: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = import_move_target
+    put(root, "pkg/old/__init__.py", "marker = object()\n")
+    put(root, "pkg/new/__init__.py", "marker = object()\n")
+    body = "\ndef get():\n    from ..keep import Y as value\n    return marker, value\n"
+    put(root, "pkg/old/rec.py", "from . import (\n    marker,\n)\n" + body)
+    before = _snapshot(root)
+
+    status, preview = _preview_rec(root, capsys)
+
+    assert status == 0, preview
+    assert _snapshot(root) == before
+    status, applied = invoke(
+        capsys, "apply", "--root", str(root), "--plan", preview["result"]["plan_id"]
+    )
+    assert status == 0, applied
+    expected = before.copy()
+    del expected["pkg/old/rec.py"]
+    expected["pkg/new/rec.py"] = ("from pkg.old import marker\n" + body).encode()
+    assert _snapshot(root) == expected
+
+
 @pytest.mark.parametrize(
     ("statement", "reference", "expected", "updated"),
     [
@@ -869,6 +950,43 @@ def test_import_check_maps_package_references_and_uses_init_as_package() -> None
         content,
     )
     check_imports([change], (".", "src"), "pkg.sub", "other.renamed")
+
+
+@pytest.mark.parametrize(
+    "rewritten",
+    [
+        "from pkg.sub.shared import token as chosen",
+        "from ...shared import other as chosen",
+    ],
+)
+def test_import_check_rejects_a_rewrite_that_changes_the_relative_target(rewritten: str) -> None:
+    change = ImportChange(
+        "pkg/sub/item.py",
+        b"from ..shared import token as chosen\n",
+        "pkg/sub/deeper/item.py",
+        (rewritten + "\n").encode(),
+    )
+
+    with pytest.raises(BackendError) as error:
+        check_imports([change], (".",), "pkg.sub.item", "pkg.sub.deeper.item")
+
+    assert error.value.details["reason"] == "relative_import_not_rewritten"
+
+
+def test_import_check_keeps_each_relative_import_in_its_branch() -> None:
+    source = b"if flag:\n    from .left import token\nelse:\n    from .right import token\n"
+    swapped = b"if flag:\n    from .right import token\nelse:\n    from .left import token\n"
+    change = ImportChange("pkg/sub/item.py", source, "other/sub/item.py", swapped)
+
+    with pytest.raises(BackendError) as error:
+        check_imports([change], (".",), "pkg.sub", "other.sub")
+
+    assert error.value.details == {
+        "reason": "relative_import_not_rewritten",
+        "path": "other/sub/item.py",
+        "line": 2,
+        "count": 1,
+    }
 
 
 def test_import_check_rejects_relative_import_that_climbs_past_new_package() -> None:

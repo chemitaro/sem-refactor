@@ -717,6 +717,39 @@ def test_move_function_merges_date_import_without_a_reverse_edge(
     )
 
 
+@pytest.mark.parametrize(
+    ("source", "base"),
+    [
+        ("from pkg.b import Warning\nclass Item(Warning): pass\n", "pkg.b.Warning"),
+        ("from .b import Warning as Parent\nclass Item(Parent): pass\n", "pkg.b.Warning"),
+        ("import pkg.b\nclass Item(pkg.b.Warning): pass\n", "pkg.b.Warning"),
+        ("class Item(Warning): pass\n", "Warning"),
+    ],
+)
+def test_move_preserves_parent_shadowing_a_builtin(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], source: str, base: str
+) -> None:
+    pkg = tmp_path / "target/pkg"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").touch()
+    (pkg / "a.py").write_text(source)
+    (pkg / "b.py").write_text("class Warning(Exception): pass\n")
+    (pkg / "user.py").write_text("from pkg.a import Item\n")
+
+    _move_item(pkg.parent, capsys)
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            f"import pkg.b; from pkg.user import Item; assert Item.__bases__ == ({base},)",
+        ],
+        cwd=pkg.parent,
+        check=True,
+    )
+
+
 def test_move_class_after_all_eager_dependencies(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

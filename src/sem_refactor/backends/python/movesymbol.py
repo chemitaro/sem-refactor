@@ -14,7 +14,7 @@ from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import NoReturn
 
-from .evaluation import check_definition_order
+from .evaluation import builtin_dependencies, check_definition_order
 from .movefile import containing_folder, file_package, from_module, has_initializer, package_chain
 from .protocol import BackendError
 from .source import decode_source, parse_module, try_parse_module
@@ -178,6 +178,8 @@ class SymbolMove:
     destination_exists: bool
     location: SymbolLocation
     types: TypeImports
+    destination_dependencies: frozenset[str]
+    implicit_builtins: frozenset[str]
 
     @property
     def source_module(self) -> str:
@@ -346,7 +348,14 @@ class SymbolMove:
         )
         seen: Counter[str] = Counter()
         sites: list[_Site] = []
+        at_risk = self.implicit_builtins & original_counts.keys()
         for binding in bindings(destination.tree.body):
+            if (
+                at_risk
+                and binding.name == self.symbol
+                and at_risk - builtin_dependencies(destination.tree, binding.statement)
+            ):
+                sites.append((self.destination, binding.node.lineno))
             seen[binding.name] += 1
             if seen[binding.name] == 2 and original_counts[binding.name] <= 1:
                 sites.append((self.destination, binding.node.lineno))
@@ -572,6 +581,26 @@ def _dotted(node: ast.expr) -> str | None:
     if not isinstance(node, ast.Name):
         return None
     return ".".join((node.id, *reversed(parts)))
+
+
+def _destination_dependencies(
+    source: _ParsedModule, selected: ast.stmt, destination: str
+) -> frozenset[str]:
+    """Names Rope can turn into local references when removing self-imports."""
+    reads = {
+        n.id for n in ast.walk(selected) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
+    }
+    names: set[str] = set()
+    qualifiers: set[str] = set()
+    for imported in _import_aliases(source, source.tree.body):
+        if imported.parent == destination and imported.local_name in reads:
+            names.add(imported.alias.name)
+        if imported.module == destination:
+            qualifiers.add(imported.qualifier)
+    for node in ast.walk(selected):
+        if isinstance(node, ast.Attribute) and _dotted(node.value) in qualifiers:
+            names.add(node.attr)
+    return frozenset(names)
 
 
 def _type_only_nodes(module: _ParsedModule) -> set[ast.AST]:
@@ -913,6 +942,11 @@ def validate_move_symbol(
         _refuse_class_attribute(original, source, symbol, owner, name)
         _invalid_symbol()
     selected, location = _selected_statement(original, source, normalized)
+    package = file_package(source, source_folders)
+    destination_module = qualified_name(destination, source_folders, "").removesuffix(".")
+    source_module = _ParsedModule(
+        qualified_name(source, source_folders, "").removesuffix("."), package, original
+    )
     move = SymbolMove(
         source,
         destination,
@@ -922,7 +956,9 @@ def validate_move_symbol(
         destination_folder,
         exists,
         location,
-        type_imports(original, selected, file_package(source, source_folders), source),
+        type_imports(original, selected, package, source),
+        _destination_dependencies(source_module, selected, destination_module),
+        builtin_dependencies(original, selected),
     )
     if exists:
         module = _read_module(root, destination)

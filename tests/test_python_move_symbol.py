@@ -705,6 +705,23 @@ def test_move_symbol_keeps_one_way_import(target: Path, exports: str) -> None:
     assert edits["b.py"] == "value = 2\n\n\nclass Base: pass\n"
 
 
+@pytest.mark.parametrize(
+    ("parent", "extra"),
+    [("Warning as Parent", ""), ("Parent", "class Parent: pass\n")],
+)
+def test_move_symbol_rejects_capture_of_builtin_by_destination(
+    target: Path, parent: str, extra: str
+) -> None:
+    put(target, "a.py", f"from b import {parent}\nclass Child(Parent):\n    original = Warning\n")
+    put(target, "b.py", "class Warning(Exception): pass\n" + extra)
+
+    error = move_error(target, move_request(target, symbol="Child"))
+
+    assert error.code == "UNSUPPORTED_TARGET"
+    assert error.details["reason"] == "destination_name_collision"
+    assert error.details["path"] == "b.py"
+
+
 @pytest.mark.parametrize("dependency", ["constant", "__all__"])
 def test_move_symbol_keeps_real_back_dependency(target: Path, dependency: str) -> None:
     put(

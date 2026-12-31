@@ -220,7 +220,9 @@ def move_symbol(request: Request, cwd: Path) -> dict[str, object]:
                 if path in (move.source, move.destination):
                     original = decode_source(original_bytes) if original_bytes is not None else None
                     ordered = (
-                        place_after_dependencies(final, move.symbol, move.destination_dependencies)
+                        place_after_dependencies(
+                            final, move.symbol, move.destination_dependencies, original or ""
+                        )
                         if path == move.destination
                         else final
                     )

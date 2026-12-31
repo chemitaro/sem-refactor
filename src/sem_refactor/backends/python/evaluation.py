@@ -190,7 +190,9 @@ def builtin_dependencies(tree: ast.Module, moved: ast.stmt) -> frozenset[str]:
     return frozenset(name.id for name in evaluation.missing if name.id in vars(builtins))
 
 
-def place_after_dependencies(source: str, symbol: str, imported: frozenset[str]) -> str:
+def place_after_dependencies(
+    source: str, symbol: str, imported: frozenset[str], original: str
+) -> str:
     tree = try_parse_module(source)
     if tree is None:
         return source
@@ -212,7 +214,7 @@ def place_after_dependencies(source: str, symbol: str, imported: frozenset[str])
         for b in scope
         if b.name in needed and b.statement in tree.body and b.statement.lineno > moved.lineno
     ]
-    return place_after(source, moved, later[-1]) if later else source
+    return place_after(source, moved, later[-1], original) if later else source
 
 
 def check_definition_order(tree: ast.Module, path: str) -> None:

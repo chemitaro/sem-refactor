@@ -280,6 +280,9 @@ class SymbolMove:
     ) -> tuple[Warning, ...]:
         before = _parsed_modules(originals, self.source_folders)
         after = _parsed_modules(final, self.source_folders, originals=originals)
+        for path, module in after.items():
+            if path in before and final[path] != originals[path]:
+                _check_shared_future_lines(path, before[path].tree, module.tree)
         imports, attributes = _reference_index(after)
         key = (self.source_module, self.symbol)
         cycle = self._cycle_line(after)
@@ -553,6 +556,25 @@ def _reference_index(
                     for parent in qualifiers.get(name, ()):
                         attributes[parent, node.attr].append((path, node.lineno))
     return imports, attributes
+
+
+def _check_shared_future_lines(path: str, before: ast.Module, after: ast.Module) -> None:
+    # Rope replaces whole lines when consolidating future imports. A dropped
+    # neighbouring statement still leaves syntactically valid Python.
+    shared = {
+        ast.dump(other): node.lineno
+        for node in before.body
+        if isinstance(node, ast.ImportFrom) and not node.level and node.module == "__future__"
+        for other in before.body
+        if other is not node
+        and other.lineno <= (node.end_lineno or node.lineno)
+        and (other.end_lineno or other.lineno) >= node.lineno
+    }
+    if shared:
+        lost = Counter(map(ast.dump, before.body)) - Counter(map(ast.dump, after.body))
+        for statement, line in shared.items():
+            if statement in lost:
+                _unsupported(path, "import_not_rewritable", line)
 
 
 def _definition_lines(module: _ParsedModule, symbol: str) -> list[int]:

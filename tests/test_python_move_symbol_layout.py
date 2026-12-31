@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from test_python_backend import run_python_backend
-from test_python_move_symbol import move_request
+from test_python_move_symbol import move_error, move_request
 
 from sem_refactor.changeplan import ChangePlan, check_destinations, check_sources, parse_change_plan
 
@@ -174,6 +174,83 @@ def test_move_subclass_after_last_base_with_decorator_and_comment(target: Path) 
 
     edits = {edit.path: edit.new_content for edit in plan.edits}
     assert edits["b.py"] == header + bases + "\n\n\n" + moved
+
+
+@pytest.mark.parametrize("header", ["# License\n", "#!/usr/bin/env python3\n# License\n\n# Base\n"])
+def test_move_keeps_destination_preamble_when_reordering_a_child(target: Path, header: str) -> None:
+    moved = "# Child documentation\nclass Child(Base): pass\n"
+    (target / "a.py").write_text("from b import Base\n\n" + moved)
+    original = header + "class Base: pass\n"
+    (target / "b.py").write_text(original)
+
+    edits = {edit.path: edit.new_content for edit in _plan(target, "Child").edits}
+
+    assert edits["b.py"] == original + "\n\n" + moved
+
+
+def test_move_keeps_comments_above_docstring_without_final_newline(target: Path) -> None:
+    (target / "a.py").write_text(
+        "from __future__ import annotations\nfrom datetime import date\n"
+        "class Item:\n    key: date\n"
+    )
+    header = '# License\n"""Destination."""'
+    (target / "b.py").write_text(header)
+
+    edits = {edit.path: edit.new_content for edit in _plan(target, "Item").edits}
+
+    assert edits["b.py"].startswith(
+        header + "\nfrom __future__ import annotations\nfrom datetime import date\n"
+    )
+    compile(edits["b.py"], "b.py", "exec", dont_inherit=True)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '"""Destination."""; from __future__ import division',
+        "from __future__ import division; enabled = True",
+        'from __future__ import division; print("tick")\nprint("tick")',
+    ],
+)
+def test_move_rejects_a_future_rewrite_that_drops_a_statement(target: Path, line: str) -> None:
+    (target / "a.py").write_text("from __future__ import annotations\nclass Item: pass\n")
+    original = f"# License\n{line}\n"
+    (target / "b.py").write_text(original)
+
+    error = move_error(target, move_request(target, symbol="Item"))
+
+    assert error.code == "UNSUPPORTED_TARGET"
+    assert error.details == {"path": "b.py", "line": 2, "reason": "import_not_rewritable"}
+    assert (target / "b.py").read_text() == original
+
+
+def test_move_keeps_unchanged_future_line_with_another_statement(target: Path) -> None:
+    (target / "a.py").write_text("from __future__ import annotations\nclass Item: pass\n")
+    header = "from __future__ import annotations; enabled = True\n"
+    (target / "b.py").write_text(header)
+
+    edits = {edit.path: edit.new_content for edit in _plan(target, "Item").edits}
+
+    assert edits["b.py"].startswith(header)
+
+
+@pytest.mark.parametrize(
+    "future",
+    [
+        "from __future__ import division  # keep\n",
+        "from __future__ import (\n    division,  # keep\n)\n",
+    ],
+)
+def test_move_keeps_commented_future_before_inherited_flags(target: Path, future: str) -> None:
+    (target / "a.py").write_text("from __future__ import annotations\nclass Item: pass\n")
+    header = '# License\n"""Destination."""\n' + future
+    (target / "b.py").write_text(header + "import os\n")
+
+    plan = _plan(target, "Item")
+    edits = {edit.path: edit.new_content for edit in plan.edits}
+
+    assert edits["b.py"].startswith(header + "from __future__ import annotations\nimport os\n")
+    assert not plan.warnings
 
 
 def test_move_symbol_keeps_decorator_with_quoted_type_dependency(target: Path) -> None:

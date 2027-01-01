@@ -93,7 +93,9 @@ def _file_directives(leading_gap: list[str]) -> set[int]:
     return fixed
 
 
-def _restore_header(lines: list[str], segments: list[_Segment], header: list[str]) -> str | None:
+def _restore_header(
+    original: str, lines: list[str], segments: list[_Segment], header: list[str]
+) -> str | None:
     if not header:
         return None
     keys = [segment.key for segment in segments]
@@ -110,6 +112,7 @@ def _restore_header(lines: list[str], segments: list[_Segment], header: list[str
         return None
 
     fixed = _file_directives(lines[: segments[0].start])
+    fixed.update(range(_preamble_end(original, lines)))
     header_lines = [lines[index] for index in sorted(fixed)]
     moved_lines: list[str] = []
     start = 0
@@ -122,12 +125,63 @@ def _restore_header(lines: list[str], segments: list[_Segment], header: list[str
     return "".join(header_lines + moved_lines + lines[start:])
 
 
-def place_after(source: str, child: ast.stmt, dependency: ast.stmt) -> str:
+def _preamble_end(original: str, lines: list[str]) -> int:
+    """Count matching leading comments and blanks from the original module."""
+    end = 0
+    for old, new in zip(io.StringIO(original), lines, strict=False):
+        if old != new or (old.strip() and not old.lstrip().startswith("#")):
+            break
+        end += 1
+    return end
+
+
+def _future_statements(module: ast.Module) -> list[ast.ImportFrom]:
+    return [
+        node
+        for node in module.body
+        if isinstance(node, ast.ImportFrom) and not node.level and node.module == "__future__"
+    ]
+
+
+def _restore_merged_futures(
+    original: ast.Module, old_lines: list[str], final: ast.Module, lines: list[str]
+) -> str | None:
+    """When Rope combines flags, retain the original declarations and their comments."""
+    previous = _future_statements(original)
+    current = _future_statements(final)
+    if not previous or len(current) != 1:
+        return None
+    merged = current[0]
+    assert merged.end_lineno is not None
+    if lines[merged.lineno - 1 : merged.end_lineno] != [ast.unparse(merged) + "\n"]:
+        return None  # Only replace a standalone, regenerated line.
+    old_names = {ast.unparse(alias) for node in previous for alias in node.names}
+    names = [ast.unparse(alias) for alias in merged.names]
+    if not old_names <= set(names):
+        return None
+    preserved: list[str] = []
+    for node in previous:
+        assert node.end_lineno is not None and node.end_col_offset is not None
+        tail = old_lines[node.end_lineno - 1].encode()[node.end_col_offset :].lstrip()
+        if node.col_offset or (tail and not tail.startswith(b"#")):
+            return None  # Never reinsert another statement from a shared line.
+        preserved.extend(old_lines[node.lineno - 1 : node.end_lineno])
+    if not any("#" in line for line in preserved):
+        return None
+    preserved[-1] = preserved[-1].removesuffix("\n") + "\n"
+    extra = [name for name in names if name not in old_names]
+    if extra:
+        preserved.append(f"from __future__ import {', '.join(extra)}\n")
+    return "".join(lines[: merged.lineno - 1] + preserved + lines[merged.end_lineno :])
+
+
+def place_after(source: str, child: ast.stmt, dependency: ast.stmt, original: str) -> str:
     lines = list(io.StringIO(source))
     first = start = statement_start(child, lines)
     stop = child.end_lineno
     assert stop is not None
-    while start and lines[start - 1].startswith("#"):
+    preamble = _preamble_end(original, lines)
+    while start > preamble and lines[start - 1].startswith("#"):
         start -= 1
     if not start:
         start = max(_file_directives(lines[:first]), default=-1) + 1
@@ -145,13 +199,21 @@ def tidy_module(original: str | None, final: str, *, keep_header: bool) -> str:
         return final
 
     lines = list(io.StringIO(final))
-    segments = _segments(final_module, lines)
     original_lines = list(io.StringIO(original)) if original is not None else []
+    if keep_header and original_module is not None:
+        restored = _restore_merged_futures(original_module, original_lines, final_module, lines)
+        if restored is not None:
+            final_module = try_parse_module(restored)
+            if final_module is None:
+                return final
+            final = restored
+            lines = list(io.StringIO(final))
+    segments = _segments(final_module, lines)
     original_segments = _segments(original_module, original_lines) if original_module else []
     reordered = final
-    if keep_header and original_module is not None:
+    if keep_header and original is not None and original_module is not None:
         header = _header_keys(original_module, original_segments)
-        restored = _restore_header(lines, segments, header)
+        restored = _restore_header(original, lines, segments, header)
         if restored is not None:
             restored_module = try_parse_module(restored)
             if restored_module is None:

@@ -14,7 +14,7 @@ from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import NoReturn
 
-from .evaluation import check_definition_order
+from .evaluation import builtin_dependencies, check_definition_order
 from .movefile import containing_folder, file_package, from_module, has_initializer, package_chain
 from .protocol import BackendError
 from .source import decode_source, parse_module, try_parse_module
@@ -178,6 +178,8 @@ class SymbolMove:
     destination_exists: bool
     location: SymbolLocation
     types: TypeImports
+    destination_dependencies: frozenset[str]
+    implicit_builtins: frozenset[str]
 
     @property
     def source_module(self) -> str:
@@ -278,6 +280,9 @@ class SymbolMove:
     ) -> tuple[Warning, ...]:
         before = _parsed_modules(originals, self.source_folders)
         after = _parsed_modules(final, self.source_folders, originals=originals)
+        for path, module in after.items():
+            if path in before and final[path] != originals[path]:
+                _check_shared_future_lines(path, before[path].tree, module.tree)
         imports, attributes = _reference_index(after)
         key = (self.source_module, self.symbol)
         cycle = self._cycle_line(after)
@@ -346,7 +351,14 @@ class SymbolMove:
         )
         seen: Counter[str] = Counter()
         sites: list[_Site] = []
+        at_risk = self.implicit_builtins & original_counts.keys()
         for binding in bindings(destination.tree.body):
+            if (
+                at_risk
+                and binding.name == self.symbol
+                and at_risk - builtin_dependencies(destination.tree, binding.statement)
+            ):
+                sites.append((self.destination, binding.node.lineno))
             seen[binding.name] += 1
             if seen[binding.name] == 2 and original_counts[binding.name] <= 1:
                 sites.append((self.destination, binding.node.lineno))
@@ -546,6 +558,25 @@ def _reference_index(
     return imports, attributes
 
 
+def _check_shared_future_lines(path: str, before: ast.Module, after: ast.Module) -> None:
+    # Rope replaces whole lines when consolidating future imports. A dropped
+    # neighbouring statement still leaves syntactically valid Python.
+    shared = {
+        ast.dump(other): node.lineno
+        for node in before.body
+        if isinstance(node, ast.ImportFrom) and not node.level and node.module == "__future__"
+        for other in before.body
+        if other is not node
+        and other.lineno <= (node.end_lineno or node.lineno)
+        and (other.end_lineno or other.lineno) >= node.lineno
+    }
+    if shared:
+        lost = Counter(map(ast.dump, before.body)) - Counter(map(ast.dump, after.body))
+        for statement, line in shared.items():
+            if statement in lost:
+                _unsupported(path, "import_not_rewritable", line)
+
+
 def _definition_lines(module: _ParsedModule, symbol: str) -> list[int]:
     return [
         binding.node.lineno
@@ -572,6 +603,26 @@ def _dotted(node: ast.expr) -> str | None:
     if not isinstance(node, ast.Name):
         return None
     return ".".join((node.id, *reversed(parts)))
+
+
+def _destination_dependencies(
+    source: _ParsedModule, selected: ast.stmt, destination: str
+) -> frozenset[str]:
+    """Names Rope can turn into local references when removing self-imports."""
+    reads = {
+        n.id for n in ast.walk(selected) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
+    }
+    names: set[str] = set()
+    qualifiers: set[str] = set()
+    for imported in _import_aliases(source, source.tree.body):
+        if imported.parent == destination and imported.local_name in reads:
+            names.add(imported.alias.name)
+        if imported.module == destination:
+            qualifiers.add(imported.qualifier)
+    for node in ast.walk(selected):
+        if isinstance(node, ast.Attribute) and _dotted(node.value) in qualifiers:
+            names.add(node.attr)
+    return frozenset(names)
 
 
 def _type_only_nodes(module: _ParsedModule) -> set[ast.AST]:
@@ -913,6 +964,11 @@ def validate_move_symbol(
         _refuse_class_attribute(original, source, symbol, owner, name)
         _invalid_symbol()
     selected, location = _selected_statement(original, source, normalized)
+    package = file_package(source, source_folders)
+    destination_module = qualified_name(destination, source_folders, "").removesuffix(".")
+    source_module = _ParsedModule(
+        qualified_name(source, source_folders, "").removesuffix("."), package, original
+    )
     move = SymbolMove(
         source,
         destination,
@@ -922,7 +978,9 @@ def validate_move_symbol(
         destination_folder,
         exists,
         location,
-        type_imports(original, selected, file_package(source, source_folders), source),
+        type_imports(original, selected, package, source),
+        _destination_dependencies(source_module, selected, destination_module),
+        builtin_dependencies(original, selected),
     )
     if exists:
         module = _read_module(root, destination)

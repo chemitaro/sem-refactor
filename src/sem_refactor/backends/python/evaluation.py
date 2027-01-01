@@ -169,7 +169,30 @@ class _Evaluation(ast.NodeVisitor):
         self.bound.add(node.name)
 
 
-def place_after_dependencies(source: str, symbol: str) -> str:
+def _before_definition(
+    tree: ast.Module, moved: ast.stmt, *, include_builtins: bool = True
+) -> _Evaluation:
+    evaluation = _Evaluation(tree)
+    if not include_builtins:
+        evaluation.bound.difference_update(vars(builtins))
+    for node in tree.body:
+        if node is moved:
+            break
+        evaluation.visit(node)
+    evaluation.missing.clear()
+    return evaluation
+
+
+def builtin_dependencies(tree: ast.Module, moved: ast.stmt) -> frozenset[str]:
+    """Find eager reads supplied by builtins rather than the module."""
+    evaluation = _before_definition(tree, moved, include_builtins=False)
+    evaluation.visit(moved)
+    return frozenset(name.id for name in evaluation.missing if name.id in vars(builtins))
+
+
+def place_after_dependencies(
+    source: str, symbol: str, imported: frozenset[str], original: str
+) -> str:
     tree = try_parse_module(source)
     if tree is None:
         return source
@@ -178,14 +201,12 @@ def place_after_dependencies(source: str, symbol: str) -> str:
     if len(matches) != 1 or matches[0] not in tree.body:
         return source
     moved = matches[0]
-    evaluation = _Evaluation(tree)
-    for node in tree.body:
-        if node is moved:
-            break
-        evaluation.visit(node)
+    evaluation = _before_definition(tree, moved)
     # Unknown star/exec bindings must not mask a known local dependency.
     evaluation.bound.discard("*")
-    evaluation.missing.clear()
+    # Even a builtin or earlier binding cannot stand in for a name that
+    # the original module imported from the completed destination module.
+    evaluation.bound.difference_update(imported)
     evaluation.visit(moved)
     needed = {name.id for name in evaluation.missing}
     later = [
@@ -193,7 +214,7 @@ def place_after_dependencies(source: str, symbol: str) -> str:
         for b in scope
         if b.name in needed and b.statement in tree.body and b.statement.lineno > moved.lineno
     ]
-    return place_after(source, moved, later[-1]) if later else source
+    return place_after(source, moved, later[-1], original) if later else source
 
 
 def check_definition_order(tree: ast.Module, path: str) -> None:
